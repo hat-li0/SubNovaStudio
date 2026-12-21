@@ -1,0 +1,56 @@
+# Rust / Cargo / Tauri build outputs
+target/
+/target/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Release artifacts
+release-artifacts/
+
+# Agent workspace artifacts
+.agent/
+graphify-out/
+
+# Frontend dependencies & build outputs
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Environment & secret files
+.env
+.env.local
+.env.*
+*.vault
+
+# Local runtime, logs & SQLite/DB files
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3*
+*.db
+*.db-wal
+*.db-shm
+*.log
+crash.log
+data/
+
+# Local media & temporary dumps
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.wav
+*.mp3
+tmp/
+temp/
+
+# OS & IDE clutter
+.DS_Store
+Thumbs.db
+.vscode/*.log
+
+# Keep shared test fixtures tracked
+!tests/fixtures/
+!tests/fixtures/**
+
+*.tsbuildinfo

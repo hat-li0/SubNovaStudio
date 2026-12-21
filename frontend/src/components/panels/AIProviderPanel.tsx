@@ -1,0 +1,899 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { useSettingsStore } from '../../store/settingsStore';
+import { useProjectStore } from '../../store/projectStore';
+import { useToastStore } from '../../store/toastStore';
+import { useTaskStore, createTaskId } from '../../store/taskStore';
+import { useI18nStore } from '../../store/i18nStore';
+import { api } from '../../services/api';
+import { formatUserError } from '../../core/errorFormatter';
+import { computeTranslationBreakdown } from '../../core/translationStatus';
+import { AIProviderSelector } from './AIProviderSelector';
+import { AIJobProgressCard } from './AIJobProgressCard';
+import { useWorksStore } from '../../store/worksStore';
+import { usePlayerStore } from '../../store/playerStore';
+import { ARABIC_FONTS, DEFAULT_ARABIC_FONT, SOURCE_DEFAULT_FONT } from '../../core/arabicFonts';
+import { listAssHeaderFonts } from '../../core/subtitleLayout';
+import { FontBrowserModal } from '../modals/FontBrowserModal';
+import { RotateCcw, Calculator, Zap, ChevronDown, ChevronRight, Sliders, Sparkles, BookMarked, Filter, Type } from 'lucide-react';
+
+export const AIProviderPanel: React.FC = () => {
+  const config = useSettingsStore((s) => s.config);
+  const presets = useSettingsStore((s) => s.presets);
+  const setModel = useSettingsStore((s) => s.setModel);
+  const setTranslationPreset = useSettingsStore((s) => s.setTranslationPreset);
+  const hydratePresetsAndSettings = useSettingsStore((s) => s.hydratePresetsAndSettings);
+  const setBatchSize = useSettingsStore((s) => s.setBatchSize);
+  const setConcurrency = useSettingsStore((s) => s.setConcurrency);
+  const setTemperature = useSettingsStore((s) => s.setTemperature);
+  const setRepeatPenalty = useSettingsStore((s) => s.setRepeatPenalty);
+  const setTopP = useSettingsStore((s) => s.setTopP);
+  const setMinP = useSettingsStore((s) => s.setMinP);
+  const setSmoothPcMode = useSettingsStore((s) => s.setSmoothPcMode);
+  const setGpuYieldMs = useSettingsStore((s) => s.setGpuYieldMs);
+  const setLocalNumBatch = useSettingsStore((s) => s.setLocalNumBatch);
+  const setLocalNumCtx = useSettingsStore((s) => s.setLocalNumCtx);
+  const setContextPrevCount = useSettingsStore((s) => s.setContextPrevCount);
+  const reducedVisualEffects = useSettingsStore((s) => s.reducedVisualEffects);
+  const setReducedVisualEffects = useSettingsStore((s) => s.setReducedVisualEffects);
+  const setTranslateGemmaFastProfile = useSettingsStore((s) => s.setTranslateGemmaFastProfile);
+  const setGemma4FastProfile = useSettingsStore((s) => s.setGemma4FastProfile);
+  const [isFontBrowserOpen, setIsFontBrowserOpen] = useState(false);
+  const setStylePreset = useSettingsStore((s) => s.setStylePreset);
+  const setCustomSystemPrompt = useSettingsStore((s) => s.setCustomSystemPrompt);
+  const isLocalProvider = ['ollama', 'lmstudio', 'llamacpp', 'vllm'].includes(config.provider);
+  const setCustomInstruction = useSettingsStore((s) => s.setCustomInstruction);
+  const setSkipSongs = useSettingsStore((s) => s.setSkipSongs);
+  const setSkipSigns = useSettingsStore((s) => s.setSkipSigns);
+  const setArabicFontName = useSettingsStore((s) => s.setArabicFontName);
+  const linkedWork = useWorksStore((s) => s.linkedWork);
+  const openStudio = useWorksStore((s) => s.openStudio);
+  const openResearch = useWorksStore((s) => s.openResearch);
+  const setAvailableModels = useSettingsStore((s) => s.setAvailableModels);
+  const setAvailableModelDetails = useSettingsStore((s) => s.setAvailableModelDetails);
+  const setIsLoadingModels = useSettingsStore((s) => s.setIsLoadingModels);
+  const t = useI18nStore((s) => s.t);
+  const locale = useI18nStore((s) => s.locale);
+
+  const currentProject = useProjectStore((s) => s.currentProject);
+  const cues = useProjectStore((s) => s.cues);
+  const selectedCueIds = useProjectStore((s) => s.selectedCueIds);
+  const activeJob = useProjectStore((s) => s.activeJob);
+  const setActiveJob = useProjectStore((s) => s.setActiveJob);
+  const setGridFilterMode = useProjectStore((s) => s.setGridFilterMode);
+  const isTranslating = activeJob?.status === 'running';
+  const isTranslateGemma = /translategemma|translate-gemma/i.test(config.model || '');
+  const activePresetId = (config.translation_preset && config.translation_preset !== 'auto'
+    ? config.translation_preset
+    : 'custom');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  useEffect(() => {
+    hydratePresetsAndSettings();
+  }, []);
+
+  const [estimate, setEstimate] = useState<{
+    cues_count: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+    is_free: boolean;
+  } | null>(null);
+
+  const [isEstimating, setIsEstimating] = useState(false);
+
+  const refreshModels = async (showErrorToast = false) => {
+    setIsLoadingModels(true);
+    const taskId = showErrorToast ? createTaskId('models') : null;
+    if (taskId) {
+      useTaskStore.getState().startTask({
+        id: taskId,
+        kind: 'ai_models',
+        title: t('aiFetchingModelsTitle'),
+        stage: t('aiConnectingTo', { provider: config.provider }),
+        percent: null,
+        mode: 'background',
+        cancellable: false,
+      });
+    }
+    try {
+      const res = await api.getModels(config.provider, config.endpoint_url, config.api_key);
+      if (res.models && res.models.length > 0) {
+        setAvailableModels(res.models);
+        setAvailableModelDetails(res.model_details || []);
+        if (!res.models.includes(config.model)) {
+          const loadedFirst = res.model_details?.find((d) => d.loaded && d.id)?.id;
+          setModel(loadedFirst || res.models[0]);
+        }
+        if (taskId) useTaskStore.getState().completeTask(taskId, t('aiModelsFound', { count: res.models.length }), 900);
+      } else {
+        setAvailableModels([]);
+        setAvailableModelDetails([]);
+        if (taskId) useTaskStore.getState().dismissTask(taskId);
+        if (res.error && (showErrorToast || /401|token|auth/i.test(res.error))) {
+          useToastStore.getState().addToast('warning', res.error);
+        }
+      }
+    } catch (err: any) {
+      setAvailableModels([]);
+      setAvailableModelDetails([]);
+      if (taskId) useTaskStore.getState().failTask(taskId, formatUserError(err));
+      if (showErrorToast) {
+        useToastStore.getState().addToast('warning', formatUserError(err));
+      }
+    } finally {
+      setIsLoadingModels(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshModels(false);
+  }, [config.provider, config.endpoint_url, config.api_key]);
+
+  const handleEstimate = async () => {
+    if (!currentProject) return;
+    setIsEstimating(true);
+    try {
+      const est = await api.estimateTokensCost(currentProject.id, {
+        ...config,
+        selected_cue_ids: selectedCueIds.length > 0 ? selectedCueIds : undefined,
+      });
+      setEstimate(est);
+    } catch (e: any) {
+      useToastStore.getState().addToast('error', formatUserError(e));
+    } finally {
+      setIsEstimating(false);
+    }
+  };
+
+  const breakdown = useMemo(
+    () =>
+      computeTranslationBreakdown(
+        cues,
+        currentProject?.glossary,
+        config.skip_songs ?? true,
+        Boolean(config.skip_signs),
+        config.target_lang || 'Arabic'
+      ),
+    [cues, currentProject?.glossary, config.skip_songs, config.skip_signs, config.target_lang]
+  );
+
+  const incompleteCueIds = breakdown.untranslatedIds;
+
+  const handleRetryIncomplete = async () => {
+    if (!currentProject || incompleteCueIds.length === 0) return;
+    try {
+      const job = await api.startTranslation(currentProject.id, {
+        ...config,
+        selected_cue_ids: incompleteCueIds,
+      });
+      setActiveJob(job);
+    } catch (e: any) {
+      useToastStore.getState().addToast('error', t('aiRetryRemainingFailed', { error: formatUserError(e) }));
+    }
+  };
+
+  const handleStart = async (selectedOnly = false) => {
+    if (!currentProject) return;
+    try {
+      const job = await api.startTranslation(currentProject.id, {
+        ...config,
+        selected_cue_ids: selectedOnly && selectedCueIds.length > 0 ? selectedCueIds : undefined,
+      });
+      setActiveJob(job);
+    } catch (e: any) {
+      useToastStore.getState().addToast('error', t('aiStartTranslationFailed', { error: formatUserError(e) }));
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full bg-obsidian-card p-4 text-xs text-slate-300 gap-4 overflow-y-auto select-none">
+      {/* Linked Permanent Work Archive Badge */}
+      <div className="bg-obsidian-canvas border border-brand-primary/35 rounded-lg p-2.5 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+            <BookMarked className="w-3.5 h-3.5 text-brand-primary shrink-0" />
+            <span className="truncate">
+              {linkedWork
+                ? (linkedWork.arabic_title || linkedWork.canonical_title)
+                : t('aiNoLinkedWork')}
+            </span>
+          </div>
+          {linkedWork && (
+            <p className="text-[10px] text-slate-400 mt-0.5">
+              {t('aiLinkedWorkSummary', { chars: linkedWork.characters.length, terms: linkedWork.terms.length })}
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => (linkedWork ? openStudio(linkedWork.id) : openResearch(null))}
+          className="px-2 py-1 rounded bg-brand-primary/15 hover:bg-brand-primary/25 border border-brand-primary/40 text-brand-primary text-[10px] font-bold shrink-0"
+        >
+          {linkedWork ? t('aiEditWork') : t('aiSearchLinkWork')}
+        </button>
+      </div>
+
+      {/* Provider Selector Module */}
+      <AIProviderSelector onRefreshModels={() => refreshModels(true)} />
+
+      {/* Translation Preset Selector */}
+      <div className="flex flex-col gap-2 bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-brand-primary" />
+            <span>{t('translationPresetLabel')}</span>
+          </span>
+          {isTranslating && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-500/40 text-amber-300">
+              {t('presetLockedRunning')}
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {presets.map((p) => {
+            const isActive = activePresetId === p.id;
+            const label = locale === 'ar' ? p.label_ar : p.label_en;
+            const badgeSize = p.id === 'custom' ? config.batch_size : (p.batch_size ?? config.batch_size);
+            return (
+              <button
+                key={p.id}
+                type="button"
+                disabled={isTranslating}
+                onClick={() => setTranslationPreset(p.id)}
+                title={locale === 'ar' ? p.description_ar : p.description_en}
+                className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded border text-[11px] transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                  isActive
+                    ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
+                    : 'bg-obsidian-hover border-obsidian-border text-slate-300 hover:text-white'
+                } ${p.id === 'custom' ? 'col-span-2' : ''}`}
+              >
+                <span className="truncate">{label}</span>
+                <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-obsidian-canvas/70 text-slate-300 shrink-0 ltr-isolated">
+                  {t('batchBadgePrefix')} {badgeSize}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-obsidian-border/50 font-mono ltr-isolated">
+          <span>QA: {config.qa_mode || 'standard'}</span>
+          <span>Ctx: {config.context_prev_count ?? 0}/{config.context_next_count ?? 0}</span>
+          <span>T: {config.temperature}</span>
+        </div>
+      </div>
+
+      {/* Sliding Context Window Control (Last 3-5 translated lines) */}
+      <div className="flex flex-col gap-1.5 bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-slate-300">{t('aiPrevContextLines')}</span>
+          <div className="flex items-center gap-1">
+            {[0, 3, 4, 5].map((cnt) => (
+              <button
+                key={cnt}
+                type="button"
+                onClick={() => setContextPrevCount(cnt)}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors ${
+                  (config.context_prev_count ?? 4) === cnt
+                    ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
+                    : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-white'
+                }`}
+              >
+                {cnt}
+              </button>
+            ))}
+          </div>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={8}
+          step={1}
+          disabled={isTranslating}
+          value={Math.min(8, config.context_prev_count ?? 4)}
+          onChange={(e) => setContextPrevCount(parseInt(e.target.value, 10))}
+          className="w-full accent-brand-primary cursor-pointer disabled:opacity-50"
+        />
+        <span className="text-[10px] text-slate-500">
+          {t('aiPrevContextHint', { count: config.context_prev_count ?? 4 })}
+        </span>
+      </div>
+
+      {/* Style Preset */}
+      <div>
+        <label className="text-[11px] text-slate-400 mb-1 block">Localization Style Preset</label>
+        <select
+          value={config.style_preset}
+          onChange={(e) => setStylePreset(e.target.value as any)}
+          className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-slate-200 outline-none"
+        >
+          <option value="faithful_source">{t('aiStyleFaithful')}</option>
+          <option value="modern_standard_arabic">{t('aiStyleModernStandard')}</option>
+          <option value="cinematic">{t('aiStyleCinematic')}</option>
+          <option value="anime_casual">{t('aiStyleAnimeCasual')}</option>
+          <option value="documentary">{t('aiStyleDocumentary')}</option>
+          <option value="custom">{t('aiStyleCustom')}</option>
+        </select>
+        {config.style_preset === 'custom' && (
+          <textarea
+            rows={3}
+            value={config.custom_system_prompt || ''}
+            onChange={(e) => setCustomSystemPrompt(e.target.value)}
+            placeholder={t('aiStyleCustomPlaceholder')}
+            className="mt-2 w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-brand-primary"
+          />
+        )}
+      </div>
+
+      {/* Single-Project Filtering & BiDi Toggles */}
+      <div className="grid grid-cols-2 gap-1.5 bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border text-[11px]">
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(config.skip_signs)}
+            onChange={(e) => setSkipSigns(e.target.checked)}
+            className="accent-brand-primary"
+          />
+          <span>{t('aiSkipSigns')}</span>
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer" title={t('aiSkipSongsTitle')}>
+          <input
+            type="checkbox"
+            checked={config.skip_songs ?? true}
+            onChange={(e) => setSkipSongs(e.target.checked)}
+            className="accent-brand-primary"
+          />
+          <span>{t('aiSkipSongs')}</span>
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(config.bidi_rlm_anchor)}
+            onChange={(e) => useSettingsStore.setState((s) => ({ config: { ...s.config, bidi_rlm_anchor: e.target.checked } }))}
+            className="accent-brand-primary"
+          />
+          <span>{t('aiBidiRlm')}</span>
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={config.use_translation_cache ?? true}
+            onChange={(e) => useSettingsStore.setState((s) => ({ config: { ...s.config, use_translation_cache: e.target.checked } }))}
+            className="accent-brand-primary"
+          />
+          <span>{t('aiUseTm')}</span>
+        </label>
+        <div className="col-span-2 flex items-center justify-between gap-2 pt-1.5 mt-0.5 border-t border-obsidian-border/60">
+          <span className="text-slate-400 shrink-0">{t('aiArabicFontLabel')}</span>
+          <div className="flex items-center gap-1 min-w-0">
+            <select
+              value={config.arabic_font_name || DEFAULT_ARABIC_FONT}
+              onChange={(e) => {
+                setArabicFontName(e.target.value);
+                usePlayerStore.getState().setArabicFont(e.target.value);
+              }}
+              className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-0.5 text-[11px] text-slate-200 outline-none focus:border-brand-primary max-w-[165px]"
+            >
+              <option value={SOURCE_DEFAULT_FONT}>{t('aiSourceDefaultFontOption')}</option>
+              {ARABIC_FONTS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {locale === 'ar' ? f.nameAr : f.id}{f.recommended ? t('aiDefaultBadge') : ''}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => setIsFontBrowserOpen(true)}
+              className="p-1 rounded bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-500/40 text-indigo-200 shrink-0 transition-colors"
+              title={t('aiOpenFontBrowserTitle')}
+            >
+              <Type className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+        <FontBrowserModal
+          isOpen={isFontBrowserOpen}
+          onClose={() => setIsFontBrowserOpen(false)}
+          currentFont={config.arabic_font_name || DEFAULT_ARABIC_FONT}
+          onApply={(fontId) => {
+            setArabicFontName(fontId);
+            usePlayerStore.getState().setArabicFont(fontId);
+          }}
+          sourceHeaderFonts={listAssHeaderFonts(currentProject?.raw_ass_header)}
+        />
+      </div>
+
+      {/* Manual Batch Size & Hardware Tuning Controls */}
+      <div className="flex flex-col gap-2 bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-slate-300">{t('batchSizeLabel')}</span>
+          <div className="flex items-center gap-1">
+            {[1, 5, 8, 15, 25].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                disabled={isTranslating}
+                onClick={() => setBatchSize(preset)}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors disabled:opacity-50 ${
+                  config.batch_size === preset
+                    ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
+                    : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-white'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+            <input
+              type="number"
+              min={1}
+              max={50}
+              step={1}
+              disabled={isTranslating}
+              value={config.batch_size}
+              onChange={(e) => setBatchSize(Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1)))}
+              aria-label={t('batchSizeLabel')}
+              className="w-14 bg-obsidian-hover border border-obsidian-border rounded px-1.5 py-0.5 text-center font-mono text-xs text-brand-primary outline-none ltr-isolated disabled:opacity-50"
+            />
+          </div>
+        </div>
+        {isTranslateGemma && config.batch_size > 3 && (
+          <div className="text-[10px] text-amber-300/95 bg-amber-950/35 border border-amber-500/35 rounded px-2 py-1 leading-relaxed">
+            💡 {t('translateGemmaBatchTip')}
+          </div>
+        )}
+        <div className="grid grid-cols-3 gap-2">
+          <div>
+            <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+              <span>Batch</span>
+              <span className="font-mono text-brand-primary ltr-isolated">{config.batch_size}</span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={50}
+              step={1}
+              disabled={isTranslating}
+              value={Math.min(50, config.batch_size)}
+              onChange={(e) => setBatchSize(parseInt(e.target.value, 10))}
+              className="w-full accent-brand-primary cursor-pointer disabled:opacity-50"
+            />
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+              <span>Workers</span>
+              <span className="font-mono text-signal-cyan ltr-isolated">{config.concurrency}</span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={10}
+              value={config.concurrency}
+              onChange={(e) => setConcurrency(parseInt(e.target.value, 10))}
+              className="w-full accent-signal-cyan cursor-pointer"
+            />
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+              <span>Temp</span>
+              <span className="font-mono text-brand-primary ltr-isolated">{config.temperature}</span>
+            </div>
+            <input
+              type="range"
+              min={0.0}
+              max={1.0}
+              step={0.05}
+              value={config.temperature}
+              onChange={(e) => setTemperature(parseFloat(e.target.value))}
+              className="w-full accent-brand-primary cursor-pointer"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Advanced Sampling Controls (Collapsible) */}
+      <div className="border border-obsidian-border rounded-md overflow-hidden bg-obsidian-canvas">
+        <button
+          type="button"
+          onClick={() => setShowAdvanced(!showAdvanced)}
+          className="w-full flex items-center justify-between p-2 text-left hover:bg-obsidian-hover transition-colors"
+        >
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
+            <Sliders className="w-3.5 h-3.5 text-indigo-400" />
+            <span>{t('aiAdvancedSampling')}</span>
+          </div>
+          {showAdvanced ? (
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+          )}
+        </button>
+
+        {showAdvanced && (
+          <div className="p-2.5 pt-0 flex flex-col gap-2 border-t border-obsidian-border/50 mt-1">
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+                  <span>Penalty</span>
+                  <span className="font-mono text-indigo-400">{config.repeat_penalty ?? 1.18}</span>
+                </div>
+                <input
+                  type="range"
+                  min={1.0}
+                  max={1.5}
+                  step={0.02}
+                  value={config.repeat_penalty ?? 1.18}
+                  onChange={(e) => setRepeatPenalty(parseFloat(e.target.value))}
+                  className="w-full accent-indigo-500 cursor-pointer"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+                  <span>Top-P</span>
+                  <span className="font-mono text-indigo-400">{config.top_p ?? 0.85}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1.0}
+                  step={0.05}
+                  value={config.top_p ?? 0.85}
+                  onChange={(e) => setTopP(parseFloat(e.target.value))}
+                  className="w-full accent-indigo-500 cursor-pointer"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+                  <span>Min-P</span>
+                  <span className="font-mono text-indigo-400">{config.min_p ?? 0.05}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.01}
+                  max={0.2}
+                  step={0.01}
+                  value={config.min_p ?? 0.05}
+                  onChange={(e) => setMinP(parseFloat(e.target.value))}
+                  className="w-full accent-indigo-500 cursor-pointer"
+                />
+              </div>
+            </div>
+
+            <div className="text-[10px] text-emerald-400/90 bg-emerald-950/30 border border-emerald-500/20 rounded p-1.5 leading-relaxed">
+              {t('aiQuantTip')}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {isLocalProvider && (
+        <div className="flex flex-col gap-2 bg-obsidian-canvas border border-obsidian-border rounded-md p-2.5">
+          {/* Smooth PC / Anti-Freeze Toggle */}
+          <label className="flex items-center justify-between gap-2 cursor-pointer">
+            <div className="flex flex-col">
+              <span className="text-[11px] font-semibold text-slate-200">
+                {t('aiGpuSmoothTitle')}
+              </span>
+              <span className="text-[10px] text-slate-400">
+                {config.smooth_pc_mode !== false
+                  ? t('aiGpuSmoothOn', { ms: config.gpu_yield_ms ?? 150 })
+                  : t('aiGpuSmoothOff')}
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={config.smooth_pc_mode !== false}
+              onChange={(e) => setSmoothPcMode(e.target.checked)}
+              className="rounded border-obsidian-border bg-obsidian-hover text-indigo-500 focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
+            />
+          </label>
+
+          {/* GPU Cooldown / Yield Slider */}
+          <div className="pt-1.5 border-t border-obsidian-border/50">
+            <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+              <span>{t('aiGpuYieldLabel')}</span>
+              <span className="font-mono text-indigo-400">{config.gpu_yield_ms ?? 150} ms</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={500}
+              step={10}
+              value={Math.min(500, config.gpu_yield_ms ?? 150)}
+              onChange={(e) => setGpuYieldMs(parseInt(e.target.value))}
+              className="w-full accent-indigo-500 cursor-pointer"
+            />
+            <div className="flex justify-between text-[9px] text-slate-500 font-mono">
+              <span>{t('aiGpuYieldFast')}</span>
+              <span>{t('aiGpuYieldBalanced')}</span>
+              <span>{t('aiGpuYieldSmooth')}</span>
+            </div>
+          </div>
+
+          {/* Ollama-specific num_batch & num_ctx controls */}
+          {config.provider === 'ollama' && (
+            <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-obsidian-border/50">
+              <div>
+                <label className="text-[10px] text-slate-400 mb-0.5 block">{t('aiNumBatchLabel')}</label>
+                <select
+                  value={config.local_num_batch ?? 256}
+                  onChange={(e) => setLocalNumBatch(parseInt(e.target.value))}
+                  className="w-full bg-obsidian-hover border border-obsidian-border rounded px-1.5 py-1 text-[10px] font-mono text-slate-200 outline-none"
+                >
+                  <option value={128}>{t('aiNumBatch128')}</option>
+                  <option value={256}>{t('aiNumBatch256')}</option>
+                  <option value={512}>{t('aiNumBatch512')}</option>
+                  <option value={1024}>{t('aiNumBatch1024')}</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400 mb-0.5 block">{t('aiNumCtxLabel')}</label>
+                <select
+                  value={config.local_num_ctx === null || config.local_num_ctx === undefined ? 'auto' : String(config.local_num_ctx)}
+                  onChange={(e) => setLocalNumCtx(e.target.value === 'auto' ? null : parseInt(e.target.value))}
+                  className="w-full bg-obsidian-hover border border-obsidian-border rounded px-1.5 py-1 text-[10px] font-mono text-slate-200 outline-none"
+                >
+                  <option value="auto">Auto (2048 / 4096)</option>
+                  <option value="2048">{t('aiNumCtx2048')}</option>
+                  <option value="4096">{t('aiNumCtx4096')}</option>
+                  <option value="8192">{t('aiNumCtx8192')}</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          {/* Reduced Visual Effects Toggle */}
+          <label className="flex items-center justify-between gap-2 pt-1.5 border-t border-obsidian-border/50 cursor-pointer">
+            <div className="flex flex-col">
+              <span className="text-[10px] font-medium text-slate-300">
+                {t('aiLowMotionTitle')}
+              </span>
+              <span className="text-[9px] text-slate-500">
+                {t('aiLowMotionDesc')}
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={reducedVisualEffects}
+              onChange={(e) => setReducedVisualEffects(e.target.checked)}
+              className="rounded border-obsidian-border bg-obsidian-hover text-indigo-500 focus:ring-0 cursor-pointer w-3.5 h-3.5 shrink-0"
+            />
+          </label>
+
+          {/* Isolated TranslateGemma Per-Model Profile Selector */}
+          <div className="flex flex-col gap-1.5 pt-1.5 border-t border-obsidian-border/50">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-medium text-slate-300">
+                {t('aiTranslateGemmaProfile')}
+              </span>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: 'auto', label: t('aiProfileAuto') },
+                    { id: 'enabled', label: t('aiProfileEnabled') },
+                    { id: 'disabled', label: t('aiProfileDisabled') },
+                  ] as const
+                ).map((opt) => {
+                  const activeMode = config.translategemma_fast_profile ?? 'auto';
+                  const isActive = activeMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isTranslating}
+                      onClick={() => setTranslateGemmaFastProfile(opt.id)}
+                      className={`px-2 py-0.5 rounded text-[10px] border transition-colors disabled:opacity-50 ${
+                        isActive
+                          ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
+                          : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <span className="text-[9px] text-slate-500 leading-relaxed">
+              {t('aiTranslateGemmaNote')}
+            </span>
+          </div>
+
+          {/* Isolated Gemma 4 Per-Model Profile Selector */}
+          <div className="flex flex-col gap-1.5 pt-1.5 border-t border-obsidian-border/50">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-medium text-slate-300">
+                {t('aiGemma4Profile')}
+              </span>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: 'auto', label: t('aiProfileAuto') },
+                    { id: 'enabled', label: t('aiProfileEnabled') },
+                    { id: 'disabled', label: t('aiProfileDisabled') },
+                  ] as const
+                ).map((opt) => {
+                  const activeMode = config.gemma4_fast_profile ?? 'auto';
+                  const isActive = activeMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isTranslating}
+                      onClick={() => setGemma4FastProfile(opt.id)}
+                      className={`px-2 py-0.5 rounded text-[10px] border transition-colors disabled:opacity-50 ${
+                        isActive
+                          ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
+                          : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <span className="text-[9px] text-slate-500 leading-relaxed">
+              {t('aiGemma4Note')}
+            </span>
+          </div>
+
+          <div className="text-[10px] text-indigo-300/90 bg-indigo-950/40 border border-indigo-500/30 rounded px-2 py-1 leading-relaxed">
+            {t('aiLocalBatchTip')}
+          </div>
+          {config.concurrency > 1 && (
+            <div className="text-[10px] text-amber-300/95 bg-amber-950/35 border border-amber-500/35 rounded px-2 py-1 leading-relaxed">
+              {t('aiConcurrencyWarn', { count: config.concurrency })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Custom Batch Instruction */}
+      <div>
+        <label className="text-[11px] text-slate-400 mb-1 block">Custom Batch Instruction (Optional)</label>
+        <input
+          type="text"
+          value={config.custom_instruction || ''}
+          onChange={(e) => setCustomInstruction(e.target.value)}
+          placeholder={t('aiCustomInstPlaceholder')}
+          className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1 text-slate-200 text-xs outline-none"
+        />
+      </div>
+
+      {/* Token & Cost Estimator Card */}
+      <div className="bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border flex flex-col gap-1.5">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-slate-300 flex items-center gap-1">
+            <Calculator className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Cost & Token Estimator</span>
+          </span>
+          <button
+            onClick={handleEstimate}
+            disabled={isEstimating || !currentProject}
+            className="text-[10px] px-2 py-0.5 rounded bg-obsidian-hover hover:bg-slate-800 text-indigo-300 transition-colors"
+          >
+            {isEstimating ? 'Estimating...' : 'Calculate'}
+          </button>
+        </div>
+        {estimate && (
+          <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1 border-t border-obsidian-border">
+            <div>
+              <span className="text-slate-500">Tokens:</span>{' '}
+              <span className="font-mono text-slate-200">{estimate.total_tokens.toLocaleString()}</span>
+            </div>
+            <div>
+              <span className="text-slate-500">Cost:</span>{' '}
+              <span className="font-mono text-emerald-400 font-semibold">
+                {estimate.is_free ? '$0.00 (Local)' : `$${estimate.estimated_cost_usd}`}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Active Job Progress Card */}
+      {activeJob && (
+        <AIJobProgressCard
+          activeJob={activeJob}
+          onPause={async () => {
+            try {
+              await api.pauseTranslation(activeJob.id);
+              setActiveJob({ ...activeJob, status: 'paused' });
+            } catch (e: any) {
+              useToastStore.getState().addToast('error', formatUserError(e));
+            }
+          }}
+          onResume={async () => {
+            try {
+              await api.resumeTranslation(activeJob.id);
+              setActiveJob({ ...activeJob, status: 'running' });
+            } catch (e: any) {
+              useToastStore.getState().addToast('error', formatUserError(e));
+            }
+          }}
+          onCancel={async () => {
+            try {
+              await api.cancelTranslation(activeJob.id);
+              setActiveJob({ ...activeJob, status: 'cancelled' });
+              useProjectStore.getState().setTranslatingCueIds([], 'clear');
+            } catch (e: any) {
+              useToastStore.getState().addToast('error', formatUserError(e));
+            }
+          }}
+          onDismiss={() => setActiveJob(null)}
+          onRetryUntranslated={handleRetryIncomplete}
+          onFilterUntranslated={() => setGridFilterMode('untranslated')}
+        />
+      )}
+
+      {/* Live Project Translation Breakdown */}
+      {currentProject && cues.length > 0 && (
+        <div className="grid grid-cols-3 gap-1.5 bg-obsidian-canvas p-2 rounded-md border border-obsidian-border text-center text-[10px]">
+          <div className="px-1.5 py-1 rounded bg-emerald-950/35 border border-emerald-800/35 text-emerald-300">
+            <div className="text-[9px] text-slate-400">{t('jobActuallyTranslated')}</div>
+            <div className="font-mono font-bold ltr-isolated">{breakdown.translated}</div>
+          </div>
+          <div className="px-1.5 py-1 rounded bg-slate-900/70 border border-slate-700/50 text-slate-300">
+            <div className="text-[9px] text-slate-400">{t('jobIntentionallySkipped')}</div>
+            <div className="font-mono font-bold ltr-isolated">{breakdown.skipped}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGridFilterMode(breakdown.untranslated > 0 ? 'untranslated' : 'all')}
+            title={t('jobShowUntranslatedTitle')}
+            className={`px-1.5 py-1 rounded border transition-colors ${
+              breakdown.untranslated > 0
+                ? 'bg-rose-950/50 border-rose-700/60 text-rose-300 hover:bg-rose-900/50'
+                : 'bg-slate-900/70 border-slate-700/50 text-slate-400'
+            }`}
+          >
+            <div className="text-[9px] text-slate-400">{t('jobRemainingUntranslated')}</div>
+            <div className="font-mono font-bold ltr-isolated">{breakdown.untranslated}</div>
+          </button>
+        </div>
+      )}
+
+      {/* Action Buttons */}
+      <div className="flex flex-col gap-2 mt-auto pt-2">
+        <button
+          onClick={() => handleStart(false)}
+          disabled={!currentProject || cues.length === 0 || activeJob?.status === 'running'}
+          className="w-full py-2.5 rounded-md bg-brand-primary hover:bg-brand-hover disabled:opacity-50 text-slate-950 font-bold flex items-center justify-center gap-2 shadow-lg shadow-brand-primary/20 transition-all text-xs"
+        >
+          <Zap className="w-4 h-4 fill-current" />
+          <span>{t('aiTranslateAllCues', { count: cues.length })}</span>
+        </button>
+
+        {selectedCueIds.length > 0 && (
+          <button
+            onClick={() => handleStart(true)}
+            disabled={activeJob?.status === 'running'}
+            className="w-full py-2 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-indigo-300 font-medium flex items-center justify-center gap-2 transition-colors text-xs"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Re-translate Selected ({selectedCueIds.length} Cues)</span>
+          </button>
+        )}
+
+        {incompleteCueIds.length > 0 && incompleteCueIds.length < cues.length && (
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={handleRetryIncomplete}
+              disabled={activeJob?.status === 'running'}
+              className="flex-1 py-2 rounded-md bg-amber-950/60 hover:bg-amber-900/60 disabled:opacity-50 border border-amber-800/40 text-amber-300 font-medium flex items-center justify-center gap-2 transition-colors text-xs"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{t('aiRetryRemainingCount', { count: incompleteCueIds.length })}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGridFilterMode('untranslated')}
+              title={t('aiShowRemainingInGridTitle')}
+              className="p-2 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-amber-300 transition-colors"
+            >
+              <Filter className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

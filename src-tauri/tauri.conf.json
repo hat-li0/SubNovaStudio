@@ -1,0 +1,62 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SubNova Studio",
+  "version": "2.0.0",
+  "identifier": "com.subnova.studio",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../frontend/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "SubNova Studio",
+        "width": 1380,
+        "height": 880,
+        "minWidth": 1080,
+        "minHeight": 680,
+        "backgroundColor": "#090B0E",
+        "resizable": true,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' http://127.0.0.1:* ws://127.0.0.1:* blob: data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* blob: data:; media-src 'self' http://127.0.0.1:* blob: data:; img-src 'self' http://127.0.0.1:* https: blob: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "SubNova Studio",
+    "licenseFile": "../LICENSE",
+    "shortDescription": "Desktop Arabic subtitle translation and production studio",
+    "fileAssociations": [
+      {
+        "ext": ["srt"],
+        "name": "SubRip Subtitle",
+        "description": "SubRip Subtitle File",
+        "role": "Editor"
+      },
+      {
+        "ext": ["ass"],
+        "name": "Advanced SubStation Alpha Subtitle",
+        "description": "Advanced SubStation Alpha Subtitle File",
+        "role": "Editor"
+      }
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  }
+}

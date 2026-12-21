@@ -1,0 +1,42 @@
+{
+  "name": "subnova-studio-frontend",
+  "private": true,
+  "version": "2.0.0",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "rebuild": "powershell -NoProfile -ExecutionPolicy Bypass -File ../rebuild.ps1",
+    "rebuild:fast": "powershell -NoProfile -ExecutionPolicy Bypass -File ../rebuild.ps1 -Fast"
+  },
+  "dependencies": {
+    "@tanstack/react-virtual": "^3.14.26",
+    "clsx": "^2.1.1",
+    "jassub": "^2.5.38",
+    "lucide-react": "^1.16.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tailwind-merge": "^2.6.0",
+    "wavesurfer.js": "^7.8.14",
+    "zustand": "^4.5.5"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "~5.6.2",
+    "vite": "^5.4.21"
+  },
+  "overrides": {
+    "esbuild": "^0.25.0"
+  }
+}

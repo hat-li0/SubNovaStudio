@@ -1,0 +1,394 @@
+use crate::{AiError, AiResult, LlmChatResult, ModelListResult, ProviderModelInfo};
+use reqwest::Client;
+use serde::Deserialize;
+use std::time::Duration;
+use subnova_core::{validate_endpoint_url, ProviderId, SecretVault};
+
+pub fn default_cloud_endpoint(provider: &ProviderId) -> &'static str {
+    match provider {
+        ProviderId::Openai => "https://api.openai.com/v1",
+        ProviderId::Deepseek => "https://api.deepseek.com",
+        ProviderId::Groq => "https://api.groq.com/openai/v1",
+        ProviderId::Openrouter => "https://openrouter.ai/api/v1",
+        ProviderId::Claude => "https://api.anthropic.com/v1",
+        ProviderId::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+        _ => "https://api.openai.com/v1",
+    }
+}
+
+pub fn env_key_name(provider: &ProviderId) -> &'static str {
+    match provider {
+        ProviderId::Openai => "OPENAI_API_KEY",
+        ProviderId::Deepseek => "DEEPSEEK_API_KEY",
+        ProviderId::Groq => "GROQ_API_KEY",
+        ProviderId::Openrouter => "OPENROUTER_API_KEY",
+        ProviderId::Claude => "ANTHROPIC_API_KEY",
+        ProviderId::Gemini => "GEMINI_API_KEY",
+        _ => "OPENAI_API_KEY",
+    }
+}
+
+pub fn resolve_api_key(
+    provider: &ProviderId,
+    request_key: Option<&str>,
+    vault: &SecretVault,
+) -> Option<String> {
+    if let Some(k) = request_key.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(k.to_string());
+    }
+    let prov_str = format!("{provider:?}").to_ascii_lowercase();
+    if let Ok(Some(vk)) = vault.get(&prov_str) {
+        if !vk.trim().is_empty() {
+            return Some(vk);
+        }
+    }
+    if let Ok(ek) = std::env::var(env_key_name(provider)) {
+        if !ek.trim().is_empty() {
+            return Some(ek.trim().to_string());
+        }
+    }
+    None
+}
+
+fn build_cloud_client() -> AiResult<Client> {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| AiError::ProviderError(e.to_string()))
+}
+
+#[derive(Clone)]
+pub struct CloudOpenAIAdapter {
+    pub provider: ProviderId,
+    pub base_url: String,
+    pub api_key: String,
+    pub client: Client,
+}
+
+impl CloudOpenAIAdapter {
+    pub fn new(
+        provider: ProviderId,
+        endpoint_url: Option<&str>,
+        api_key: Option<String>,
+    ) -> AiResult<Self> {
+        let key = api_key
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                AiError::AuthRequired(format!("Missing API key for provider {:?}", provider))
+            })?;
+        let raw = endpoint_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| default_cloud_endpoint(&provider));
+        validate_endpoint_url(raw).map_err(|e| AiError::InvalidEndpoint(e.to_string()))?;
+
+        Ok(Self {
+            provider,
+            base_url: raw.trim_end_matches('/').to_string(),
+            api_key: key,
+            client: build_cloud_client()?,
+        })
+    }
+
+    pub async fn chat(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+    ) -> AiResult<LlmChatResult> {
+        let sys_with_contract = format!(
+            "{system_prompt}\n\nOUTPUT CONTRACT: You MUST return a valid JSON object with a 'translations' key: {{\"translations\": [{{\"id\": 1, \"translation\": \"...\"}}]}}"
+        );
+        let url = format!("{}/chat/completions", self.base_url);
+        let body = serde_json::json!({
+            "model": model,
+            "messages": [
+                { "role": "system", "content": sys_with_contract },
+                { "role": "user", "content": user_prompt },
+            ],
+            "temperature": temperature,
+            "response_format": { "type": "json_object" },
+        });
+
+        let resp = self
+            .client
+            .post(&url)
+            .bearer_auth(&self.api_key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| AiError::ConnectionFailed(e.to_string()))?;
+
+        let status = resp.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(AiError::AuthRequired("Invalid API key".to_string()));
+        }
+        if status.as_u16() == 429 {
+            return Err(AiError::RateLimited("Cloud API rate limit exceeded".to_string()));
+        }
+        if !status.is_success() {
+            let err_text = resp.text().await.unwrap_or_default();
+            return Err(AiError::ProviderError(format!("HTTP {status}: {err_text}")));
+        }
+
+        let val: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| AiError::ProviderError(e.to_string()))?;
+        let content = val["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let finish_reason = val["choices"][0]["finish_reason"]
+            .as_str()
+            .map(str::to_string);
+        Ok(LlmChatResult {
+            content,
+            finish_reason,
+        })
+    }
+
+    pub async fn list_models(&self) -> AiResult<ModelListResult> {
+        let url = format!("{}/models", self.base_url);
+        let resp = self
+            .client
+            .get(&url)
+            .bearer_auth(&self.api_key)
+            .send()
+            .await
+            .map_err(|e| AiError::ConnectionFailed(e.to_string()))?;
+
+        if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
+            return Err(AiError::AuthRequired("Invalid API key".to_string()));
+        }
+        if !resp.status().is_success() {
+            return Err(AiError::ProviderError(format!(
+                "Models endpoint returned HTTP {}",
+                resp.status()
+            )));
+        }
+
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            data: Vec<Item>,
+        }
+        #[derive(Deserialize)]
+        struct Item {
+            id: String,
+        }
+        let parsed: Resp = resp
+            .json()
+            .await
+            .map_err(|e| AiError::ProviderError(e.to_string()))?;
+        let models: Vec<String> = parsed.data.iter().map(|m| m.id.clone()).collect();
+        let details = models
+            .iter()
+            .map(|id| ProviderModelInfo {
+                id: id.clone(),
+                ..Default::default()
+            })
+            .collect();
+        Ok(ModelListResult {
+            provider: format!("{:?}", self.provider).to_ascii_lowercase(),
+            models,
+            model_details: details,
+            error: None,
+            auth_required: None,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct ClaudeAdapter {
+    pub base_url: String,
+    pub api_key: String,
+    pub client: Client,
+}
+
+impl ClaudeAdapter {
+    pub fn new(endpoint_url: Option<&str>, api_key: Option<String>) -> AiResult<Self> {
+        let key = api_key
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AiError::AuthRequired("Missing API key for Claude".to_string()))?;
+        let raw = endpoint_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| default_cloud_endpoint(&ProviderId::Claude));
+        validate_endpoint_url(raw).map_err(|e| AiError::InvalidEndpoint(e.to_string()))?;
+
+        Ok(Self {
+            base_url: raw.trim_end_matches('/').to_string(),
+            api_key: key,
+            client: build_cloud_client()?,
+        })
+    }
+
+    pub async fn chat(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+    ) -> AiResult<LlmChatResult> {
+        let url = format!("{}/messages", self.base_url);
+        let clamped_temp = temperature.clamp(0.0, 1.0);
+        let body = serde_json::json!({
+            "model": model,
+            "max_tokens": 4096,
+            "temperature": clamped_temp,
+            "system": system_prompt,
+            "messages": [
+                { "role": "user", "content": user_prompt }
+            ],
+        });
+
+        let resp = self
+            .client
+            .post(&url)
+            .header("x-api-key", &self.api_key)
+            .header("anthropic-version", "2023-06-01")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| AiError::ConnectionFailed(e.to_string()))?;
+
+        let status = resp.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(AiError::AuthRequired("Invalid Anthropic API key".to_string()));
+        }
+        if status.as_u16() == 429 {
+            return Err(AiError::RateLimited("Claude API rate limit exceeded".to_string()));
+        }
+        if !status.is_success() {
+            let err_text = resp.text().await.unwrap_or_default();
+            return Err(AiError::ProviderError(format!("HTTP {status}: {err_text}")));
+        }
+
+        let val: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| AiError::ProviderError(e.to_string()))?;
+        let content = val["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let finish_reason = val["stop_reason"].as_str().map(str::to_string);
+        Ok(LlmChatResult {
+            content,
+            finish_reason,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct GeminiAdapter {
+    pub base_url: String,
+    pub api_key: String,
+    pub client: Client,
+}
+
+impl GeminiAdapter {
+    pub fn new(endpoint_url: Option<&str>, api_key: Option<String>) -> AiResult<Self> {
+        let key = api_key
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AiError::AuthRequired("Missing API key for Gemini".to_string()))?;
+        let raw = endpoint_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| default_cloud_endpoint(&ProviderId::Gemini));
+        validate_endpoint_url(raw).map_err(|e| AiError::InvalidEndpoint(e.to_string()))?;
+
+        Ok(Self {
+            base_url: raw.trim_end_matches('/').to_string(),
+            api_key: key,
+            client: build_cloud_client()?,
+        })
+    }
+
+    pub async fn chat(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+    ) -> AiResult<LlmChatResult> {
+        let url = format!(
+            "{}/models/{}:generateContent?key={}",
+            self.base_url, model, self.api_key
+        );
+        let body = serde_json::json!({
+            "systemInstruction": {
+                "parts": [{ "text": system_prompt }]
+            },
+            "contents": [{
+                "role": "user",
+                "parts": [{ "text": user_prompt }]
+            }],
+            "safetySettings": [
+                { "category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_NONE" },
+                { "category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE" },
+                { "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT", "threshold": "BLOCK_NONE" },
+                { "category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_NONE" }
+            ],
+            "generationConfig": {
+                "temperature": temperature,
+                "responseMimeType": "application/json"
+            }
+        });
+
+        let resp = self
+            .client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| AiError::ConnectionFailed(e.to_string()))?;
+
+        let status = resp.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(AiError::AuthRequired("Invalid Gemini API key".to_string()));
+        }
+        if status.as_u16() == 429 {
+            return Err(AiError::RateLimited("Gemini API rate limit (429)".to_string()));
+        }
+        if !status.is_success() {
+            let err_text = resp.text().await.unwrap_or_default();
+            return Err(AiError::ProviderError(format!("HTTP {status}: {err_text}")));
+        }
+
+        let val: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| AiError::ProviderError(e.to_string()))?;
+
+        if let Some(block_reason) = val["promptFeedback"]["blockReason"].as_str() {
+            return Err(AiError::SafetyBlocked(format!(
+                "Gemini blocked prompt: {block_reason}"
+            )));
+        }
+
+        let candidate = &val["candidates"][0];
+        let finish_reason = candidate["finishReason"].as_str().map(str::to_string);
+        if finish_reason.as_deref() == Some("SAFETY") {
+            return Err(AiError::SafetyBlocked(
+                "Gemini response blocked by SAFETY filter".to_string(),
+            ));
+        }
+
+        let content = candidate["content"]["parts"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+
+        Ok(LlmChatResult {
+            content,
+            finish_reason,
+        })
+    }
+}

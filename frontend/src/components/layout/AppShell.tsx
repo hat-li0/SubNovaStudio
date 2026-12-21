@@ -1,0 +1,772 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { useProjectStore } from '../../store/projectStore';
+import { usePlayerStore } from '../../store/playerStore';
+import { useHistoryStore } from '../../store/historyStore';
+import { useBatchStore } from '../../store/batchStore';
+import { useSettingsStore } from '../../store/settingsStore';
+import { useToastStore } from '../../store/toastStore';
+import { useI18nStore } from '../../store/i18nStore';
+import { TopBar } from './TopBar';
+import { Sidebar, ActiveTab } from './Sidebar';
+import { CommandPalette } from './CommandPalette';
+import { ProjectsHub } from './ProjectsHub';
+import { VideoPlayer } from '../workspace/VideoPlayer';
+import { WaveformTimeline } from '../workspace/WaveformTimeline';
+import { BilingualSubtitleGrid } from '../workspace/BilingualSubtitleGrid';
+import { AIProviderPanel } from '../panels/AIProviderPanel';
+import { WorksArchivePanel } from '../panels/WorksArchivePanel';
+import { GlossaryManager } from '../panels/GlossaryManager';
+import { QAInspector } from '../panels/QAInspector';
+import { SyncToolsPanel } from '../panels/SyncToolsPanel';
+import { TrackExtractorModal } from '../modals/TrackExtractorModal';
+import { ExportMuxModal } from '../modals/ExportMuxModal';
+import { ProviderSettingsModal } from '../modals/ProviderSettingsModal';
+import { OnboardingWizardModal, isOnboardingCompleted } from '../modals/OnboardingWizardModal';
+import ErrorBoundary from '../common/ErrorBoundary';
+import { BatchQueueModal } from '../modals/BatchQueueModal';
+import { SeriesBibleModal } from '../modals/SeriesBibleModal';
+import { WorkStudioModal } from '../modals/WorkStudioModal';
+import { DeepResearchModal } from '../modals/DeepResearchModal';
+import { SnapshotDiffModal } from '../modals/SnapshotDiffModal';
+import { WhisperModal } from '../modals/WhisperModal';
+import { SupportProjectModal } from '../modals/SupportProjectModal';
+import { useSupportStore } from '../../store/supportStore';
+import { useWorksStore } from '../../store/worksStore';
+import { ToastContainer } from '../common/ToastContainer';
+import { ConfirmDialog } from '../common/ConfirmDialog';
+import { TaskProgressCenter } from '../common/TaskProgressCenter';
+import { SplitPaneResizer } from '../common/SplitPaneResizer';
+import { MediaTrack } from '../../core/types';
+import { api, bootstrapTauriSession, getWebSocketUrl } from '../../services/api';
+import { useTaskStore } from '../../store/taskStore';
+import { ingestFileFlow, isDesktopRuntime, openLocalPathFlow, runBackgroundWaveformExtraction } from '../../services/mediaTasks';
+
+export const AppShell: React.FC = () => {
+  const setProject = useProjectStore((s) => s.setProject);
+  const qaErrorCount = useProjectStore((s) => s.qaWarnings.filter((w) => w.severity === 'error').length);
+  const applyBatchCompleted = useProjectStore((s) => s.applyBatchCompleted);
+  const setActiveJob = useProjectStore((s) => s.setActiveJob);
+  const setTranslatingCueIds = useProjectStore((s) => s.setTranslatingCueIds);
+  const setVideoSrc = usePlayerStore((s) => s.setVideoSrc);
+  const reducedVisualEffects = useSettingsStore((s) => s.reducedVisualEffects);
+  const dir = useI18nStore((s) => s.dir);
+  const t = useI18nStore((s) => s.t);
+  const currentProjectWorkId = useProjectStore((s) => s.currentProject?.work_id);
+  const currentProjectId = useProjectStore((s) => s.currentProject?.id);
+  const isResearchOpen = useWorksStore((s) => s.isResearchOpen);
+  const isWorkStudioOpen = useWorksStore((s) => s.isStudioOpen);
+  const researchInitialWorkId = useWorksStore((s) => s.researchInitialWorkId);
+  const closeResearch = useWorksStore((s) => s.closeResearch);
+  const isBatchModalOpen = useBatchStore((s) => s.isModalOpen);
+  const activeBatchStatus = useBatchStore((s) => s.activeJob?.status);
+  const activeJobStatus = useProjectStore((s) => s.activeJob?.status);
+  const supportExportCount = useSupportStore((s) => s.exportCount);
+  const supportTranslationCount = useSupportStore((s) => s.completedTranslationCount);
+  const supportDismissedForever = useSupportStore((s) => s.dismissedForever);
+  const supportSupported = useSupportStore((s) => s.supported);
+  const isSupportModalOpen = useSupportStore((s) => s.isModalOpen);
+
+  useEffect(() => {
+    useWorksStore.getState().syncLinkedWorkForProject(currentProjectWorkId);
+  }, [currentProjectId, currentProjectWorkId]);
+
+  const [activeTab, setActiveTabState] = useState<ActiveTab>(() => {
+    try {
+      return (localStorage.getItem('subnova_active_tab') as ActiveTab) || 'ai_engine';
+    } catch {
+      return 'ai_engine';
+    }
+  });
+
+  const setActiveTab = (tab: ActiveTab) => {
+    setActiveTabState(tab);
+    try {
+      localStorage.setItem('subnova_active_tab', tab);
+    } catch {}
+  };
+
+  const [isSidebarCollapsed, setIsSidebarCollapsedState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('subnova_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const setIsSidebarCollapsed = (collapsed: boolean) => {
+    setIsSidebarCollapsedState(collapsed);
+    try {
+      localStorage.setItem('subnova_sidebar_collapsed', String(collapsed));
+    } catch {}
+  };
+
+  // Resizable studio layout state
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('subnova_sidebar_width'));
+      return Number.isFinite(saved) && saved >= 240 && saved <= 560 ? saved : 330;
+    } catch {
+      return 330;
+    }
+  });
+  const [topPaneHeightPct, setTopPaneHeightPct] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('subnova_top_pane_pct'));
+      return Number.isFinite(saved) && saved >= 20 && saved <= 75 ? saved : 44;
+    } catch {
+      return 44;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('subnova_sidebar_width', String(sidebarWidth));
+    } catch {}
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('subnova_top_pane_pct', String(topPaneHeightPct));
+    } catch {}
+  }, [topPaneHeightPct]);
+  const [focusMode, setFocusMode] = useState<boolean>(false);
+
+  // Modals state
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(() => !isOnboardingCompleted());
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isSnapshotsModalOpen, setIsSnapshotsModalOpen] = useState(false);
+  const [isSeriesBibleModalOpen, setIsSeriesBibleModalOpen] = useState(false);
+  const [isWhisperModalOpen, setIsWhisperModalOpen] = useState(false);
+  const [isProjectsHubOpen, setIsProjectsHubOpen] = useState(false);
+  const [pendingDrop, setPendingDrop] = useState<{ filePath: string; filename: string; parentDir?: string } | null>(null);
+  const globalDragCounterRef = useRef(0);
+  const resyncInFlightRef = useRef(false);
+  const completedTranslationJobIdsRef = useRef<Set<string>>(new Set());
+  const pendingOpenCheckedRef = useRef(false);
+  const [isGlobalDragOver, setIsGlobalDragOver] = useState(false);
+
+  // Track successful subtitle exports for gentle support reminder
+  useEffect(() => {
+    const onSubtitleExported = () => {
+      useSupportStore.getState().recordExportSuccess();
+    };
+    window.addEventListener('subnova:subtitle-exported', onSubtitleExported);
+    return () => window.removeEventListener('subnova:subtitle-exported', onSubtitleExported);
+  }, []);
+
+  // Open pending file passed via OS file association on startup
+  useEffect(() => {
+    if (pendingOpenCheckedRef.current) return;
+    pendingOpenCheckedRef.current = true;
+    api
+      .takePendingOpenFile()
+      .then((pending) => {
+        if (!pending?.file_path) return;
+        useToastStore.getState().addToast(
+          'info',
+          useI18nStore.getState().t('fileAssociationOpeningToast', { filename: pending.filename })
+        );
+        ingestFileFlow({
+          filePath: pending.file_path,
+          filename: pending.filename,
+          parentDir: pending.parent_dir,
+          ingestMode: 'native_drop',
+          onOpenExtractor: (mediaPath, tracks) => {
+            setExtractorState({ isOpen: true, mediaPath, tracks });
+          },
+        });
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const onFocusQaPanel = () => {
+      setActiveTab('qa_linter');
+      setIsSidebarCollapsed(false);
+    };
+    window.addEventListener('subnova-focus-qa-panel', onFocusQaPanel);
+    return () => window.removeEventListener('subnova-focus-qa-panel', onFocusQaPanel);
+  }, []);
+
+  useEffect(() => {
+    if (isProjectsHubOpen) {
+      globalDragCounterRef.current = 0;
+      setIsGlobalDragOver(false);
+      return;
+    }
+    const onGlobalNativeDrop = (ev: Event) => {
+      globalDragCounterRef.current = 0;
+      setIsGlobalDragOver(false);
+      const detail = (
+        ev as CustomEvent<{
+          paths?: string[];
+          filePath?: string;
+          filename?: string;
+          parentDir?: string;
+          droppedAtMs?: number;
+        }>
+      ).detail;
+      const targetPath = detail?.paths?.[0] || detail?.filePath;
+      if (!targetPath) return;
+      openLocalPathFlow({
+        filePath: targetPath,
+        filename: detail?.filename,
+        parentDir: detail?.parentDir,
+        droppedAtMs: detail?.droppedAtMs,
+        ingestMode: 'native_drop',
+        onOpenExtractor: (mediaPath, tracks) => {
+          setExtractorState({ isOpen: true, mediaPath, tracks });
+        },
+      });
+    };
+    window.addEventListener('subnova:native-drop', onGlobalNativeDrop);
+    return () => window.removeEventListener('subnova:native-drop', onGlobalNativeDrop);
+  }, [isProjectsHubOpen]);
+
+  const handleGlobalDragEnter = (e: React.DragEvent) => {
+    if (isProjectsHubOpen) return;
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    globalDragCounterRef.current += 1;
+    if (globalDragCounterRef.current === 1) {
+      setIsGlobalDragOver(true);
+    }
+  };
+
+  const handleGlobalDragOver = (e: React.DragEvent) => {
+    if (isProjectsHubOpen) return;
+    e.preventDefault();
+  };
+
+  const handleGlobalDragLeave = (e: React.DragEvent) => {
+    if (isProjectsHubOpen) return;
+    e.preventDefault();
+    globalDragCounterRef.current = Math.max(0, globalDragCounterRef.current - 1);
+    if (globalDragCounterRef.current === 0) {
+      setIsGlobalDragOver(false);
+    }
+  };
+
+  const handleGlobalDrop = (e: React.DragEvent) => {
+    if (isProjectsHubOpen) return;
+    e.preventDefault();
+    globalDragCounterRef.current = 0;
+    setIsGlobalDragOver(false);
+
+    if (isDesktopRuntime()) {
+      // Let drop bubble to document so pywebview's native drop handler dispatches subnova-native-drop
+      return;
+    }
+    if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+    const file = e.dataTransfer.files[0];
+    const nativePath = ((file as any).path as string | undefined) || '';
+    const parentDir =
+      nativePath && (nativePath.includes('\\') || nativePath.includes('/'))
+        ? nativePath.split(/[\\/]/).slice(0, -1).join('\\')
+        : undefined;
+    ingestFileFlow({
+      filePath: nativePath,
+      filename: file.name,
+      parentDir,
+      fileBlob: file,
+      onOpenExtractor: (mediaPath, tracks) => {
+        setExtractorState({ isOpen: true, mediaPath, tracks });
+      },
+    });
+  };
+
+  const [extractorState, setExtractorState] = useState<{
+    isOpen: boolean;
+    mediaPath: string;
+    tracks: MediaTrack[];
+  }>({
+    isOpen: false,
+    mediaPath: '',
+    tracks: [],
+  });
+
+  // Respectful auto-prompt guard: only open when completely idle
+  const isAnyOtherModalOpen =
+    isOnboardingOpen ||
+    isCommandPaletteOpen ||
+    isExportModalOpen ||
+    isSettingsModalOpen ||
+    isSnapshotsModalOpen ||
+    isSeriesBibleModalOpen ||
+    isWhisperModalOpen ||
+    isProjectsHubOpen ||
+    extractorState.isOpen ||
+    isResearchOpen ||
+    isBatchModalOpen ||
+    isWorkStudioOpen;
+  const isJobBusy =
+    activeJobStatus === 'running' ||
+    activeBatchStatus === 'running' ||
+    activeBatchStatus === 'paused';
+
+  useEffect(() => {
+    if (isAnyOtherModalOpen || isJobBusy || isSupportModalOpen) return;
+    if (!useSupportStore.getState().canAutoPrompt()) return;
+
+    const timer = setTimeout(() => {
+      const store = useSupportStore.getState();
+      const jobNow = useProjectStore.getState().activeJob?.status;
+      const batchNow = useBatchStore.getState().activeJob?.status;
+      if (jobNow === 'running' || batchNow === 'running' || batchNow === 'paused') return;
+      if (!store.canAutoPrompt()) return;
+      store.openModal(store.exportCount >= 3 ? 'exports' : 'translation');
+    }, 1500);
+
+    return () => clearTimeout(timer);
+  }, [
+    isAnyOtherModalOpen,
+    isJobBusy,
+    isSupportModalOpen,
+    supportExportCount,
+    supportTranslationCount,
+    supportDismissedForever,
+    supportSupported,
+  ]);
+
+  // Global Studio Keyboard Shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInputFocused =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      if (mod && key === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (mod && key === 's') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('subnova-commit-active-edit'));
+        useProjectStore
+          .getState()
+          .saveCurrentProject()
+          .then((saved) => {
+            if (saved) {
+              useToastStore.getState().addToast('success', useI18nStore.getState().t('saved'));
+            }
+          })
+          .catch((err: any) => {
+            useToastStore.getState().addToast('error', err?.message || 'Save failed');
+          });
+        return;
+      }
+      if (mod && key === 'e') {
+        e.preventDefault();
+        setIsExportModalOpen(true);
+        return;
+      }
+      if (mod && e.shiftKey && key === 'b') {
+        e.preventDefault();
+        useBatchStore.getState().openModal();
+        return;
+      }
+
+      if (isInputFocused) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        const ps = usePlayerStore.getState();
+        ps.setIsPlaying(!ps.isPlaying);
+      } else if (mod && key === 'z') {
+        e.preventDefault();
+        const prev = useHistoryStore.getState().undo(useProjectStore.getState().cues);
+        if (prev) useProjectStore.getState().setCues(prev, false);
+      } else if (mod && key === 'y') {
+        e.preventDefault();
+        const next = useHistoryStore.getState().redo(useProjectStore.getState().cues);
+        if (next) useProjectStore.getState().setCues(next, false);
+      } else if (mod && key === 'n') {
+        e.preventDefault();
+        const ps = useProjectStore.getState();
+        ps.addCue(ps.activeCueId ?? undefined);
+      } else if (mod && key === 'm') {
+        e.preventDefault();
+        useProjectStore.getState().mergeAdjacentCues();
+      } else if (mod && e.key === '\\') {
+        e.preventDefault();
+        const ps = useProjectStore.getState();
+        if (ps.activeCueId !== null) {
+          ps.splitCueAtTime(ps.activeCueId, usePlayerStore.getState().currentTimeMs);
+        }
+      } else if (e.key === 'Delete') {
+        const ps = useProjectStore.getState();
+        if (ps.selectedCueIds.length > 0) {
+          e.preventDefault();
+          ps.deleteSelectedCues();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // Load initial project & restore media/waveform on startup
+  useEffect(() => {
+    api
+      .getProjects()
+      .then(async (projects) => {
+        if (projects.length > 0) {
+          const full = await api.getProject(projects[0].id);
+          setProject(full);
+          if (full.media_path) {
+            setVideoSrc(`/media/stream?path=${encodeURIComponent(full.media_path)}`);
+            runBackgroundWaveformExtraction(full.id, full.media_path, full.original_filename || full.name).catch(() => {});
+          }
+        } else {
+          setIsProjectsHubOpen(true);
+        }
+      })
+      .catch(() => {
+        setIsProjectsHubOpen(true);
+      });
+  }, []);
+
+  // WebSocket Live Updates Connection with ping/pong, system_log -> Toast, and exponential backoff
+  useEffect(() => {
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let ws: WebSocket | null = null;
+    let isDisposed = false;
+    let attempt = 0;
+
+    async function connectWs() {
+      if (isDisposed) return;
+      await bootstrapTauriSession();
+      if (isDisposed) return;
+      const wsUrl = getWebSocketUrl();
+      try {
+        ws = new WebSocket(wsUrl);
+
+        ws.onopen = () => {
+          attempt = 0;
+        };
+
+        ws.onmessage = (event) => {
+          if (event.data === 'ping') {
+            try {
+              ws?.send('pong');
+            } catch {}
+            return;
+          }
+          try {
+            const msg = JSON.parse(event.data);
+            const activeProject = useProjectStore.getState().currentProject;
+
+            if (msg.event === 'system_log' && msg.data?.message) {
+              const lvl = String(msg.data.level || 'info').toLowerCase();
+              if (lvl === 'error' || lvl === 'warning') {
+                useToastStore.getState().addToast(lvl === 'error' ? 'error' : 'warning', msg.data.message);
+              }
+            } else if (msg.event === 'batch_translating') {
+              if (activeProject && msg.data?.project_id && msg.data.project_id !== activeProject.id) return;
+              if (msg.data?.cue_ids) setTranslatingCueIds(msg.data.cue_ids, 'add');
+            } else if (msg.event === 'batch_completed') {
+              if (activeProject && msg.data?.project_id && msg.data.project_id !== activeProject.id) return;
+              if (msg.data?.results) applyBatchCompleted(msg.data.results);
+            } else if (msg.event === 'cue_delta' && msg.data) {
+              const result = useProjectStore.getState().applyCueDelta(msg.data);
+              if (result === 'gap' && activeProject && !resyncInFlightRef.current) {
+                resyncInFlightRef.current = true;
+                api
+                  .getProject(activeProject.id)
+                  .then((proj) => {
+                    if (useProjectStore.getState().currentProject?.id === proj.id) {
+                      useProjectStore.getState().syncProjectFromServer(proj);
+                    }
+                  })
+                  .catch(() => {})
+                  .finally(() => {
+                    resyncInFlightRef.current = false;
+                  });
+              }
+            } else if (msg.event === 'batch_done') {
+              if (activeProject && msg.data?.project_id && msg.data.project_id !== activeProject.id) return;
+              if (msg.data?.cue_ids) setTranslatingCueIds(msg.data.cue_ids, 'remove');
+            } else if (msg.event === 'season_queue_progress' && msg.data) {
+              useBatchStore.getState().applySeasonQueueProgress(msg.data);
+            } else if (msg.event === 'mux_progress' && msg.data) {
+              window.dispatchEvent(new CustomEvent('subnova-mux-progress', { detail: msg.data }));
+            } else if (msg.event === 'whisper_download_progress' && msg.data) {
+              window.dispatchEvent(new CustomEvent('subnova-whisper-download-progress', { detail: msg.data }));
+            } else if (msg.event === 'whisper_transcribe_progress' && msg.data) {
+              window.dispatchEvent(new CustomEvent('subnova-whisper-transcribe-progress', { detail: msg.data }));
+            } else if (msg.event === 'waveform_peaks_progress' && msg.data) {
+              window.dispatchEvent(new CustomEvent('subnova-waveform-peaks-progress', { detail: msg.data }));
+            } else if (msg.event === 'project_updated' && msg.data?.project_id) {
+              if (activeProject && msg.data.project_id === activeProject.id && !resyncInFlightRef.current) {
+                resyncInFlightRef.current = true;
+                api
+                  .getProject(activeProject.id)
+                  .then((proj) => {
+                    if (useProjectStore.getState().currentProject?.id === proj.id) {
+                      useProjectStore.getState().syncProjectFromServer(proj);
+                    }
+                  })
+                  .catch(() => {})
+                  .finally(() => {
+                    resyncInFlightRef.current = false;
+                  });
+              }
+            } else if (msg.event === 'task_progress' && msg.data) {
+              useTaskStore.getState().applyWsTaskProgress(msg.data);
+            } else if (msg.event === 'translation_progress') {
+              if (activeProject && msg.data?.project_id && msg.data.project_id !== activeProject.id) return;
+              const remainingUntranslated = msg.data.untranslated_cues ?? msg.data.failed_cues ?? 0;
+              const hasFailed = remainingUntranslated > 0;
+              setActiveJob({
+                id: msg.data.job_id,
+                project_id: msg.data.project_id,
+                status: msg.data.status,
+                total_cues: msg.data.total,
+                completed_cues: msg.data.completed,
+                failed_cues: msg.data.failed_cues ?? remainingUntranslated,
+                translated_cues: msg.data.translated_cues,
+                skipped_cues: msg.data.skipped_cues,
+                untranslated_cues: msg.data.untranslated_cues,
+                untranslated_cue_ids: msg.data.untranslated_cue_ids,
+                current_batch: msg.data.current_batch,
+                total_batches: msg.data.total_batches,
+                error_message:
+                  msg.data.status === 'failed' || (msg.data.status === 'completed' && hasFailed)
+                    ? (msg.data.message || null)
+                    : null,
+              });
+              if (msg.data.status === 'completed' && !hasFailed) {
+                const completedJobId = typeof msg.data.job_id === 'string' ? msg.data.job_id : '';
+                if (completedJobId && !completedTranslationJobIdsRef.current.has(completedJobId)) {
+                  completedTranslationJobIdsRef.current.add(completedJobId);
+                  useSupportStore.getState().recordTranslationSuccess();
+                }
+              }
+              if (msg.data.status === 'completed' && msg.data.auto_saved_path) {
+                const savedPath = String(msg.data.auto_saved_path);
+                useToastStore.getState().addToast(
+                  hasFailed ? 'warning' : 'success',
+                  hasFailed
+                    ? useI18nStore.getState().t('shellPartialCompleteSaved', { count: remainingUntranslated, path: savedPath })
+                    : useI18nStore.getState().t('shellAutoSavedSameFolder', { path: savedPath }),
+                  {
+                    actionLabel: useI18nStore.getState().t('shellOpenFolder'),
+                    onAction: () => {
+                      api.openInExplorer(savedPath).catch(() => {});
+                    },
+                    durationMs: 7000,
+                  }
+                );
+              }
+              if (['completed', 'cancelled', 'paused', 'failed'].includes(msg.data.status)) {
+                if (msg.data.status !== 'paused') {
+                  setTranslatingCueIds([], 'clear');
+                }
+              }
+            }
+          } catch {}
+        };
+
+        ws.onclose = () => {
+          if (!isDisposed) {
+            const delay = Math.min(15000, 1500 * Math.pow(1.6, attempt));
+            attempt += 1;
+            reconnectTimer = setTimeout(connectWs, delay);
+          }
+        };
+
+        ws.onerror = () => {
+          try {
+            ws?.close();
+          } catch {}
+        };
+      } catch {
+        if (!isDisposed) {
+          const delay = Math.min(15000, 1500 * Math.pow(1.6, attempt));
+          attempt += 1;
+          reconnectTimer = setTimeout(connectWs, delay);
+        }
+      }
+    }
+
+    connectWs();
+    return () => {
+      isDisposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (ws) ws.close();
+    };
+  }, []);
+
+  return (
+    <div
+      dir={dir}
+      onDragEnter={handleGlobalDragEnter}
+      onDragOver={handleGlobalDragOver}
+      onDragLeave={handleGlobalDragLeave}
+      onDrop={handleGlobalDrop}
+      className={`relative flex flex-col h-screen w-screen bg-obsidian-canvas text-slate-100 overflow-hidden font-sans ${
+        reducedVisualEffects ? 'subnova-reduced-fx' : ''
+      }`}
+    >
+      {isGlobalDragOver && !isProjectsHubOpen && (
+        <div className="fixed inset-0 z-40 pointer-events-none bg-obsidian-canvas/85 border-4 border-dashed border-indigo-500 flex items-center justify-center">
+          <div className="px-6 py-4 rounded-xl bg-obsidian-card border border-indigo-500/60 text-center">
+            <p className="text-sm font-semibold text-indigo-300">{t('shellDropToOpen')}</p>
+            <p className="text-xs text-slate-400 mt-1">MKV, MP4, WEBM, SRT, ASS, VTT</p>
+          </div>
+        </div>
+      )}
+      <TopBar
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        onOpenExportModal={() => setIsExportModalOpen(true)}
+        onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
+        onOpenProjectsHub={() => setIsProjectsHubOpen(true)}
+        onOpenBatchModal={() => useBatchStore.getState().openModal()}
+        onOpenSeriesBibleModal={() => setIsSeriesBibleModalOpen(true)}
+        onOpenSnapshotsModal={() => setIsSnapshotsModalOpen(true)}
+        onOpenWhisperModal={() => setIsWhisperModalOpen(true)}
+        onOpenSupportModal={() => useSupportStore.getState().openModal('manual')}
+        focusMode={focusMode}
+        onToggleFocusMode={() => setFocusMode((f) => !f)}
+      />
+
+      <div className="flex flex-1 overflow-hidden">
+        {!focusMode && (
+          <Sidebar
+            activeTab={activeTab}
+            setActiveTab={setActiveTab}
+            isCollapsed={isSidebarCollapsed}
+            setIsCollapsed={setIsSidebarCollapsed}
+            qaCount={qaErrorCount}
+          />
+        )}
+
+        {!focusMode && !isSidebarCollapsed && (
+          <>
+            <aside
+              style={{ width: `${sidebarWidth}px` }}
+              className="min-w-[260px] max-w-[480px] h-full bg-obsidian-card border-e border-obsidian-border flex flex-col overflow-hidden shrink-0"
+            >
+              {activeTab === 'ai_engine' && <AIProviderPanel />}
+              {activeTab === 'works_archive' && <WorksArchivePanel />}
+              {activeTab === 'glossary' && <GlossaryManager />}
+              {activeTab === 'qa_linter' && <QAInspector />}
+              {activeTab === 'sync_tools' && <SyncToolsPanel />}
+            </aside>
+            <SplitPaneResizer
+              orientation="vertical"
+              ariaLabel="Resize inspector panel"
+              onResize={(delta) => setSidebarWidth((w) => Math.max(260, Math.min(480, w + delta)))}
+            />
+          </>
+        )}
+
+        <main className="flex-1 flex flex-col p-2 gap-1.5 overflow-hidden bg-obsidian-canvas min-w-0">
+          {!focusMode && (
+            <>
+              <div
+                style={{ height: `${topPaneHeightPct}%` }}
+                className="min-h-[220px] grid grid-cols-1 lg:grid-cols-[1fr_1.3fr] gap-2 shrink-0"
+              >
+                <div className="h-full overflow-hidden">
+                  <VideoPlayer />
+                </div>
+                <div className="h-full overflow-hidden hidden lg:block">
+                  <WaveformTimeline />
+                </div>
+              </div>
+              <SplitPaneResizer
+                orientation="horizontal"
+                ariaLabel="Resize video and subtitle grid split"
+                onResize={(delta) =>
+                  setTopPaneHeightPct((pct) => {
+                    const next = pct + (delta / Math.max(400, window.innerHeight)) * 100;
+                    return Math.max(22, Math.min(68, next));
+                  })
+                }
+              />
+            </>
+          )}
+
+          <div className="flex-1 overflow-hidden min-h-[240px]">
+            <BilingualSubtitleGrid onOpenProjectsHub={() => setIsProjectsHubOpen(true)} />
+          </div>
+        </main>
+      </div>
+
+      {/* Modals & Overlays */}
+      <CommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        onOpenExportModal={() => setIsExportModalOpen(true)}
+      />
+
+      <ProjectsHub
+        isOpen={isProjectsHubOpen}
+        onClose={() => setIsProjectsHubOpen(false)}
+        onOpenExtractor={(mediaPath, tracks) => {
+          setExtractorState({ isOpen: true, mediaPath, tracks });
+        }}
+        pendingDrop={pendingDrop}
+        onConsumePendingDrop={() => setPendingDrop(null)}
+      />
+
+      <TrackExtractorModal
+        isOpen={extractorState.isOpen}
+        onClose={() => setExtractorState({ isOpen: false, mediaPath: '', tracks: [] })}
+        mediaPath={extractorState.mediaPath}
+        tracks={extractorState.tracks}
+      />
+
+      <ExportMuxModal isOpen={isExportModalOpen} onClose={() => setIsExportModalOpen(false)} />
+      <ProviderSettingsModal
+        isOpen={isSettingsModalOpen}
+        onClose={() => setIsSettingsModalOpen(false)}
+        onOpenOnboarding={() => setIsOnboardingOpen(true)}
+        onOpenSupportModal={() => useSupportStore.getState().openModal('manual')}
+      />
+      <ErrorBoundary>
+        <SupportProjectModal />
+      </ErrorBoundary>
+      <ErrorBoundary>
+        <OnboardingWizardModal
+          isOpen={isOnboardingOpen}
+          onClose={() => setIsOnboardingOpen(false)}
+        />
+      </ErrorBoundary>
+      <ErrorBoundary>
+        <SeriesBibleModal
+          isOpen={isSeriesBibleModalOpen}
+          onClose={() => setIsSeriesBibleModalOpen(false)}
+        />
+      </ErrorBoundary>
+      <ErrorBoundary>
+        <WhisperModal
+          isOpen={isWhisperModalOpen}
+          onClose={() => setIsWhisperModalOpen(false)}
+        />
+      </ErrorBoundary>
+      <SnapshotDiffModal isOpen={isSnapshotsModalOpen} onClose={() => setIsSnapshotsModalOpen(false)} />
+      <BatchQueueModal />
+      <WorkStudioModal />
+      <DeepResearchModal
+        isOpen={isResearchOpen}
+        onClose={closeResearch}
+        targetWorkId={researchInitialWorkId}
+      />
+      <TaskProgressCenter />
+      <ToastContainer />
+      <ConfirmDialog />
+    </div>
+  );
+};

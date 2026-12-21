@@ -1,0 +1,885 @@
+use regex::Regex;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use subnova_core::SubtitleCue;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormatMetadata {
+    pub leading_tags: String,
+    pub trailing_tags: String,
+    pub bracket_pair: Option<(String, String)>,
+    pub line_count: usize,
+    pub has_hard_space: bool,
+    pub has_italic_block: bool,
+    pub is_symbol_font: bool,
+    pub is_vector_drawing: bool,
+}
+
+fn symbol_font_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(
+        &RE,
+        r"(?i)\\fn(?:Webdings|Wingdings(?:\s*[23])?|Marlett|Symbol)\b",
+    )
+}
+
+fn vector_span_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(
+        &RE,
+        r"\{[^}]*\\p[1-9]\d*[^}]*\}[\s\S]*?(?:\{[^}]*\\p0[^}]*\}|$)",
+    )
+}
+
+fn leading_tags_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"^(?:\{[^}]+\})+")
+}
+
+fn trailing_tags_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"(?:\{[^}]+\})+$")
+}
+
+fn any_ass_tag_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"\{[^}]*\}")
+}
+
+fn raw_byte_token_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"<0x[0-9A-Fa-f]{2}>")
+}
+
+fn stray_block_html_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"(?i)</?(?:div|p|span|br)\b[^>]*/?>")
+}
+
+fn corrupted_arabic_backslash_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"\\([\u{0600}-\u{06FF}])")
+}
+
+fn stutter_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"\b([A-Za-z]{1,2})(?:-[A-Za-z]{1,2})*-([A-Za-z]{2,})\b")
+}
+
+fn karaoke_tag_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"(?i)\{[^}]*\\(?:k|kf|ko|K)\d*[^}]*\}")
+}
+
+const BRACKET_PAIRS: [(&str, &str); 6] = [
+    ("(", ")"),
+    ("[", "]"),
+    ("【", "】"),
+    ("「", "」"),
+    ("『", "』"),
+    ("（", "）"),
+];
+
+pub fn extract_clean_dialogue(source_text: &str) -> (String, FormatMetadata) {
+    let mut meta = FormatMetadata::default();
+    if symbol_font_re().is_some_and(|re| re.is_match(source_text)) {
+        meta.is_symbol_font = true;
+        return (String::new(), meta);
+    }
+
+    let without_vec = vector_span_re()
+        .map_or_else(|| source_text.to_string(), |re| re.replace_all(source_text, "").into_owned());
+    if without_vec.trim().is_empty() && source_text.contains("\\p") {
+        meta.is_vector_drawing = true;
+        return (String::new(), meta);
+    }
+
+    let mut work = without_vec;
+    if let Some(m) = leading_tags_re().and_then(|re| re.find(&work)) {
+        meta.leading_tags = m.as_str().to_string();
+        work = work[m.end()..].to_string();
+    }
+    if let Some(m) = trailing_tags_re().and_then(|re| re.find(&work)) {
+        meta.trailing_tags = m.as_str().to_string();
+        work = work[..m.start()].to_string();
+    }
+
+    meta.has_hard_space = work.contains("\\h");
+    meta.has_italic_block = work.contains("{\\i1}");
+
+    let normalized_breaks = work.replace("\\N", "\n").replace("\\n", "\n");
+    meta.line_count = normalized_breaks.lines().count().max(1);
+
+    let stripped_tags = any_ass_tag_re()
+        .map_or_else(|| normalized_breaks.clone(), |re| re.replace_all(&normalized_breaks, "").into_owned())
+        .replace("\\h", " ");
+    let mut clean = stripped_tags.trim().to_string();
+
+    for (open, close) in BRACKET_PAIRS {
+        if clean.starts_with(open) && clean.ends_with(close) && clean.len() > open.len() + close.len() {
+            let inner = clean[open.len()..clean.len() - close.len()].trim();
+            if !inner.is_empty() {
+                meta.bracket_pair = Some((open.to_string(), close.to_string()));
+                clean = inner.to_string();
+                break;
+            }
+        }
+    }
+
+    (clean, meta)
+}
+
+pub fn normalize_stutter(text: &str, glossary: &[String]) -> String {
+    let Some(re) = stutter_re() else {
+        return text.to_string();
+    };
+    let mut current = text.to_string();
+    for _ in 0..3 {
+        let next = re
+            .replace_all(&current, |caps: &regex::Captures| {
+                let prefix = &caps[1];
+                let word = &caps[2];
+                let full = &caps[0];
+                if glossary.iter().any(|g| g.eq_ignore_ascii_case(full)) {
+                    return full.to_string();
+                }
+                if word
+                    .chars()
+                    .next()
+                    .zip(prefix.chars().next())
+                    .map(|(a, b)| a.eq_ignore_ascii_case(&b))
+                    .unwrap_or(false)
+                {
+                    word.to_string()
+                } else {
+                    full.to_string()
+                }
+            })
+            .to_string();
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    current
+}
+
+pub fn clean_corrupted_backslashes(text: &str) -> String {
+    let mut out = text.replace(['¿', '¡'], "");
+    out = out.replace("\\\\N", "\\N").replace("\\\\n", "\\n").replace("\\\\h", "\\h");
+    if let Some(re) = corrupted_arabic_backslash_re() {
+        out = re.replace_all(&out, "$1").into_owned();
+    }
+    out
+}
+
+pub fn strip_raw_byte_tokens_and_stray_html(text: &str) -> String {
+    let no_bytes = raw_byte_token_re()
+        .map_or(std::borrow::Cow::Borrowed(text), |re| re.replace_all(text, ""));
+    let no_stray = stray_block_html_re()
+        .map_or(std::borrow::Cow::Borrowed(no_bytes.as_ref()), |re| {
+            re.replace_all(&no_bytes, "")
+        });
+    no_stray.trim().to_string()
+}
+
+fn balance_ass_braces(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_brace = false;
+    for ch in text.chars() {
+        match ch {
+            '{' => {
+                if !in_brace {
+                    in_brace = true;
+                    out.push('{');
+                }
+            }
+            '}' => {
+                if in_brace {
+                    in_brace = false;
+                    out.push('}');
+                }
+            }
+            _ => out.push(ch),
+        }
+    }
+    if in_brace {
+        out.push('}');
+    }
+    out
+}
+
+fn split_ass_override_tags(inner: &str) -> Vec<String> {
+    let mut collapsed = String::with_capacity(inner.len());
+    let mut prev_bs = false;
+    for ch in inner.chars() {
+        if ch == '\\' {
+            if !prev_bs {
+                collapsed.push('\\');
+                prev_bs = true;
+            }
+        } else {
+            prev_bs = false;
+            collapsed.push(ch);
+        }
+    }
+
+    let mut tags = Vec::new();
+    let mut cur = String::new();
+    let mut paren_depth = 0usize;
+    for ch in collapsed.chars() {
+        if ch == '(' {
+            paren_depth += 1;
+            cur.push(ch);
+        } else if ch == ')' {
+            paren_depth = paren_depth.saturating_sub(1);
+            cur.push(ch);
+        } else if ch == '\\' && paren_depth == 0 {
+            if !cur.is_empty() {
+                tags.push(std::mem::take(&mut cur));
+            }
+            cur.push('\\');
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() {
+        tags.push(cur);
+    }
+    tags
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToggleKind {
+    Italic,
+    Bold,
+    Underline,
+    Strikeout,
+}
+
+fn classify_toggle_tag(tag: &str) -> Option<(ToggleKind, bool)> {
+    let t = tag.trim();
+    match t {
+        "\\i1" => Some((ToggleKind::Italic, true)),
+        "\\i0" => Some((ToggleKind::Italic, false)),
+        "\\u1" => Some((ToggleKind::Underline, true)),
+        "\\u0" => Some((ToggleKind::Underline, false)),
+        "\\s1" => Some((ToggleKind::Strikeout, true)),
+        "\\s0" => Some((ToggleKind::Strikeout, false)),
+        "\\b0" => Some((ToggleKind::Bold, false)),
+        _ => {
+            if let Some(rest) = t.strip_prefix("\\b") {
+                if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(val) = rest.parse::<u32>() {
+                        return Some((ToggleKind::Bold, val > 0));
+                    }
+                }
+            }
+            None
+        }
+    }
+}
+
+fn is_reset_tag(tag: &str) -> bool {
+    let t = tag.trim();
+    t == "\\r" || (t.starts_with("\\r") && !t[2..].starts_with(|c: char| c.is_ascii_alphabetic()))
+}
+
+enum AssSegment {
+    Block(Vec<String>),
+    Text(String),
+}
+
+pub fn sanitize_ass_tags(text: &str) -> String {
+    if vector_span_re().is_some_and(|re| re.is_match(text)) {
+        return text.to_string();
+    }
+
+    let balanced = balance_ass_braces(text);
+    let mut segments: Vec<AssSegment> = Vec::new();
+    let mut rest = balanced.as_str();
+    while let Some(open_idx) = rest.find('{') {
+        if open_idx > 0 {
+            segments.push(AssSegment::Text(rest[..open_idx].to_string()));
+        }
+        let after_open = &rest[open_idx + 1..];
+        if let Some(close_idx) = after_open.find('}') {
+            let inner = &after_open[..close_idx];
+            let tags = split_ass_override_tags(inner);
+            if !tags.is_empty() {
+                segments.push(AssSegment::Block(tags));
+            }
+            rest = &after_open[close_idx + 1..];
+        } else {
+            break;
+        }
+    }
+    if !rest.is_empty() {
+        segments.push(AssSegment::Text(rest.to_string()));
+    }
+
+    // Pass A: Strip empty/redundant adjacent override toggle pairs
+    loop {
+        let mut changed = false;
+        segments.retain(|seg| match seg {
+            AssSegment::Block(tags) => !tags.is_empty(),
+            AssSegment::Text(t) => !t.is_empty(),
+        });
+
+        for segment in &mut segments {
+            if let AssSegment::Block(tags) = segment {
+                let mut k = 0;
+                while k + 1 < tags.len() {
+                    if let (Some((k1, true)), Some((k2, false))) =
+                        (classify_toggle_tag(&tags[k]), classify_toggle_tag(&tags[k + 1]))
+                    {
+                        if k1 == k2 {
+                            tags.remove(k + 1);
+                            tags.remove(k);
+                            changed = true;
+                            continue;
+                        }
+                    }
+                    k += 1;
+                }
+            }
+        }
+
+        for i in 0..segments.len().saturating_sub(1) {
+            let (left_slice, right_slice) = segments.split_at_mut(i + 1);
+            if let (AssSegment::Block(left_tags), AssSegment::Block(right_tags)) =
+                (&mut left_slice[i], &mut right_slice[0])
+            {
+                let mut li = 0;
+                while li < left_tags.len() {
+                    if let Some((kind, true)) = classify_toggle_tag(&left_tags[li]) {
+                        if let Some(ri) = right_tags
+                            .iter()
+                            .position(|rt| classify_toggle_tag(rt) == Some((kind, false)))
+                        {
+                            left_tags.remove(li);
+                            right_tags.remove(ri);
+                            changed = true;
+                            continue;
+                        }
+                    }
+                    li += 1;
+                }
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+
+    // Pass B: Remove orphaned closing tags with no matching opener
+    let mut i_open = false;
+    let mut b_open = false;
+    let mut u_open = false;
+    let mut s_open = false;
+
+    for seg in &mut segments {
+        if let AssSegment::Block(tags) = seg {
+            tags.retain(|tag| {
+                if is_reset_tag(tag) {
+                    i_open = false;
+                    b_open = false;
+                    u_open = false;
+                    s_open = false;
+                    return true;
+                }
+                if let Some((kind, is_open_tag)) = classify_toggle_tag(tag) {
+                    let state = match kind {
+                        ToggleKind::Italic => &mut i_open,
+                        ToggleKind::Bold => &mut b_open,
+                        ToggleKind::Underline => &mut u_open,
+                        ToggleKind::Strikeout => &mut s_open,
+                    };
+                    if is_open_tag {
+                        *state = true;
+                        true
+                    } else if *state {
+                        *state = false;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                }
+            });
+        }
+    }
+
+    let mut out = String::with_capacity(balanced.len());
+    for seg in segments {
+        match seg {
+            AssSegment::Block(tags) if !tags.is_empty() => {
+                out.push('{');
+                for t in tags {
+                    out.push_str(&t);
+                }
+                out.push('}');
+            }
+            AssSegment::Text(t) => out.push_str(&t),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn visible_len(s: &str) -> usize {
+    let no_tags = any_ass_tag_re()
+        .map_or(std::borrow::Cow::Borrowed(s), |re| re.replace_all(s, ""));
+    no_tags
+        .chars()
+        .filter(|&c| !matches!(c, '\u{200F}' | '\u{200E}'))
+        .count()
+}
+
+fn tokenize_preserving_ass_tags(s: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut in_brace = false;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '{' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                in_brace = true;
+            }
+            '}' => {
+                in_brace = false;
+            }
+            _ if ch.is_whitespace() && !in_brace => {
+                if let Some(st) = start.take() {
+                    tokens.push(&s[st..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        tokens.push(&s[st..]);
+    }
+    tokens
+}
+
+pub fn balance_arabic_lines(text: &str, target_line_count: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let single_line = trimmed.replace("\\N", " ").replace('\n', " ");
+    let lead_end = leading_tags_re()
+        .and_then(|re| re.find(&single_line))
+        .map(|m| m.end())
+        .unwrap_or(0);
+    let trail_start = if lead_end < single_line.len() {
+        trailing_tags_re()
+            .and_then(|re| re.find(&single_line[lead_end..]))
+            .map(|m| lead_end + m.start())
+            .unwrap_or(single_line.len())
+    } else {
+        single_line.len()
+    };
+    let leading = &single_line[..lead_end];
+    let core = single_line[lead_end..trail_start].trim();
+    let trailing = &single_line[trail_start..];
+
+    let words = tokenize_preserving_ass_tags(core);
+    if words.len() < 2 {
+        return trimmed.to_string();
+    }
+
+    let need_two_lines = target_line_count >= 2 || visible_len(core) > 42;
+    if !need_two_lines {
+        return format!("{leading}{core}{trailing}");
+    }
+
+    let mut best_idx = 1usize;
+    let mut best_score = i64::MAX;
+
+    for i in 1..words.len() {
+        let left = words[..i].join(" ");
+        let right = words[i..].join(" ");
+        let diff = (visible_len(&left) as i64 - visible_len(&right) as i64).abs();
+        let punct_bonus = if left
+            .chars()
+            .last()
+            .map(|c| matches!(c, '،' | '؛' | '؟' | '.' | '!' | ':' | '-' | '—'))
+            .unwrap_or(false)
+        {
+            8
+        } else {
+            0
+        };
+        let score = diff - punct_bonus;
+        if score < best_score {
+            best_score = score;
+            best_idx = i;
+        }
+    }
+
+    format!(
+        "{leading}{}\n{}{trailing}",
+        words[..best_idx].join(" "),
+        words[best_idx..].join(" ")
+    )
+}
+
+fn balance_html_inline_tags(text: &str) -> String {
+    let mut out = text.to_string();
+    for tag in ["i", "b", "u"] {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        let opens = out.matches(&open).count();
+        let closes = out.matches(&close).count();
+        if opens > closes {
+            for _ in 0..(opens - closes) {
+                out.push_str(&close);
+            }
+        }
+    }
+    out
+}
+
+fn taa_marbuta_pronoun_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(
+        &RE,
+        r"([\u{0621}-\u{064A}])ة(هم|ها|هن|كم|كن|نا|ه)($|[\s،؛؟!.,:;\-—…\u{200F}\u{200E}])",
+    )
+}
+
+fn multi_space_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r" {2,}")
+}
+
+fn space_before_punct_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r" ([،؛؟!.,])")
+}
+
+fn fix_arabic_orthography_segment(seg: &str) -> String {
+    if !seg.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) {
+        return seg.to_string();
+    }
+    let mut s = seg.to_string();
+    if let Some(re) = taa_marbuta_pronoun_re() {
+        s = re.replace_all(&s, "${1}ت${2}${3}").into_owned();
+        s = re.replace_all(&s, "${1}ت${2}${3}").into_owned();
+    }
+    if let Some(re) = multi_space_re() {
+        s = re.replace_all(&s, " ").into_owned();
+    }
+    if let Some(re) = space_before_punct_re() {
+        s = re.replace_all(&s, "$1").into_owned();
+    }
+    s
+}
+
+pub fn fix_arabic_orthography(text: &str) -> String {
+    if vector_span_re().is_some_and(|re| re.is_match(text))
+        || !text.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c))
+    {
+        return text.to_string();
+    }
+
+    let Some(tag_re) = any_ass_tag_re() else {
+        return fix_arabic_orthography_segment(text);
+    };
+
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0usize;
+    for m in tag_re.find_iter(text) {
+        if m.start() > last {
+            let plain = &text[last..m.start()];
+            out.push_str(&fix_arabic_orthography_segment(plain));
+        }
+        out.push_str(m.as_str());
+        last = m.end();
+    }
+    if last < text.len() {
+        out.push_str(&fix_arabic_orthography_segment(&text[last..]));
+    }
+    out
+}
+
+pub fn restore_formatting(
+    clean_translation: &str,
+    _source_text: &str,
+    meta: &FormatMetadata,
+) -> String {
+    let mut work = clean_corrupted_backslashes(clean_translation);
+    work = strip_raw_byte_tokens_and_stray_html(&work);
+
+    if let Some(m) = leading_tags_re().and_then(|re| re.find(&work)) {
+        work = work[m.end()..].to_string();
+    }
+    if let Some(m) = trailing_tags_re().and_then(|re| re.find(&work)) {
+        work = work[..m.start()].to_string();
+    }
+    work = work.trim().to_string();
+
+    if work.is_empty() {
+        return String::new();
+    }
+
+    work = balance_arabic_lines(&work, meta.line_count);
+
+    if let Some((open, close)) = &meta.bracket_pair {
+        if !work.starts_with(open) && !work.ends_with(close) {
+            work = format!("{open}{work}{close}");
+        }
+    }
+
+    work = balance_html_inline_tags(&work);
+    work = fix_arabic_orthography(&work);
+
+    sanitize_ass_tags(&format!("{}{}{}", meta.leading_tags, work, meta.trailing_tags))
+}
+
+pub fn anchor_arabic_bidi(text: &str) -> String {
+    let rlm = '\u{200F}';
+    let mut lines_out = Vec::new();
+    for line in text.lines() {
+        if let Some(vec_re) = vector_span_re() {
+            if vec_re.is_match(line) {
+                let remainder = vec_re.replace_all(line, "");
+                let stripped = any_ass_tag_re().map_or(
+                    std::borrow::Cow::Borrowed(remainder.as_ref()),
+                    |re| re.replace_all(&remainder, ""),
+                );
+                if stripped.trim().is_empty() {
+                    lines_out.push(line.to_string());
+                    continue;
+                }
+            }
+        }
+        let visible_line = any_ass_tag_re()
+            .map_or(std::borrow::Cow::Borrowed(line), |re| re.replace_all(line, ""));
+        let has_arabic = visible_line
+            .chars()
+            .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+        if !has_arabic {
+            lines_out.push(line.to_string());
+            continue;
+        }
+
+        let lead_end = leading_tags_re()
+            .and_then(|re| re.find(line))
+            .map(|m| m.end())
+            .unwrap_or(0);
+        let trail_start = if lead_end < line.len() {
+            trailing_tags_re()
+                .and_then(|re| re.find(&line[lead_end..]))
+                .map(|m| lead_end + m.start())
+                .unwrap_or(line.len())
+        } else {
+            line.len()
+        };
+        let leading = &line[..lead_end];
+        let trailing = &line[trail_start..];
+        let mut mid = line[lead_end..trail_start].to_string();
+
+        if !mid.starts_with(rlm) {
+            mid.insert(0, rlm);
+        }
+        let trimmed_mid = mid.trim_end();
+        if let Some(last) = trimmed_mid.chars().last() {
+            if matches!(last, '.' | '!' | '؟' | '?' | '،' | '؛' | '…') {
+                let trailing_ws = &mid[trimmed_mid.len()..];
+                mid = format!("{trimmed_mid}{rlm}{trailing_ws}");
+            }
+        }
+        lines_out.push(format!("{leading}{mid}{trailing}"));
+    }
+    lines_out.join("\n")
+}
+
+fn is_cjk_or_kana(c: char) -> bool {
+    ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+}
+
+pub fn is_non_translatable_cue(cue: &SubtitleCue, skip_songs: bool, skip_signs: bool) -> bool {
+    if symbol_font_re().is_some_and(|re| re.is_match(&cue.text)) {
+        return true;
+    }
+    if let Some(vec_re) = vector_span_re() {
+        if vec_re.is_match(&cue.text) {
+            let remainder = vec_re.replace_all(&cue.text, "");
+            let stripped = any_ass_tag_re().map_or(
+                std::borrow::Cow::Borrowed(remainder.as_ref()),
+                |re| re.replace_all(&remainder, ""),
+            );
+            if stripped.trim().is_empty() {
+                return true;
+            }
+        }
+    }
+
+    let (clean, _) = extract_clean_dialogue(&cue.text);
+    if !clean.chars().any(|c| c.is_alphabetic()) {
+        return true;
+    }
+
+    let dur = cue.end_ms - cue.start_ms;
+    if dur > 0 && dur < 120 && clean.chars().count() <= 2 {
+        return true;
+    }
+
+    let style_lower = cue
+        .style
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+
+    // Always protect multi-syllable timed karaoke lines so per-syllable timing is never corrupted
+    if karaoke_tag_re().is_some_and(|re| re.find_iter(&cue.text).count() >= 2) {
+        return true;
+    }
+
+    if skip_songs {
+        if karaoke_tag_re().is_some_and(|re| re.is_match(&cue.text)) {
+            return true;
+        }
+        if matches!(
+            style_lower.as_str(),
+            "op" | "ed" | "opening" | "ending" | "karaoke" | "opep" | "song" | "songs" | "lyrics"
+        ) || style_lower.starts_with("op_")
+            || style_lower.starts_with("op ")
+            || style_lower.starts_with("op-")
+            || style_lower.starts_with("ed_")
+            || style_lower.starts_with("ed ")
+            || style_lower.starts_with("ed-")
+            || style_lower.contains("karaoke")
+            || style_lower.contains("romaji")
+            || style_lower.contains("kanji")
+            || style_lower.contains("lyrics")
+            || style_lower.contains("song")
+        {
+            return true;
+        }
+        let has_latin = clean.chars().any(|c| c.is_ascii_alphabetic());
+        let has_kana = clean.chars().any(is_cjk_or_kana);
+        if has_kana && !has_latin {
+            return true;
+        }
+    }
+
+    if skip_signs {
+        if matches!(style_lower.as_str(), "sign" | "signs" | "typeset" | "title" | "titles") {
+            return true;
+        }
+        if cue.text.contains("\\pos(") || cue.text.contains("\\move(") {
+            return true;
+        }
+    }
+
+    false
+}
+
+#[derive(Debug, Clone)]
+pub struct DeduplicatedCueGroup {
+    pub representative_cue_id: i64,
+    pub clean_text: String,
+    pub members: Vec<(i64, String, FormatMetadata)>,
+}
+
+pub fn deduplicate_cues_for_translation(cues: &[SubtitleCue]) -> Vec<DeduplicatedCueGroup> {
+    let mut index_by_clean: HashMap<String, usize> = HashMap::new();
+    let mut groups: Vec<DeduplicatedCueGroup> = Vec::new();
+
+    for cue in cues {
+        let (clean, meta) = extract_clean_dialogue(&cue.text);
+        if clean.is_empty() {
+            continue;
+        }
+        if let Some(&idx) = index_by_clean.get(&clean) {
+            groups[idx].members.push((cue.id, cue.text.clone(), meta));
+        } else {
+            let idx = groups.len();
+            index_by_clean.insert(clean.clone(), idx);
+            groups.push(DeduplicatedCueGroup {
+                representative_cue_id: cue.id,
+                clean_text: clean,
+                members: vec![(cue.id, cue.text.clone(), meta)],
+            });
+        }
+    }
+
+    groups
+}
+
+pub fn restore_deduplicated_translations(
+    groups: &[DeduplicatedCueGroup],
+    translated_by_rep_id: &HashMap<i64, String>,
+) -> HashMap<i64, String> {
+    let mut out = HashMap::new();
+    for group in groups {
+        let Some(clean_tr) = translated_by_rep_id.get(&group.representative_cue_id) else {
+            continue;
+        };
+        for (cue_id, source_text, meta) in &group.members {
+            let restored = restore_formatting(clean_tr, source_text, meta);
+            out.insert(*cue_id, restored);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anchor_arabic_bidi_preserves_leading_and_trailing_override_tags() {
+        let input = r"{\an8}مرحبا!{\i0}";
+        let anchored = anchor_arabic_bidi(input);
+        assert_eq!(anchored, "{\\an8}\u{200F}مرحبا!\u{200F}{\\i0}");
+        // Idempotent when called twice.
+        assert_eq!(anchor_arabic_bidi(&anchored), anchored);
+    }
+
+    #[test]
+    fn anchor_arabic_bidi_skips_pure_vector_drawings() {
+        let drawing = r"{\p1}m 0 0 l 100 0 100 100 0 100{\p0}";
+        assert_eq!(anchor_arabic_bidi(drawing), drawing);
+    }
+
+    #[test]
+    fn static_regexes_compile() {
+        assert!(symbol_font_re().is_some());
+        assert!(vector_span_re().is_some());
+        assert!(leading_tags_re().is_some());
+        assert!(trailing_tags_re().is_some());
+        assert!(any_ass_tag_re().is_some());
+        assert!(raw_byte_token_re().is_some());
+        assert!(stray_block_html_re().is_some());
+        assert!(corrupted_arabic_backslash_re().is_some());
+        assert!(stutter_re().is_some());
+        assert!(karaoke_tag_re().is_some());
+        assert!(taa_marbuta_pronoun_re().is_some());
+        assert!(multi_space_re().is_some());
+        assert!(space_before_punct_re().is_some());
+    }
+
+    #[test]
+    fn balance_arabic_lines_never_splits_ass_tag_with_spaces() {
+        let input = r"{\an8}كلمة أولى {\fnTimes New Roman}مرحبا بكم في هذا العرض الرائع{\r}";
+        let wrapped = balance_arabic_lines(input, 2);
+        assert!(wrapped.starts_with(r"{\an8}"));
+        assert!(wrapped.ends_with(r"{\r}"));
+        assert!(wrapped.contains(r"{\fnTimes New Roman}"));
+        assert_eq!(wrapped.lines().count(), 2);
+    }
+}

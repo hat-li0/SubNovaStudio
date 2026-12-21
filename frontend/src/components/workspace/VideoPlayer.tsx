@@ -1,0 +1,778 @@
+import React, { useRef, useEffect, useState, useMemo } from 'react';
+import {
+  usePlayerStore,
+  isSandboxStyleCustomized,
+  SubtitleOverlayMode,
+  SubtitleSandboxStyle,
+} from '../../store/playerStore';
+import { useProjectStore } from '../../store/projectStore';
+import { useSettingsStore } from '../../store/settingsStore';
+import { useI18nStore } from '../../store/i18nStore';
+import { SubtitleCue } from '../../core/types';
+import {
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Maximize2,
+  EyeOff,
+  FastForward,
+  Type,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react';
+import {
+  parseSubtitleLayout,
+  getAlignmentPlacement,
+  extractAssStyleFonts,
+  listAssHeaderFonts,
+} from '../../core/subtitleLayout';
+import {
+  DEFAULT_ARABIC_FONT,
+  ensureAllArabicFontsLoaded,
+  ensureArabicFontLoaded,
+  getArabicFontCssFamily,
+  getArabicFontLabel,
+  isSourceDefaultFont,
+} from '../../core/arabicFonts';
+import { FontBrowserModal } from '../modals/FontBrowserModal';
+import { SubtitleStyleSandboxPopover } from './SubtitleStyleSandboxPopover';
+import { AssCanvasOverlay } from './AssCanvasOverlay';
+
+const VECTOR_DRAWING_TAG_RE =
+  /\{[^}]*(?:\\p[1-9]|\\fn(?:Webdings|Wingdings\s*\d*|Marlett|Symbol)\b)[^}]*\}/i;
+
+interface CueTimeIndex {
+  sorted: SubtitleCue[];
+  prefixMaxEnd: number[];
+}
+
+function buildCueTimeIndex(cues: SubtitleCue[]): CueTimeIndex {
+  let isSorted = true;
+  for (let i = 1; i < cues.length; i++) {
+    if (cues[i].start_ms < cues[i - 1].start_ms) {
+      isSorted = false;
+      break;
+    }
+  }
+  const sorted = isSorted ? cues : [...cues].sort((a, b) => a.start_ms - b.start_ms);
+  const prefixMaxEnd = new Array<number>(sorted.length);
+  let maxEnd = -Infinity;
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i].end_ms > maxEnd) {
+      maxEnd = sorted[i].end_ms;
+    }
+    prefixMaxEnd[i] = maxEnd;
+  }
+  return { sorted, prefixMaxEnd };
+}
+
+function findActiveCuesAtTime(index: CueTimeIndex, timeMs: number): SubtitleCue[] {
+  const { sorted, prefixMaxEnd } = index;
+  if (sorted.length === 0) return [];
+
+  let lo = 0;
+  let hi = sorted.length - 1;
+  let rightmost = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid].start_ms <= timeMs) {
+      rightmost = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  if (rightmost < 0) return [];
+
+  const matches: SubtitleCue[] = [];
+  for (let i = rightmost; i >= 0 && prefixMaxEnd[i] >= timeMs; i--) {
+    const cue = sorted[i];
+    if (cue.end_ms >= timeMs) {
+      if (VECTOR_DRAWING_TAG_RE.test(cue.text || '')) {
+        continue;
+      }
+      matches.push(cue);
+      if (matches.length >= 12) break;
+    }
+  }
+  matches.reverse();
+  return matches;
+}
+
+function formatPlayerTime(ms: number): string {
+  if (isNaN(ms) || ms < 0 || !isFinite(ms)) return '00:00';
+  const totalSeconds = Math.floor(ms / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+  }
+  return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+}
+
+const PlayerTimeDisplay = React.memo<{ durationMs: number }>(({ durationMs }) => {
+  const currentTimeMs = usePlayerStore((s) => s.currentTimeMs);
+  return (
+    <div className="font-mono text-[11px] text-slate-400 ltr-isolated tabular-nums">
+      <span className="text-slate-200">{formatPlayerTime(currentTimeMs)}</span>
+      {' / '}
+      <span>{formatPlayerTime(durationMs)}</span>
+    </div>
+  );
+});
+PlayerTimeDisplay.displayName = 'PlayerTimeDisplay';
+
+interface SubtitleOverlayLayerProps {
+  overlayMode: SubtitleOverlayMode;
+  arabicFont: string;
+  sandboxStyle: SubtitleSandboxStyle;
+  previewScale: number;
+  assStyleFonts: Record<string, string>;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  hideVisuals?: boolean;
+}
+
+const SubtitleOverlayLayer = React.memo<SubtitleOverlayLayerProps>(
+  ({ overlayMode, arabicFont, sandboxStyle, previewScale, assStyleFonts, videoRef, hideVisuals }) => {
+    const currentTimeMs = usePlayerStore((s) => s.currentTimeMs);
+    const isPlaying = usePlayerStore((s) => s.isPlaying);
+    const cues = useProjectStore((s) => s.cues);
+    const setActiveCueId = useProjectStore((s) => s.setActiveCueId);
+
+    const cueIndex = useMemo(() => buildCueTimeIndex(cues), [cues]);
+    const activeCues = useMemo(
+      () => findActiveCuesAtTime(cueIndex, currentTimeMs),
+      [cueIndex, currentTimeMs]
+    );
+
+    // Keep activeCueId synced in store for auto-scrolling grid
+    useEffect(() => {
+      if (isPlaying && activeCues.length > 0) {
+        const nextId = activeCues[0].id;
+        if (useProjectStore.getState().activeCueId !== nextId) {
+          setActiveCueId(nextId);
+        }
+      }
+    }, [isPlaying, activeCues, setActiveCueId]);
+
+    if (hideVisuals || overlayMode === 'off' || activeCues.length === 0) {
+      return null;
+    }
+
+    const baseFontPx = Math.max(12, Math.round(sandboxStyle.exportFontSize * previewScale));
+    const outlinePx =
+      sandboxStyle.outlineWidth > 0
+        ? +(sandboxStyle.outlineWidth * 2 * previewScale).toFixed(2)
+        : 0;
+    const shadowPx =
+      sandboxStyle.shadowDepth > 0
+        ? +(sandboxStyle.shadowDepth * 1.5 * previewScale).toFixed(2)
+        : 0;
+    const marginVPx = Math.round(sandboxStyle.marginV * previewScale);
+    const strokeValue =
+      outlinePx > 0 ? `${outlinePx}px ${sandboxStyle.outlineColor}` : '0px transparent';
+    const shadowValue =
+      shadowPx > 0
+        ? `0px ${shadowPx}px ${Math.max(2, +(shadowPx * 2).toFixed(1))}px rgba(0, 0, 0, 0.92)`
+        : 'none';
+
+    const dims = videoRef.current
+      ? { width: videoRef.current.videoWidth, height: videoRef.current.videoHeight }
+      : undefined;
+
+    return (
+      <>
+        {activeCues.map((cue) => {
+          const arabicRaw = cue.translated_text.trim();
+          const sourceRaw = cue.text.trim();
+
+          const arabicLayout = arabicRaw ? parseSubtitleLayout(arabicRaw, cue.style, dims) : null;
+          const sourceLayout = sourceRaw ? parseSubtitleLayout(sourceRaw, cue.style, dims) : null;
+
+          const primaryLayout =
+            overlayMode === 'source'
+              ? sourceLayout
+              : overlayMode === 'arabic'
+                ? arabicLayout?.cleanText
+                  ? arabicLayout
+                  : sourceLayout
+                : arabicLayout?.cleanText
+                  ? arabicLayout
+                  : sourceLayout;
+
+          if (!primaryLayout || !primaryLayout.cleanText) return null;
+
+          const hasArabic = Boolean(arabicLayout && arabicLayout.cleanText);
+          const hasSource = Boolean(sourceLayout && sourceLayout.cleanText);
+
+          const showArabicLine =
+            overlayMode === 'arabic'
+              ? hasArabic
+              : overlayMode === 'bilingual'
+                ? hasArabic
+                : false;
+          const showSourceLine =
+            overlayMode === 'source'
+              ? hasSource
+              : overlayMode === 'bilingual'
+                ? hasSource
+                : overlayMode === 'arabic'
+                  ? !hasArabic && hasSource
+                  : false;
+
+          if (!showArabicLine && !showSourceLine) return null;
+
+          const placement = getAlignmentPlacement(primaryLayout.alignment);
+          const scaledFontSize = Math.max(
+            11,
+            Math.round(baseFontPx * primaryLayout.fontSizeMultiplier)
+          );
+          const secondaryFontSize = Math.max(10, Math.round(scaledFontSize * 0.76));
+
+          const isAbsolutePos = Boolean(primaryLayout.position);
+          const positionStyle: React.CSSProperties = isAbsolutePos
+            ? {
+                position: 'absolute',
+                left: `${primaryLayout.position!.x}%`,
+                top: `${primaryLayout.position!.y}%`,
+                transform: 'translate(-50%, -50%)',
+                zIndex: 25,
+              }
+            : primaryLayout.alignment <= 3
+              ? { bottom: `${marginVPx}px` }
+              : primaryLayout.alignment >= 7
+                ? { top: `${marginVPx}px` }
+                : {};
+
+          const sourceCueFont =
+            primaryLayout.inlineFont ||
+            assStyleFonts[(cue.style || 'Default').toLowerCase()] ||
+            assStyleFonts['default'] ||
+            DEFAULT_ARABIC_FONT;
+          const arabicFontFamily = isSourceDefaultFont(arabicFont)
+            ? getArabicFontCssFamily(arabicFont, sourceCueFont)
+            : getArabicFontCssFamily(arabicFont);
+
+          const boxClasses = primaryLayout.isSignOrTitle
+            ? 'bg-black/70 border border-amber-400/50 text-amber-200 shadow-md px-3.5 py-1.5 rounded-md'
+            : sandboxStyle.opaqueBox
+              ? 'bg-black/75 px-3.5 py-1.5 rounded-md'
+              : 'bg-transparent px-2 py-0.5';
+
+          const sharedTextStyle: React.CSSProperties = {
+            paintOrder: 'stroke fill',
+            WebkitTextStroke: strokeValue,
+            textShadow: shadowValue,
+            textRendering: 'optimizeLegibility',
+            lineHeight: 1.4,
+          };
+
+          return (
+            <div
+              key={cue.id}
+              className={`absolute pointer-events-none z-20 flex flex-col max-w-[92%] ${
+                isAbsolutePos ? '' : placement.wrapperClass
+              }`}
+              style={positionStyle}
+            >
+              <div
+                className={`flex flex-col gap-0.5 ${placement.textAlignClass} ${boxClasses}`}
+                style={{ unicodeBidi: 'isolate' }}
+              >
+                {showArabicLine && arabicLayout && (
+                  <div
+                    dir="rtl"
+                    style={{
+                      ...sharedTextStyle,
+                      unicodeBidi: 'plaintext',
+                      fontFamily: arabicFontFamily,
+                      fontSize: `${scaledFontSize}px`,
+                      color: arabicLayout.customColor || '#FFFFFF',
+                      fontStyle: arabicLayout.isItalic ? 'italic' : 'normal',
+                      fontWeight: arabicLayout.isBold ? 800 : 700,
+                    }}
+                  >
+                    {arabicLayout.lines.map((line, idx) => (
+                      <React.Fragment key={`ar-${idx}`}>
+                        {idx > 0 && <br />}
+                        {line}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+                {showSourceLine && sourceLayout && (
+                  <div
+                    dir="ltr"
+                    style={{
+                      ...sharedTextStyle,
+                      unicodeBidi: 'isolate',
+                      fontFamily: 'inherit',
+                      fontSize: `${showArabicLine ? secondaryFontSize : scaledFontSize}px`,
+                      color: showArabicLine
+                        ? '#E2E8F0'
+                        : sourceLayout.customColor || '#FFFFFF',
+                      fontStyle: sourceLayout.isItalic ? 'italic' : 'normal',
+                      fontWeight: showArabicLine ? 600 : sourceLayout.isBold ? 800 : 700,
+                    }}
+                  >
+                    {sourceLayout.lines.map((line, idx) => (
+                      <React.Fragment key={`src-${idx}`}>
+                        {idx > 0 && <br />}
+                        {line}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </>
+    );
+  }
+);
+SubtitleOverlayLayer.displayName = 'SubtitleOverlayLayer';
+
+export const VideoPlayer: React.FC = () => {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoContainerRef = useRef<HTMLDivElement>(null);
+  const setCurrentTimeMs = usePlayerStore((s) => s.setCurrentTimeMs);
+  const durationMs = usePlayerStore((s) => s.durationMs);
+  const setDurationMs = usePlayerStore((s) => s.setDurationMs);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const setIsPlaying = usePlayerStore((s) => s.setIsPlaying);
+  const videoSrc = usePlayerStore((s) => s.videoSrc);
+  const playbackRate = usePlayerStore((s) => s.playbackRate);
+  const setPlaybackRate = usePlayerStore((s) => s.setPlaybackRate);
+  const overlayMode = usePlayerStore((s) => s.overlayMode);
+  const setOverlayMode = usePlayerStore((s) => s.setOverlayMode);
+  const arabicFont = usePlayerStore((s) => s.arabicFont);
+  const setArabicFont = usePlayerStore((s) => s.setArabicFont);
+  const sandboxStyle = usePlayerStore((s) => s.sandboxStyle);
+  const updateSandboxStyle = usePlayerStore((s) => s.updateSandboxStyle);
+  const volume = usePlayerStore((s) => s.volume);
+  const setVolume = usePlayerStore((s) => s.setVolume);
+
+  const currentProject = useProjectStore((s) => s.currentProject);
+  const cues = useProjectStore((s) => s.cues);
+  const t = useI18nStore((s) => s.t);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isFontBrowserOpen, setIsFontBrowserOpen] = useState(false);
+  const [isSandboxOpen, setIsSandboxOpen] = useState(false);
+  const [containerHeight, setContainerHeight] = useState(540);
+  const [liveAssEnabled, setLiveAssEnabled] = useState(true);
+  const [liveAssReady, setLiveAssReady] = useState(false);
+  const [liveAssFallback, setLiveAssFallback] = useState(false);
+  const isInternalUpdateRef = useRef(false);
+
+  useEffect(() => {
+    setLiveAssFallback(false);
+    setLiveAssReady(false);
+  }, [currentProject?.id, videoSrc]);
+
+  const useLiveAss =
+    liveAssEnabled &&
+    !liveAssFallback &&
+    overlayMode !== 'off' &&
+    Boolean(videoSrc) &&
+    Boolean(currentProject?.id);
+
+  const isCustomized = isSandboxStyleCustomized(sandboxStyle);
+  const previewScale = Math.max(0.28, Math.min(1.5, containerHeight / 1080));
+
+  useEffect(() => {
+    ensureArabicFontLoaded(arabicFont);
+  }, [arabicFont]);
+
+  useEffect(() => {
+    if (isFontBrowserOpen) {
+      ensureAllArabicFontsLoaded();
+    }
+  }, [isFontBrowserOpen]);
+
+  const fontBrowserPreviewText = useMemo(() => {
+    if (!isFontBrowserOpen) return undefined;
+    const stateCues = useProjectStore.getState().cues;
+    const nowMs = usePlayerStore.getState().currentTimeMs;
+    const active = findActiveCuesAtTime(buildCueTimeIndex(stateCues), nowMs);
+    const first = active[0];
+    if (!first) return undefined;
+    return first.translated_text.trim() || first.text;
+  }, [isFontBrowserOpen]);
+
+  useEffect(() => {
+    const el = videoContainerRef.current;
+    if (!el) return;
+    const updateHeight = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) setContainerHeight(h);
+    };
+    updateHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.height > 0) {
+          setContainerHeight(entry.contentRect.height);
+        }
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const assStyleFonts = useMemo(
+    () => extractAssStyleFonts(currentProject?.raw_ass_header),
+    [currentProject?.raw_ass_header]
+  );
+  const sourceHeaderFonts = useMemo(
+    () => listAssHeaderFonts(currentProject?.raw_ass_header),
+    [currentProject?.raw_ass_header]
+  );
+
+  // Sync isPlaying state with HTML5 video element
+  useEffect(() => {
+    if (!videoRef.current) return;
+    if (isPlaying && videoRef.current.paused) {
+      videoRef.current.play().catch(() => setIsPlaying(false));
+    } else if (!isPlaying && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
+  }, [isPlaying]);
+
+  // Handle external seek requests without feedback loop stutter (isolated via store subscription)
+  useEffect(() => {
+    return usePlayerStore.subscribe((state, prev) => {
+      if (state.currentTimeMs === prev.currentTimeMs) return;
+      if (!videoRef.current) return;
+      if (isInternalUpdateRef.current) {
+        isInternalUpdateRef.current = false;
+        return;
+      }
+      const currentVideoMs = Math.round(videoRef.current.currentTime * 1000);
+      if (Math.abs(currentVideoMs - state.currentTimeMs) > 250) {
+        videoRef.current.currentTime = state.currentTimeMs / 1000;
+      }
+    });
+  }, []);
+
+  const handleTimeUpdate = () => {
+    if (!videoRef.current) return;
+    isInternalUpdateRef.current = true;
+    setCurrentTimeMs(Math.round(videoRef.current.currentTime * 1000));
+  };
+
+  const handleLoadedMetadata = () => {
+    if (!videoRef.current) return;
+    setDurationMs(Math.round(videoRef.current.duration * 1000));
+    videoRef.current.playbackRate = playbackRate;
+    videoRef.current.volume = volume;
+  };
+
+  const togglePlay = () => {
+    setIsPlaying(!isPlaying);
+  };
+
+  const toggleMute = () => {
+    if (!videoRef.current) return;
+    videoRef.current.muted = !isMuted;
+    setIsMuted(!isMuted);
+  };
+
+  const changeRate = (rate: number) => {
+    if (!videoRef.current) return;
+    videoRef.current.playbackRate = rate;
+    setPlaybackRate(rate);
+  };
+
+  const toggleFullscreen = () => {
+    if (!videoRef.current) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen();
+    } else {
+      videoRef.current.parentElement?.requestFullscreen();
+    }
+  };
+
+  const overlayModes: Array<{ id: SubtitleOverlayMode; label: string; title: string }> = [
+    { id: 'arabic', label: 'AR', title: t('playerModeArabicTitle') },
+    { id: 'source', label: 'SRC', title: t('playerModeSourceTitle') },
+    { id: 'bilingual', label: 'BI', title: t('playerModeBilingualTitle') },
+    { id: 'off', label: 'OFF', title: t('playerModeOffTitle') },
+  ];
+
+  return (
+    <div className="relative flex flex-col h-full bg-obsidian-canvas border border-obsidian-border rounded-lg overflow-hidden select-none group">
+      {/* Video Container & Canvas Overlay */}
+      <div
+        ref={videoContainerRef}
+        className="relative flex-1 bg-black flex items-center justify-center overflow-hidden"
+      >
+        {videoSrc ? (
+          <video
+            ref={videoRef}
+            src={videoSrc}
+            preload="metadata"
+            onTimeUpdate={handleTimeUpdate}
+            onLoadedMetadata={handleLoadedMetadata}
+            onEnded={() => setIsPlaying(false)}
+            onClick={togglePlay}
+            className="w-full h-full object-contain cursor-pointer"
+          />
+        ) : (
+          <div className="flex flex-col items-center justify-center text-slate-600 text-sm gap-2">
+            <div className="w-16 h-12 border-2 border-dashed border-slate-700 rounded-lg flex items-center justify-center">
+              <Play className="w-6 h-6 stroke-1 text-slate-500" />
+            </div>
+            <span>{t('playerNoVideoTitle')}</span>
+            <span className="text-xs text-slate-700">{t('playerNoVideoDesc')}</span>
+          </div>
+        )}
+
+        {/* True Live libass WASM Overlay (with Arabic Cairo.ttf fallback font) */}
+        <AssCanvasOverlay
+          videoRef={videoRef}
+          projectId={currentProject?.id ?? null}
+          overlayMode={overlayMode}
+          arabicFont={arabicFont}
+          exportFontSize={sandboxStyle.exportFontSize}
+          cues={cues}
+          enabled={useLiveAss}
+          onReadyChange={setLiveAssReady}
+          onFallback={() => {
+            setLiveAssFallback(true);
+            setLiveAssReady(false);
+          }}
+        />
+
+        {/* Real-Time Rendered Subtitle Overlay (Fallback + Active Cue Sync) */}
+        <SubtitleOverlayLayer
+          overlayMode={overlayMode}
+          arabicFont={arabicFont}
+          sandboxStyle={sandboxStyle}
+          previewScale={previewScale}
+          assStyleFonts={assStyleFonts}
+          videoRef={videoRef}
+          hideVisuals={useLiveAss && liveAssReady}
+        />
+      </div>
+
+      {/* Collapsible Style Sandbox Popover */}
+      <SubtitleStyleSandboxPopover
+        isOpen={isSandboxOpen}
+        onClose={() => setIsSandboxOpen(false)}
+      />
+
+      {/* Media Player Controls Bar */}
+      <div className="flex items-center justify-between px-3 py-2 bg-obsidian-card border-t border-obsidian-border text-xs text-slate-300">
+        <div className="flex items-center gap-3">
+          <button
+            onClick={togglePlay}
+            className="p-1.5 rounded-md hover:bg-obsidian-hover text-slate-200 hover:text-white transition-colors"
+            title={t('playerPlayPauseTitle')}
+          >
+            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
+          </button>
+
+          {/* Time Display (Isolated from Player Controls) */}
+          <PlayerTimeDisplay durationMs={durationMs} />
+        </div>
+
+        {/* Right Controls */}
+        <div className="flex items-center gap-2">
+          {/* Live ASS Renderer Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              if (liveAssFallback) {
+                setLiveAssFallback(false);
+                setLiveAssEnabled(true);
+              } else {
+                setLiveAssEnabled((v) => !v);
+              }
+            }}
+            aria-pressed={useLiveAss}
+            title={
+              liveAssFallback
+                ? t('assLiveFallback')
+                : useLiveAss && !liveAssReady
+                  ? t('assLiveLoading')
+                  : t('assLiveToggle')
+            }
+            className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium transition-colors ${
+              useLiveAss && liveAssReady
+                ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200'
+                : useLiveAss
+                  ? 'bg-indigo-950/70 border-indigo-500/50 text-indigo-200'
+                  : 'bg-obsidian-hover hover:bg-slate-700/70 border-obsidian-border text-slate-400'
+            }`}
+          >
+            <Sparkles className="w-3 h-3 shrink-0" />
+            <span className="hidden xl:inline">
+              {useLiveAss && liveAssReady ? t('assLiveActiveBadge') : t('assLiveToggle')}
+            </span>
+          </button>
+
+          {/* Compact 4-Mode Overlay Switcher */}
+          <div
+            className="flex items-center bg-obsidian-hover p-0.5 rounded border border-obsidian-border"
+            role="group"
+            aria-label={t('playerSubModeAria')}
+          >
+            {overlayModes.map((m) => {
+              const active = overlayMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setOverlayMode(m.id)}
+                  aria-pressed={active}
+                  title={m.title}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors flex items-center justify-center ${
+                    active
+                      ? m.id === 'off'
+                        ? 'bg-slate-700 text-slate-100'
+                        : 'bg-indigo-600/90 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {m.id === 'off' ? <EyeOff className="w-3 h-3" /> : m.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Playback Speed */}
+          <div className="flex items-center gap-1 bg-obsidian-hover px-1.5 py-0.5 rounded border border-obsidian-border">
+            <FastForward className="w-3 h-3 text-slate-500" />
+            <select
+              value={playbackRate}
+              onChange={(e) => changeRate(parseFloat(e.target.value))}
+              className="bg-transparent text-[11px] font-mono text-slate-300 outline-none cursor-pointer"
+            >
+              <option value="0.5">0.5x</option>
+              <option value="0.75">0.75x</option>
+              <option value="1.0">1.0x</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.5">1.5x</option>
+              <option value="2.0">2.0x</option>
+            </select>
+          </div>
+
+          {/* Subtitle Font Browser Button */}
+          <button
+            type="button"
+            onClick={() => setIsFontBrowserOpen(true)}
+            className="flex items-center gap-1 bg-obsidian-hover hover:bg-slate-700/70 px-2 py-0.5 rounded border border-obsidian-border text-[10px] text-slate-200 transition-colors max-w-[140px]"
+            title={t('playerChangeFontTitle', { font: getArabicFontLabel(arabicFont) })}
+          >
+            <Type className="w-3 h-3 text-amber-400 shrink-0" />
+            <span className="truncate">
+              {isSourceDefaultFont(arabicFont) ? t('playerSourceFontShort') : getArabicFontLabel(arabicFont).split(' (')[0]}
+            </span>
+          </button>
+
+          {/* Style Sandbox Toggle */}
+          <button
+            type="button"
+            onClick={() => setIsSandboxOpen((v) => !v)}
+            aria-pressed={isSandboxOpen}
+            className={`relative flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] transition-colors ${
+              isSandboxOpen
+                ? 'bg-indigo-950/80 border-indigo-500/60 text-indigo-200'
+                : 'bg-obsidian-hover hover:bg-slate-700/70 border-obsidian-border text-slate-200'
+            }`}
+            title={t('playerStyleTitle')}
+          >
+            <SlidersHorizontal className="w-3 h-3 text-indigo-400 shrink-0" />
+            <span className="hidden sm:inline">{t('playerStyleLabel')}</span>
+            {isCustomized && (
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0"
+                aria-label={t('playerCustomStyleAria')}
+              />
+            )}
+          </button>
+
+          {/* Subtitle Font Size Stepper (Export Scale) */}
+          <div className="flex items-center gap-0.5 bg-obsidian-hover px-1 py-0.5 rounded border border-obsidian-border text-[10px]">
+            <button
+              type="button"
+              onClick={() =>
+                updateSandboxStyle({ exportFontSize: Math.max(24, sandboxStyle.exportFontSize - 2) })
+              }
+              className="px-1 text-slate-300 hover:text-white"
+              title={t('playerFontSmallerTitle')}
+            >
+              A-
+            </button>
+            <span className="font-mono text-slate-400 px-0.5">{sandboxStyle.exportFontSize}</span>
+            <button
+              type="button"
+              onClick={() =>
+                updateSandboxStyle({ exportFontSize: Math.min(96, sandboxStyle.exportFontSize + 2) })
+              }
+              className="px-1 text-slate-300 hover:text-white"
+              title={t('playerFontLargerTitle')}
+            >
+              A+
+            </button>
+          </div>
+
+          {/* Volume */}
+          <div className="flex items-center gap-1">
+            <button
+              onClick={toggleMute}
+              className="p-1.5 rounded-md hover:bg-obsidian-hover text-slate-400 hover:text-slate-200 transition-colors"
+              title={t('playerMuteTitle')}
+            >
+              {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={isMuted ? 0 : volume}
+              onChange={(e) => {
+                const v = parseFloat(e.target.value);
+                setVolume(v);
+                if (videoRef.current) {
+                  videoRef.current.volume = v;
+                  videoRef.current.muted = v === 0;
+                }
+                setIsMuted(v === 0);
+              }}
+              aria-label={t('playerVolumeAria')}
+              className="w-16 accent-brand-primary cursor-pointer"
+            />
+          </div>
+
+          {/* Fullscreen */}
+          <button
+            onClick={toggleFullscreen}
+            title={t('playerFullscreenTitle')}
+            aria-label={t('playerFullscreenTitle')}
+            className="p-1.5 rounded-md hover:bg-obsidian-hover text-slate-400 hover:text-slate-200 transition-colors"
+          >
+            <Maximize2 className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      <FontBrowserModal
+        isOpen={isFontBrowserOpen}
+        onClose={() => setIsFontBrowserOpen(false)}
+        currentFont={arabicFont}
+        onApply={(fontId) => {
+          setArabicFont(fontId);
+          useSettingsStore.getState().setArabicFontName(fontId);
+        }}
+        previewText={fontBrowserPreviewText}
+        sourceHeaderFonts={sourceHeaderFonts}
+      />
+    </div>
+  );
+};

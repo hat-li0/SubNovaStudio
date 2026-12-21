@@ -1,0 +1,292 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+mod commands;
+
+use commands::{
+    auto_fix_project_qc, bind_project_series_bible, create_series_bible, delete_character_card,
+    delete_series_bible, download_whisper_asset, export_support_bundle, get_hardware_profile,
+    get_live_ass_preview, get_season_queue_status, get_session_bootstrap, get_waveform_peaks,
+    get_whisper_status, import_series_bible_from_work, list_series_bibles, open_external_url,
+    pick_file, pick_folder, pick_save_file, resolve_startup_subtitle_file, reveal_in_explorer,
+    scan_project_qc, take_pending_open_file, transcribe_with_whisper, update_cue_timing,
+    update_series_bible, upsert_character_card, DesktopServerInfo,
+};
+use serde::Serialize;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use subnova_core::{
+    apply_process_priority, generate_session_token, is_rtss_active, load_desktop_prefs, AppConfig,
+};
+use subnova_db::Database;
+use subnova_server::build_router;
+use subnova_server::state::AppState;
+use tauri::{DragDropEvent, Emitter, Manager, WindowEvent};
+use tokio::net::TcpListener;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeDropPayload {
+    paths: Vec<String>,
+    file_path: String,
+    filename: String,
+    parent_dir: String,
+    dropped_at_ms: u128,
+}
+
+fn wait_for_health_ready(port: u16) {
+    let addr = format!("127.0.0.1:{port}");
+    for _ in 0..50 {
+        if let Ok(mut stream) = TcpStream::connect(&addr) {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+            let req = format!("GET /api/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+            if stream.write_all(req.as_bytes()).is_ok() {
+                let mut buf = [0u8; 64];
+                if let Ok(n) = stream.read(&mut buf) {
+                    if n > 0 && String::from_utf8_lossy(&buf[..n]).contains("200") {
+                        return;
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+struct TeeLogMakeWriter;
+
+struct TeeLogWriter {
+    buf: Vec<u8>,
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TeeLogMakeWriter {
+    type Writer = TeeLogWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        TeeLogWriter { buf: Vec::new() }
+    }
+}
+
+impl Write for TeeLogWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let _ = std::io::stderr().write_all(data);
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let _ = std::io::stderr().flush();
+        Ok(())
+    }
+}
+
+impl Drop for TeeLogWriter {
+    fn drop(&mut self) {
+        if !self.buf.is_empty() {
+            let line = String::from_utf8_lossy(&self.buf);
+            for part in line.lines() {
+                subnova_core::diagnostics::push_log_line(part);
+            }
+        }
+    }
+}
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info".into()),
+        )
+        .with_ansi(false)
+        .with_writer(TeeLogMakeWriter)
+        .init();
+
+    let token = generate_session_token();
+    let config = AppConfig::load(Some(token.clone()));
+    if let Err(e) = config.ensure_dirs() {
+        tracing::error!("Failed to initialize data directories: {e}");
+    }
+
+    let prefs = load_desktop_prefs(&config.desktop_prefs_path());
+    let rtss_detected = is_rtss_active();
+    let disable_gpu = prefs.disable_webview_gpu || rtss_detected;
+    if disable_gpu {
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-gpu");
+    }
+    if prefs.lower_backend_priority {
+        let _ = apply_process_priority(true);
+    }
+
+    let db = match Database::open(&config.db_path()) {
+        Ok(db) => db,
+        Err(e) => {
+            tracing::error!("Failed to open SQLite database: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(e) => {
+            tracing::error!("Failed to create Tokio runtime: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let config_for_commands = config.clone();
+    let state = AppState::new(config, db.clone(), Some(disable_gpu), true);
+    let shutdown_token = state.shutdown_token.clone();
+    let shutdown_state = state.clone();
+    let router = build_router(state);
+
+    let (bound_port, listener) = match runtime.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        Ok::<(u16, TcpListener), std::io::Error>((port, listener))
+    }) {
+        Ok(pair) => pair,
+        Err(e) => {
+            tracing::error!("Failed to bind ephemeral localhost port: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let server_shutdown = shutdown_token.clone();
+    let server_handle = runtime.spawn(async move {
+        if let Err(e) = axum::serve(listener, router)
+            .with_graceful_shutdown(server_shutdown.cancelled_owned())
+            .await
+        {
+            tracing::error!("Embedded Axum server error: {e}");
+        }
+    });
+
+    wait_for_health_ready(bound_port);
+
+    let pending_open_file = resolve_startup_subtitle_file(std::env::args_os().skip(1));
+
+    let server_info = DesktopServerInfo {
+        port: bound_port,
+        token,
+        config: config_for_commands,
+        app_state: shutdown_state.clone(),
+        pending_open_file: std::sync::Mutex::new(pending_open_file),
+    };
+
+    let window_shutdown = shutdown_token.clone();
+    let exit_code = match tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(server_info)
+        .invoke_handler(tauri::generate_handler![
+            get_session_bootstrap,
+            take_pending_open_file,
+            open_external_url,
+            pick_folder,
+            pick_file,
+            pick_save_file,
+            reveal_in_explorer,
+            get_hardware_profile,
+            export_support_bundle,
+            list_series_bibles,
+            create_series_bible,
+            update_series_bible,
+            delete_series_bible,
+            upsert_character_card,
+            delete_character_card,
+            bind_project_series_bible,
+            import_series_bible_from_work,
+            scan_project_qc,
+            auto_fix_project_qc,
+            get_season_queue_status,
+            get_waveform_peaks,
+            get_live_ass_preview,
+            update_cue_timing,
+            get_whisper_status,
+            download_whisper_asset,
+            transcribe_with_whisper,
+        ])
+        .on_window_event(move |window, event| match event {
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                let path_strings: Vec<String> = paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                if let Some(first) = paths.first() {
+                    let payload = NativeDropPayload {
+                        paths: path_strings,
+                        file_path: first.to_string_lossy().to_string(),
+                        filename: first
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default(),
+                        parent_dir: first
+                            .parent()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_default(),
+                        dropped_at_ms: SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|d| d.as_millis())
+                            .unwrap_or(0),
+                    };
+                    let _ = window.emit("subnova:native-drop", &payload);
+                    if let Ok(detail_json) = serde_json::to_string(&payload) {
+                        let safe_json = detail_json
+                            .replace('<', "\\u003c")
+                            .replace('\u{2028}', "\\u2028")
+                            .replace('\u{2029}', "\\u2029");
+                        let js = format!(
+                            "window.dispatchEvent(new CustomEvent('subnova:native-drop', {{ detail: {safe_json} }}));"
+                        );
+                        if let Some(wv) = window.get_webview_window(window.label()) {
+                            let _ = wv.eval(&js);
+                        }
+                    }
+                }
+            }
+            WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                window_shutdown.cancel();
+            }
+            _ => {}
+        })
+        .run(tauri::generate_context!())
+    {
+        Ok(()) => 0,
+        Err(e) => {
+            tracing::error!("Fatal error while running SubNova Studio: {e}");
+            1
+        }
+    };
+
+    shutdown_token.cancel();
+    runtime.block_on(async {
+        let cancel_tasks = async {
+            let cancelled_tasks = shutdown_state.task_registry.cancel_all().await;
+            if cancelled_tasks > 0 {
+                tracing::info!("Cancelled {cancelled_tasks} registered background tasks");
+            }
+            if let Ok(jobs) = shutdown_state.batch_runner.list_jobs().await {
+                for j in jobs {
+                    if matches!(
+                        j.status,
+                        subnova_core::BatchJobStatus::Running
+                            | subnova_core::BatchJobStatus::Paused
+                    ) {
+                        let _ = shutdown_state.batch_runner.cancel_batch(&j.id).await;
+                    }
+                }
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(cancel_tasks, server_handle)
+        })
+        .await;
+    });
+    if let Err(e) = db.checkpoint_truncate() {
+        tracing::warn!("WAL checkpoint on desktop exit failed: {e}");
+    }
+    if exit_code != 0 {
+        std::process::exit(exit_code);
+    }
+}

@@ -1,0 +1,103 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #080A0E;
+    color: #F1F5F9;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  *:focus-visible {
+    outline: 2px solid #F59E0B;
+    outline-offset: 2px;
+  }
+}
+
+/* Sleek cinema-desk dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #080A0E;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #232A38;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #364156;
+}
+
+/* Arabic RTL typography & BiDi isolation */
+[dir="rtl"] {
+  font-family: 'Cairo', 'IBM Plex Sans Arabic', system-ui, sans-serif;
+  letter-spacing: normal;
+}
+
+.arabic-text {
+  direction: rtl;
+  text-align: right;
+  unicode-bidi: plaintext;
+  line-height: 1.65;
+}
+
+.ltr-isolated {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.rtl-isolated {
+  direction: rtl;
+  unicode-bidi: isolate;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reduced Visual Effects Mode: eliminates GPU backdrop-blur & 60FPS compositor animations during local AI inference */
+.subnova-reduced-fx *,
+.subnova-reduced-fx *::before,
+.subnova-reduced-fx *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  will-change: auto !important;
+}
+
+.subnova-reduced-fx .animate-spin,
+.subnova-reduced-fx .animate-pulse {
+  animation: none !important;
+}
+
+@keyframes subnova-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.subnova-indeterminate-bar {
+  width: 35%;
+  animation: subnova-indeterminate 1.4s ease-in-out infinite;
+}
+
+.subnova-reduced-fx .subnova-indeterminate-bar {
+  width: 100%;
+  animation: none !important;
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

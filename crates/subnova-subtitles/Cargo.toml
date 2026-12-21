@@ -1,0 +1,15 @@
+[package]
+name = "subnova-subtitles"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chardetng.workspace = true
+encoding_rs.workspace = true
+regex.workspace = true
+serde.workspace = true
+subnova-core = { path = "../subnova-core" }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "subnova-research"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+scraper.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subnova-ai = { path = "../subnova-ai" }
+subnova-core = { path = "../subnova-core" }
+subnova-db = { path = "../subnova-db" }
+subnova-subtitles = { path = "../subnova-subtitles" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+wiremock.workspace = true

@@ -1,0 +1,1258 @@
+use crate::translategemma_profile::is_translategemma_model;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use subnova_core::{
+    all_translation_presets, GlossaryEntry, ProviderId, StylePreset, SubtitleCue,
+    TranslationConfig, TranslationPresetSetting,
+};
+use subnova_subtitles::formatting::extract_clean_dialogue;
+
+pub const LOCAL_PROVIDERS: &[ProviderId] = &[
+    ProviderId::Ollama,
+    ProviderId::Lmstudio,
+    ProviderId::Llamacpp,
+    ProviderId::Vllm,
+];
+
+pub const _METADATA_SPEAKERS: &[&str] = &[
+    "sign", "signs", "title", "titles", "screen", "caption", "captions", "sfx", "note", "notes",
+    "text", "op", "ed", "karaoke", "typeset", "default", "main", "dialogue", "song", "songs",
+    "lyrics", "credit", "credits", "subtitle",
+];
+
+pub const SIGN_BRACKET_PREFIXES: &[&str] = &["(", "[", "【", "〔", "（", "{", "「"];
+
+pub fn is_local_provider(provider: &ProviderId) -> bool {
+    LOCAL_PROVIDERS.contains(provider)
+}
+
+pub fn style_preset_description(preset: &StylePreset) -> &'static str {
+    match preset {
+        StylePreset::FaithfulSource => {
+            "Strictly preserve the exact style, tone, register, and character voice of the source dialogue (الحفاظ التام على أسلوب وستايل النص المصدر بدون زيادة أو تفلسف). Do NOT invent artificial flair, embellishments, or flowery phrasing that does not exist in the source. If the source is casual, keep it casual; if formal, keep it formal; if slang or humorous, preserve its exact intent."
+        }
+        StylePreset::ModernStandardArabic => {
+            "Translate into natural, concise Modern Standard Arabic (الفصحى السلسة) suitable for subtitles. Avoid dialect/colloquial words and literal English idioms; keep grammar and gender agreement accurate."
+        }
+        StylePreset::Cinematic => {
+            "Translate with cinematic, dramatic flair suited for high-budget films and series. Use expressive vocabulary, emotional punch, and concise dialogue that fits screen pacing."
+        }
+        StylePreset::AnimeCasual => {
+            "Translate suited for anime and youth media: lively, engaging dialogue while maintaining clean Arabic phrasing. Pay special attention to honorific tones, camaraderie, and character personality."
+        }
+        StylePreset::Documentary => {
+            "Translate with formal, accurate, objective documentary terminology. Maintain dignified, authoritative Arabic academic and journalistic prose."
+        }
+        StylePreset::Custom => "",
+    }
+}
+
+pub fn apply_preset_and_model_defaults(config: &TranslationConfig) -> TranslationConfig {
+    let mut cfg = config.clone();
+    let presets = all_translation_presets();
+    let preset_id_str = cfg.translation_preset.as_ref().map(|p| match p {
+        TranslationPresetSetting::Auto => "balanced",
+        TranslationPresetSetting::BestQuality => "best_quality",
+        TranslationPresetSetting::Balanced => "balanced",
+        TranslationPresetSetting::BestPerformance => "best_performance",
+        TranslationPresetSetting::AnimeContext => "anime_context",
+        TranslationPresetSetting::Custom => "custom",
+    });
+
+    if let Some(pid) = preset_id_str {
+        if let Some(spec) = presets.iter().find(|p| p.id == pid) {
+            if !cfg.batch_size_explicit {
+                if let Some(bs) = spec.batch_size {
+                    cfg.batch_size = bs;
+                }
+            }
+            if !cfg.force_prev_ctx {
+                if let Some(prev) = spec.prev_ctx {
+                    cfg.context_prev_count = prev;
+                }
+                if let Some(next) = spec.next_ctx {
+                    cfg.context_next_count = next;
+                }
+            }
+            if let Some(temp) = spec.temperature {
+                cfg.temperature = temp;
+            }
+            if let Some(rp) = spec.repeat_penalty {
+                cfg.repeat_penalty = rp;
+            }
+            cfg.qa_mode = spec.qa_mode.clone();
+            cfg.glossary_injection = spec.glossary_injection;
+        }
+    }
+
+    let is_custom = matches!(
+        cfg.translation_preset,
+        Some(TranslationPresetSetting::Custom)
+    );
+    let is_tg = is_translategemma_model(&cfg.model);
+    if (is_tg || cfg.small_model_mode == Some(true)) && !cfg.force_prev_ctx && !is_custom {
+        cfg.context_prev_count = 0;
+        cfg.context_next_count = 0;
+    }
+
+    if is_local_provider(&cfg.provider) {
+        let is_best_perf = matches!(
+            cfg.translation_preset,
+            Some(TranslationPresetSetting::BestPerformance)
+        );
+        let smooth = cfg
+            .smooth_pc_mode
+            .unwrap_or(!is_best_perf && cfg.concurrency <= 1);
+        cfg.smooth_pc_mode = Some(smooth);
+        if smooth {
+            cfg.concurrency = 1;
+            if cfg.gpu_yield_ms.is_none() {
+                cfg.gpu_yield_ms = Some(150);
+            }
+            if cfg.local_num_batch.is_none() {
+                cfg.local_num_batch = Some(256);
+            }
+        }
+    }
+
+    cfg
+}
+
+fn has_arabic_letters(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c))
+}
+
+pub fn compute_glossary_hash(glossary: &[GlossaryEntry], glossary_injection: bool) -> String {
+    if !glossary_injection || glossary.is_empty() {
+        return "none".to_string();
+    }
+    let mut normalized: Vec<&GlossaryEntry> = glossary
+        .iter()
+        .filter(|g| !g.term.trim().is_empty())
+        .collect();
+    if normalized.is_empty() {
+        return "none".to_string();
+    }
+    normalized.sort_by(|a, b| {
+        a.term
+            .trim()
+            .to_ascii_lowercase()
+            .cmp(&b.term.trim().to_ascii_lowercase())
+            .then_with(|| a.target.trim().cmp(b.target.trim()))
+    });
+
+    let mut hasher = Sha256::new();
+    for g in normalized {
+        hasher.update(g.term.trim().as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(g.target.trim().as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(g.gender.as_deref().unwrap_or("").trim().as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(g.category.as_deref().unwrap_or("").trim().as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(g.plural_term.as_deref().unwrap_or("").trim().as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(g.plural_target.as_deref().unwrap_or("").trim().as_bytes());
+        hasher.update(b"\x1f");
+        for a in &g.aliases {
+            hasher.update(a.trim().as_bytes());
+            hasher.update(b",");
+        }
+        hasher.update(b"\x1f");
+        for f in &g.forbidden_alternatives {
+            hasher.update(f.trim().as_bytes());
+            hasher.update(b",");
+        }
+        hasher.update(b"\x1f");
+        hasher.update(if g.keep_original { b"1" } else { b"0" });
+        hasher.update(if g.is_pinned { b"1" } else { b"0" });
+        hasher.update(b"\n");
+    }
+    let hex = format!("{:x}", hasher.finalize());
+    hex[..16].to_string()
+}
+
+pub fn make_session_dedup_key(
+    clean_text: &str,
+    speaker: Option<&str>,
+    glossary_hash: &str,
+) -> String {
+    let spk = speaker
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    match spk {
+        Some(s) => format!("{clean_text}||spk:{s}||gl:{glossary_hash}"),
+        None => format!("{clean_text}||gl:{glossary_hash}"),
+    }
+}
+
+fn term_matches_text(haystack_lower: &str, needle: &str) -> bool {
+    let n = needle.trim().to_ascii_lowercase();
+    if n.is_empty() || haystack_lower.is_empty() {
+        return false;
+    }
+    let is_ascii_alnum = n.is_ascii()
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c.is_ascii_whitespace() || c == '-' || c == '\'');
+    if !is_ascii_alnum {
+        return haystack_lower.contains(&n);
+    }
+    let bytes = haystack_lower.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = haystack_lower[start..].find(&n) {
+        let abs = start + pos;
+        let end = abs + n.len();
+        let left_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+fn entry_matches_haystack(g: &GlossaryEntry, haystack_lower: &str) -> bool {
+    if term_matches_text(haystack_lower, &g.term) {
+        return true;
+    }
+    if let Some(ref pt) = g.plural_term {
+        if term_matches_text(haystack_lower, pt) {
+            return true;
+        }
+    }
+    g.aliases
+        .iter()
+        .any(|alias| term_matches_text(haystack_lower, alias))
+}
+
+pub fn match_batch_glossary(
+    glossary: &[GlossaryEntry],
+    cues: &[SubtitleCue],
+    prev_ctx: &[SubtitleCue],
+    next_ctx: &[SubtitleCue],
+) -> Vec<GlossaryEntry> {
+    if glossary.is_empty() {
+        return Vec::new();
+    }
+
+    let build_haystack = |slice: &[SubtitleCue]| -> String {
+        let mut buf = String::new();
+        for c in slice {
+            let (clean, _) = extract_clean_dialogue(&c.text);
+            if !clean.is_empty() {
+                buf.push_str(&clean.to_ascii_lowercase());
+                buf.push('\n');
+            }
+            if let Some(ref spk) = c.speaker {
+                let s = spk.trim();
+                if !s.is_empty() {
+                    buf.push_str(&s.to_ascii_lowercase());
+                    buf.push('\n');
+                }
+            }
+        }
+        buf
+    };
+
+    let cues_haystack = build_haystack(cues);
+    let mut ctx_haystack = build_haystack(prev_ctx);
+    ctx_haystack.push_str(&build_haystack(next_ctx));
+
+    let mut tier_cues = Vec::new();
+    let mut tier_ctx = Vec::new();
+    let mut tier_pinned = Vec::new();
+    let mut seen_terms = HashSet::new();
+
+    for g in glossary {
+        let key = g.term.trim().to_ascii_lowercase();
+        if key.is_empty() || !seen_terms.insert(key) {
+            continue;
+        }
+        if entry_matches_haystack(g, &cues_haystack) {
+            tier_cues.push(g.clone());
+        } else if entry_matches_haystack(g, &ctx_haystack) {
+            tier_ctx.push(g.clone());
+        } else if g.is_pinned {
+            tier_pinned.push(g.clone());
+        }
+    }
+
+    let mut result = Vec::with_capacity(tier_cues.len() + tier_ctx.len() + tier_pinned.len());
+    result.extend(tier_cues);
+    result.extend(tier_ctx);
+    result.extend(tier_pinned);
+    result
+}
+
+pub fn format_batch_glossary_line(g: &GlossaryEntry) -> String {
+    let term = g.term.trim();
+    let target = g.target.trim();
+    let gender_lower = g.gender.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+    let cat_lower = g.category.as_deref().unwrap_or("term").trim().to_ascii_lowercase();
+
+    if matches!(gender_lower.as_str(), "forbidden" | "ممنوع") || cat_lower == "forbidden" {
+        return format!("- {term}: DO NOT USE '{target}'");
+    }
+
+    if matches!(gender_lower.as_str(), "female" | "male") {
+        let tag = if gender_lower == "female" {
+            "FEMALE / مؤنث"
+        } else {
+            "MALE / مذكر"
+        };
+        let form = g
+            .formality
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|f| format!(" | {f}"))
+            .unwrap_or_default();
+        if !has_arabic_letters(target) && !g.keep_original {
+            return format!("- {term} [{tag}{form}] (transliterate name into Arabic)");
+        }
+        return format!("- {term} = {target} [{tag}{form}]");
+    }
+
+    let plural_part = match (
+        g.plural_term.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        g.plural_target.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(pt), Some(ptgt)) => format!(" | {pt} = {ptgt}"),
+        _ => String::new(),
+    };
+    let forbidden_alts = if g.forbidden_alternatives.is_empty() {
+        String::new()
+    } else {
+        format!(" [NO: {}]", g.forbidden_alternatives.join("، "))
+    };
+    format!("- {term} = {target}{plural_part}{forbidden_alts}")
+}
+
+fn build_glossary_block(
+    glossary: &[GlossaryEntry],
+    is_small_local: bool,
+    is_tg: bool,
+) -> String {
+    if glossary.is_empty() {
+        return String::new();
+    }
+    let compact = is_small_local || is_tg;
+    let mut char_lines = Vec::new();
+    let mut forbidden_lines = Vec::new();
+    let mut term_lines = Vec::new();
+
+    // Sort deterministically so identical glossaries produce byte-identical system prompts for KV prefix cache hits
+    let mut sorted_glossary: Vec<&GlossaryEntry> = glossary.iter().collect();
+    sorted_glossary.sort_by(|a, b| {
+        a.term
+            .trim()
+            .to_ascii_lowercase()
+            .cmp(&b.term.trim().to_ascii_lowercase())
+            .then_with(|| {
+                a.category
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase()
+                    .cmp(&b.category.as_deref().unwrap_or("").trim().to_ascii_lowercase())
+            })
+            .then_with(|| a.target.trim().cmp(b.target.trim()))
+    });
+
+    for g in sorted_glossary {
+        let term = g.term.trim();
+        let target = g.target.trim();
+        if term.is_empty() {
+            continue;
+        }
+        let gender_lower = g.gender.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+        let cat_lower = g.category.as_deref().unwrap_or("term").trim().to_ascii_lowercase();
+        let notes_suffix = g
+            .notes
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(|n| format!(" ({n})"))
+            .unwrap_or_default();
+
+        if matches!(gender_lower.as_str(), "forbidden" | "ممنوع") || cat_lower == "forbidden" {
+            forbidden_lines.push(format!(
+                "- {term}: Forbidden: '{target}' (يمنع استخدام هذه الترجمة){notes_suffix}"
+            ));
+            continue;
+        }
+
+        if matches!(gender_lower.as_str(), "female" | "male") {
+            let is_fem = gender_lower == "female";
+            if compact {
+                let form = g
+                    .formality
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|f| format!(" | {f}"))
+                    .unwrap_or_default();
+                let style_trunc: String = g
+                    .speech_style
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .chars()
+                    .take(80)
+                    .collect();
+                let tag = if is_fem {
+                    "FEMALE / مؤنث"
+                } else {
+                    "MALE / مذكر"
+                };
+                if !has_arabic_letters(target) && !g.keep_original {
+                    char_lines.push(format!(
+                        "- {term} [{tag}] (transliterate name into Arabic)"
+                    ));
+                } else {
+                    char_lines.push(format!("- {term} = {target} [{tag}{form}]: {style_trunc}"));
+                }
+            } else {
+                let mut voice_bits = Vec::new();
+                if let Some(f) = g.formality.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    voice_bits.push(format!("النبرة: {f}"));
+                }
+                if let Some(ss) = g.speech_style.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    voice_bits.push(format!("أسلوب الحديث: {ss}"));
+                }
+                if let Some(ar) = g.address_rules.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    voice_bits.push(format!("المخاطبة والضمائر: {ar}"));
+                }
+                if let Some(rel) = g
+                    .relationships_summary
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    voice_bits.push(format!("العلاقات: {rel}"));
+                }
+                let voice_str = if voice_bits.is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {}", voice_bits.join(" | "))
+                };
+                if is_fem {
+                    char_lines.push(format!(
+                        "- {term}: Female -> {target} [FEMALE - استخدمي/استخدم ضمائر وأفعال التأنيث دائمًا معها] (تأنيث تام في حديثها عن نفسها ومخاطبتها والحديث عنها){voice_str}{notes_suffix}"
+                    ));
+                } else {
+                    char_lines.push(format!(
+                        "- {term}: Male -> {target} [MALE - استخدم ضمائر وأفعال التذكير دائمًا معه] (تذكير تام في حديثه عن نفسه ومخاطبته والحديث عنه){voice_str}{notes_suffix}"
+                    ));
+                }
+            }
+            continue;
+        }
+
+        let plural_part = match (
+            g.plural_term.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            g.plural_target.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        ) {
+            (Some(pt), Some(ptgt)) => format!(" | {pt} -> {ptgt}"),
+            _ => String::new(),
+        };
+        let forbidden_alts = if g.forbidden_alternatives.is_empty() {
+            String::new()
+        } else {
+            format!(" [ممنوع تماماً: {}]", g.forbidden_alternatives.join("، "))
+        };
+
+        if compact {
+            term_lines.push(format!("- {term} = {target}{plural_part}{forbidden_alts}"));
+        } else {
+            term_lines.push(format!(
+                "- {term} -> {target}{plural_part} (التزم بهذه الكلمة حرفيًا ويُمنع استبدالها بأي مرادف آخر){forbidden_alts}{notes_suffix}"
+            ));
+        }
+    }
+
+    let mut out = String::new();
+    if !char_lines.is_empty() {
+        out.push_str("\n\nCHARACTERS & GLOSSARY (strict masculine/feminine agreement — التزم بأسلوب كل شخصية وتذكيرها/تأنيثها في: حديثها عن نفسها، ومخاطبتها أنتَ/أنتِ، والحديث عنها هو/هي):\n");
+        out.push_str(&char_lines.join("\n"));
+    }
+    if !forbidden_lines.is_empty() {
+        out.push_str("\n\nFORBIDDEN TRANSLATIONS (DO NOT USE):\n");
+        out.push_str(&forbidden_lines.join("\n"));
+    }
+    if !term_lines.is_empty() {
+        out.push_str("\n\nPROJECT GLOSSARY & CATCHPHRASES (Strict 100% Unification — No Synonyms):\n");
+        out.push_str(&term_lines.join("\n"));
+    }
+    out
+}
+
+/// Builds a system prompt with an optional compact, token-bounded `SeriesBible`
+/// gender/pronoun lock block appended when active.
+pub fn build_system_prompt_with_bible(
+    config: &TranslationConfig,
+    glossary: &[GlossaryEntry],
+    is_small_local: bool,
+    series_bible: Option<&subnova_core::SeriesBible>,
+    active_cues: &[SubtitleCue],
+    max_bible_chars: usize,
+) -> String {
+    let mut prompt = build_system_prompt(config, glossary, is_small_local);
+    if let Some(bible) = series_bible {
+        let block = crate::continuity::build_compact_series_bible_context(
+            bible,
+            active_cues,
+            max_bible_chars,
+        );
+        if !block.is_empty() {
+            prompt.push_str("\n\n");
+            prompt.push_str(&block);
+        }
+    }
+    prompt
+}
+
+pub fn build_system_prompt(
+    config: &TranslationConfig,
+    glossary: &[GlossaryEntry],
+    is_small_local: bool,
+) -> String {
+    let source_lang = &config.source_lang;
+    let target_lang = &config.target_lang;
+    let is_tg = is_translategemma_model(&config.model);
+
+    if config.isolated_retry {
+        let json_contract = if is_small_local || is_tg {
+            "{\"translations\": [{\"id\": 1, \"translation\": \"...\"}]}"
+        } else {
+            "[{\"id\": 1, \"translation\": \"...\"}]"
+        };
+        return format!(
+            "Translate this single {source_lang} subtitle line into concise, natural Modern Standard {target_lang} (الفصحى السلسة). \
+             Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes.\n\n\
+             Return ONLY valid JSON:\n{json_contract}"
+        );
+    }
+
+    let active_glossary = if config.glossary_injection {
+        glossary
+    } else {
+        &[]
+    };
+    let glossary_str = build_glossary_block(active_glossary, is_small_local, is_tg);
+    let custom_instruction_str = config
+        .custom_instruction
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("\n\nSPECIAL DIRECTIVE FOR THIS BATCH: {s}"))
+        .unwrap_or_default();
+
+    if is_small_local || is_tg {
+        let tg_style = if matches!(config.style_preset, StylePreset::Custom) {
+            config
+                .custom_system_prompt
+                .as_deref()
+                .unwrap_or("Natural Modern Standard Arabic")
+        } else {
+            style_preset_description(&config.style_preset)
+        };
+        return format!(
+            "Translate {source_lang} subtitles to {target_lang}.\n\
+             Style: {tg_style}\n\
+             Rules:\n\
+             - MEANING OVER TRANSLITERATION: Translate nouns/titles/creatures by meaning (e.g. \"Titans\"->\"العمالقة\" not \"تايتنز\"); transliterate foreign names phonetically—never Arabize into Arabic/religious equivalents (\"Moses\"->«موزيس» not «موسى») and avoid doubled letters (\"Hannes\"->«هانيس» not «هاننيس»).\n\
+             - ANTI-LITERAL ARABIC: Translate idioms and urgent/military calls by context, never literally (\"Hey\"->«مهلاً/اسمع» not «مرحباً»; \"All hands\"->«يا رجال/استعدوا جميعاً» not «جميع الأيدي»; \"We're screwed\"->«انتهى أمرنا/وقعنا في ورطة» not «لقد حطمنا!»).\n\
+             - CONTEXTUAL & TIMING ACCURACY: Natural dialogue, <=42 chars/line, no filler.\n\
+             - STRICT LINE BOUNDARY: Map each [id] 1-to-1; NEVER pull words or phrases from the next line [N+1].\n\
+             - NO CONTEXT BLEED: Reference lines are read-only; never copy or repeat prior lines.\n\
+             - GENDER & NUMBER: Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural from context; NEVER mix masculine and feminine forms for the same addressee within a cue or across consecutive turns.\n\
+             - NO FEMININE OVER-GENERALIZATION: لا تستخدم صيغة التأنيث إلا إذا كان السياق أو الاسم يشير بوضوح إلى الشخصية الأنثوية، ولا تعمّمها على المتحدثين الذكور في نفس المشهد.\n\
+             - STRICT GLOSSARY: Use exact Glossary terms with zero synonym switching.\n\
+             - Zero Leaked English: Translate every word into Arabic; no ASS tags, metadata labels, or notes.{glossary_str}{custom_instruction_str}\n\n\
+             Return ONLY valid JSON:\n\
+             {{\"translations\": [{{\"id\": 1, \"translation\": \"...\"}}]}}"
+        );
+    }
+
+    if matches!(config.style_preset, StylePreset::Custom) {
+        if let Some(custom_sys) = config
+            .custom_system_prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return format!(
+                "{custom_sys}{glossary_str}{custom_instruction_str}\n\n\
+                 OUTPUT (STRICT JSON ARRAY ONLY):\n\
+                 [{{\"id\": 1, \"translation\": \"النص المترجم\"}}]"
+            );
+        }
+    }
+
+    let style_desc = style_preset_description(&config.style_preset);
+    format!(
+        "You are SubNova AI, a subtitle localizer ({source_lang} -> {target_lang}).\n\n\
+         RULES:\n\
+         1. Style: {style_desc}\n\
+         2. MEANING OVER TRANSLITERATION (ترجمة المعنى لا التعريب الحرفي): Translate every meaningful noun, creature, rank, title, organization, and idiom into its true contextual Arabic meaning — NEVER phonetically transliterate English words (e.g., \"Titans\" -> \"العمالقة\" NOT \"تايتنز\", \"Commander\" -> \"القائد\" NOT \"كوماندر\", \"Guild\" -> \"النقابة\" NOT \"غيلد\"). Transliterate foreign personal names phonetically—never Arabize into Arabic/religious equivalents (\"Moses\" -> «موزيس» NOT «موسى») and avoid unnatural doubled Arabic letters (\"Hannes\" -> «هانيس» NOT «هاننيس»), unless listed in Glossary.\n\
+         3. ANTI-LITERAL & TIMING ACCURACY: Translate idioms and urgent/military calls by contextual meaning, never literally (\"Hey\" -> «مهلاً/اسمع» NOT «مرحباً»; \"All hands\" -> «يا رجال/استعدوا جميعاً» NOT «جميع الأيدي»; \"We're screwed\" -> «انتهى أمرنا/وقعنا في ورطة» NOT «لقد حطمنا!») and keep each line concise (<= 42 chars/line).\n\
+         4. STRICT LINE BOUNDARY: Map each [id] 1-to-1; never merge or split lines. NEVER pull words or phrases from the next line [N+1].\n\
+         5. Zero Leaked English & Clean Text: Translate every English word unless listed in Glossary. Use exact Glossary terms with zero synonym switching. No ASS tags ({{...}}), backslashes, or notes.\n\
+         6. Gender, Number & Context: Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural from Characters & Previous/Upcoming Context. NEVER mix masculine and feminine forms for the same addressee within a cue or across consecutive turns. NO CONTEXT BLEED (do not repeat previous endings).\n   \
+         - NO FEMININE OVER-GENERALIZATION: لا تستخدم صيغة التأنيث إلا إذا كان السياق أو الاسم يشير بوضوح إلى الشخصية الأنثوية، ولا تعمّمها على المتحدثين الذكور في نفس المشهد.{glossary_str}{custom_instruction_str}\n\n\
+         OUTPUT (STRICT JSON ARRAY ONLY):\n\
+         [{{\"id\": 1, \"translation\": \"النص المترجم\"}}]"
+    )
+}
+
+pub fn build_user_prompt(
+    config: &TranslationConfig,
+    cues: &[SubtitleCue],
+    context_prev: &[SubtitleCue],
+    context_next: &[SubtitleCue],
+    batch_glossary: &[GlossaryEntry],
+    is_small_local: bool,
+) -> String {
+    let mut parts = Vec::new();
+
+    if config.isolated_retry {
+        if !batch_glossary.is_empty() {
+            let gl: Vec<String> = batch_glossary
+                .iter()
+                .map(format_batch_glossary_line)
+                .collect();
+            parts.push(format!("[GLOSSARY]\n{}", gl.join("\n")));
+        }
+        let cue_lines: Vec<String> = cues
+            .iter()
+            .map(|c| {
+                let (clean, _) = extract_clean_dialogue(&c.text);
+                format!("[{}] {}", c.id, clean)
+            })
+            .collect();
+        parts.push(format!(
+            "[TRANSLATE THIS LINE TO ARABIC JSON]\n{}",
+            cue_lines.join("\n")
+        ));
+        return parts.join("\n\n");
+    }
+
+    let is_anime_ctx = matches!(
+        config.translation_preset,
+        Some(TranslationPresetSetting::AnimeContext)
+    );
+
+    if is_small_local && !is_anime_ctx {
+        if !context_prev.is_empty() {
+            let start = context_prev.len().saturating_sub(4);
+            let lines: Vec<String> = context_prev[start..]
+                .iter()
+                .map(|c| {
+                    let (clean, _) = extract_clean_dialogue(&c.text);
+                    format!("#{} {} => {}", c.id, clean, c.translated_text.trim())
+                })
+                .collect();
+            parts.push(format!(
+                "[READ-ONLY REFERENCE — DO NOT TRANSLATE OR COPY]\n{}",
+                lines.join("\n")
+            ));
+        }
+        if !batch_glossary.is_empty() {
+            let lines: Vec<String> = batch_glossary
+                .iter()
+                .map(format_batch_glossary_line)
+                .collect();
+            parts.push(format!("[GLOSSARY — USE EXACT TERMS]\n{}", lines.join("\n")));
+        }
+        let cue_lines: Vec<String> = cues
+            .iter()
+            .map(|c| {
+                let (clean, _) = extract_clean_dialogue(&c.text);
+                format!("[{}] {}", c.id, clean)
+            })
+            .collect();
+        parts.push(format!(
+            "[TRANSLATE ONLY THE LINES BELOW TO ARABIC JSON]\n{}",
+            cue_lines.join("\n")
+        ));
+        return parts.join("\n\n");
+    }
+
+    if !context_prev.is_empty() {
+        let lines: Vec<String> = context_prev
+            .iter()
+            .map(|c| {
+                let (clean_src, _) = extract_clean_dialogue(&c.text);
+                let spk = c
+                    .speaker
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| format!("{s}: "))
+                    .unwrap_or_default();
+                let src_t: String = clean_src.chars().take(220).collect();
+                let tr_t: String = c.translated_text.trim().chars().take(220).collect();
+                format!("#{} {}{} => {}", c.id, spk, src_t, tr_t)
+            })
+            .collect();
+        parts.push(format!(
+            "[Previous Context (Last lines for natural flow & gender) - Do NOT translate]\n{}",
+            lines.join("\n")
+        ));
+    }
+
+    if !batch_glossary.is_empty() {
+        let lines: Vec<String> = batch_glossary
+            .iter()
+            .map(format_batch_glossary_line)
+            .collect();
+        parts.push(format!(
+            "[Active Terms & Characters for This Batch]\n{}",
+            lines.join("\n")
+        ));
+    }
+
+    let cue_lines: Vec<String> = cues
+        .iter()
+        .map(|c| {
+            let (clean, _) = extract_clean_dialogue(&c.text);
+            let spk_part = c
+                .speaker
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("{s}: "))
+                .unwrap_or_default();
+            format!("[{}] {}{}", c.id, spk_part, clean)
+        })
+        .collect();
+    parts.push(format!(
+        "[Cues To Translate - Return JSON]\n{}",
+        cue_lines.join("\n")
+    ));
+
+    if !context_next.is_empty() {
+        let lines: Vec<String> = context_next
+            .iter()
+            .map(|c| {
+                let (clean_next, _) = extract_clean_dialogue(&c.text);
+                let spk = c
+                    .speaker
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| format!("{s}: "))
+                    .unwrap_or_default();
+                format!("#{} {}{}", c.id, spk, clean_next)
+            })
+            .collect();
+        parts.push(format!(
+            "[Upcoming Context - Do not translate]\n{}",
+            lines.join("\n")
+        ));
+    }
+
+    parts.join("\n\n")
+}
+
+#[derive(Debug, Clone)]
+pub struct CondenseCueInput {
+    pub cue: SubtitleCue,
+    pub clean_source: String,
+    pub clean_current_translation: String,
+    pub max_chars: usize,
+    pub max_cpl: usize,
+}
+
+pub fn compute_condense_char_budget(
+    start_ms: i64,
+    end_ms: i64,
+    max_cps: f64,
+    max_cpl: usize,
+) -> usize {
+    let dur_sec = ((end_ms - start_ms).max(500) as f64) / 1000.0;
+    let cps_budget = (dur_sec * max_cps.clamp(10.0, 35.0)).floor() as usize;
+    let cpl_budget = max_cpl.clamp(20, 60) * 2;
+    cps_budget.min(cpl_budget).max(8)
+}
+
+pub fn build_condense_system_prompt(
+    target_lang: &str,
+    glossary: &[GlossaryEntry],
+    max_cpl: usize,
+    use_numbered_format: bool,
+) -> String {
+    let glossary_str = build_glossary_block(glossary, use_numbered_format, false);
+    let output_rule = if use_numbered_format {
+        "OUTPUT (STRICT NUMBERED LINES ONLY — ONE PER CUE, NO JSON, NO COMMENTARY):\n[id] condensed text"
+    } else {
+        "OUTPUT (STRICT JSON ARRAY ONLY — NO MARKDOWN, NO COMMENTARY):\n[{\"id\": 1, \"translation\": \"النص المختصر\"}]"
+    };
+
+    format!(
+        "You are SubNova AI, a subtitle condensation editor for {target_lang}.\n\n\
+         RULES:\n\
+         1. Shorten each cue's current {target_lang} translation so it fits strictly within its stated MAX char budget (counting visible characters) and <= {max_cpl} chars per line (max 2 lines; use \\N only if splitting into 2 lines).\n\
+         2. Preserve core meaning, speaker gender/pronouns, and tone. Drop filler words and verbosity.\n\
+         3. Keep every matching Glossary term verbatim with zero synonym switching.\n\
+         4. Do NOT emit ASS tags ({{...}}), HTML tags, backslashes other than \\N, explanations, or quotes around lines.{glossary_str}\n\n\
+         {output_rule}"
+    )
+}
+
+pub fn build_condense_user_prompt(
+    items: &[CondenseCueInput],
+    batch_glossary: &[GlossaryEntry],
+    use_numbered_format: bool,
+) -> String {
+    let mut parts = Vec::new();
+    if !batch_glossary.is_empty() {
+        let gl: Vec<String> = batch_glossary
+            .iter()
+            .map(format_batch_glossary_line)
+            .collect();
+        parts.push(format!(
+            "[GLOSSARY — KEEP EXACT TERMS]\n{}",
+            gl.join("\n")
+        ));
+    }
+
+    let lines: Vec<String> = items
+        .iter()
+        .map(|item| {
+            format!(
+                "[{}] (MAX {} chars, <= {} chars/line) Source: {} | Current: {}",
+                item.cue.id,
+                item.max_chars,
+                item.max_cpl,
+                item.clean_source.replace('\n', " "),
+                item.clean_current_translation.replace('\n', "\\N"),
+            )
+        })
+        .collect();
+
+    let header = if use_numbered_format {
+        "[CONDENSE THESE CUES — RETURN [id] text LINES ONLY]"
+    } else {
+        "[CONDENSE THESE CUES — RETURN JSON ARRAY ONLY]"
+    };
+    parts.push(format!("{header}\n{}", lines.join("\n")));
+    parts.join("\n\n")
+}
+
+#[cfg(test)]
+mod condense_tests {
+    use super::*;
+
+    #[test]
+    fn budget_scales_with_duration_and_respects_bounds() {
+        assert_eq!(compute_condense_char_budget(0, 100, 20.0, 42), 10); // min 500ms floor
+        assert_eq!(compute_condense_char_budget(0, 2000, 20.0, 42), 40);
+        assert_eq!(compute_condense_char_budget(0, 10000, 20.0, 42), 84); // capped by 2 * 42
+    }
+
+    #[test]
+    fn condense_prompts_include_budget_glossary_and_output_mode() {
+        let glossary = vec![GlossaryEntry {
+            term: "Titan".to_string(),
+            target: "عملاق".to_string(),
+            ..Default::default()
+        }];
+        let item = CondenseCueInput {
+            cue: SubtitleCue {
+                id: 7,
+                start_ms: 0,
+                end_ms: 1500,
+                text: "Look at the Titan!".to_string(),
+                translated_text: "انظروا جميعاً إلى ذلك العملاق الضخم!".to_string(),
+                ..Default::default()
+            },
+            clean_source: "Look at the Titan!".to_string(),
+            clean_current_translation: "انظروا جميعاً إلى ذلك العملاق الضخم!".to_string(),
+            max_chars: 30,
+            max_cpl: 42,
+        };
+
+        let sys_json = build_condense_system_prompt("Arabic", &glossary, 42, false);
+        assert!(sys_json.contains("STRICT JSON ARRAY"));
+        assert!(sys_json.contains("عملاق"));
+
+        let user_json = build_condense_user_prompt(std::slice::from_ref(&item), &glossary, false);
+        assert!(user_json.contains("[7] (MAX 30 chars, <= 42 chars/line)"));
+        assert!(user_json.contains("عملاق"));
+        assert!(user_json.contains("RETURN JSON ARRAY ONLY"));
+
+        let sys_num = build_condense_system_prompt("Arabic", &glossary, 42, true);
+        assert!(sys_num.contains("STRICT NUMBERED LINES"));
+        let user_num = build_condense_user_prompt(&[item], &glossary, true);
+        assert!(user_num.contains("RETURN [id] text LINES ONLY"));
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct CueAlternative {
+    pub style: String,
+    pub translation: String,
+}
+
+const DEFAULT_ALT_STYLES: [&str; 3] = ["طبيعي", "مختصر", "تعبيري"];
+
+pub fn build_alternatives_system_prompt(
+    target_lang: &str,
+    glossary: &[GlossaryEntry],
+    use_numbered_format: bool,
+) -> String {
+    let glossary_str = build_glossary_block(glossary, use_numbered_format, false);
+    let output_rule = if use_numbered_format {
+        "OUTPUT (STRICT NUMBERED LINES ONLY — EXACTLY 3 LINES, NO JSON, NO COMMENTARY):\n\
+         [1] الصياغة الطبيعية\n\
+         [2] الصياغة المختصرة\n\
+         [3] الصياغة التعبيرية"
+    } else {
+        "OUTPUT (STRICT JSON ARRAY ONLY — EXACTLY 3 ITEMS, NO MARKDOWN, NO COMMENTARY):\n\
+         [{\"style\": \"طبيعي\", \"translation\": \"...\"}, {\"style\": \"مختصر\", \"translation\": \"...\"}, {\"style\": \"تعبيري\", \"translation\": \"...\"}]"
+    };
+
+    format!(
+        "You are SubNova AI, a subtitle localization editor for {target_lang}.\n\n\
+         TASK: Provide EXACTLY 3 distinct {target_lang} phrasing variants for the target subtitle line:\n\
+         1. طبيعي (natural, faithful to source meaning and speaker tone)\n\
+         2. مختصر (concise, fast to read, low CPS)\n\
+         3. تعبيري (expressive, cinematic flow)\n\n\
+         RULES:\n\
+         - Use Previous/Upcoming Context to match speaker/addressee gender, pronouns, and continuity.\n\
+         - Keep every matching Glossary term verbatim with zero synonym switching.\n\
+         - Do NOT include ASS tags ({{...}}), HTML tags, explanations, or quotes.{glossary_str}\n\n\
+         {output_rule}"
+    )
+}
+
+pub fn build_alternatives_user_prompt(
+    cue: &SubtitleCue,
+    clean_source: &str,
+    clean_current_translation: &str,
+    prev_ctx: &[SubtitleCue],
+    next_ctx: &[SubtitleCue],
+    batch_glossary: &[GlossaryEntry],
+    use_numbered_format: bool,
+) -> String {
+    let mut parts = Vec::new();
+    if !batch_glossary.is_empty() {
+        let gl: Vec<String> = batch_glossary
+            .iter()
+            .map(format_batch_glossary_line)
+            .collect();
+        parts.push(format!(
+            "[GLOSSARY — KEEP EXACT TERMS]\n{}",
+            gl.join("\n")
+        ));
+    }
+
+    if !prev_ctx.is_empty() {
+        let lines: Vec<String> = prev_ctx
+            .iter()
+            .map(|c| {
+                let (s, _) = extract_clean_dialogue(&c.text);
+                let spk = c
+                    .speaker
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| format!("{v}: "))
+                    .unwrap_or_default();
+                if c.translated_text.trim().is_empty() {
+                    format!("#{} {}{}", c.id, spk, s.replace('\n', " "))
+                } else {
+                    format!(
+                        "#{} {}{} => {}",
+                        c.id,
+                        spk,
+                        s.replace('\n', " "),
+                        c.translated_text.trim().replace('\n', "\\N")
+                    )
+                }
+            })
+            .collect();
+        parts.push(format!("[PREVIOUS CONTEXT]\n{}", lines.join("\n")));
+    }
+
+    let spk = cue
+        .speaker
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(|v| format!("Speaker: {v}\n"))
+        .unwrap_or_default();
+    let cur = if clean_current_translation.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nCurrent: {}",
+            clean_current_translation.trim().replace('\n', "\\N")
+        )
+    };
+    let header = if use_numbered_format {
+        "[TARGET CUE — RETURN [1], [2], [3] ONLY]"
+    } else {
+        "[TARGET CUE — RETURN JSON ARRAY OF 3 ALTERNATIVES ONLY]"
+    };
+    parts.push(format!(
+        "{header}\n{spk}Source: {}{}",
+        clean_source.replace('\n', " "),
+        cur
+    ));
+
+    if !next_ctx.is_empty() {
+        let lines: Vec<String> = next_ctx
+            .iter()
+            .map(|c| {
+                let (s, _) = extract_clean_dialogue(&c.text);
+                let spk = c
+                    .speaker
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| format!("{v}: "))
+                    .unwrap_or_default();
+                format!("#{} {}{}", c.id, spk, s.replace('\n', " "))
+            })
+            .collect();
+        parts.push(format!("[UPCOMING CONTEXT]\n{}", lines.join("\n")));
+    }
+
+    parts.join("\n\n")
+}
+
+fn strip_style_prefix(text: &str) -> &str {
+    let trimmed = text.trim();
+    for prefix in [
+        "طبيعي:",
+        "مختصر:",
+        "تعبيري:",
+        "طبيعي :",
+        "مختصر :",
+        "تعبيري :",
+        "Natural:",
+        "Concise:",
+        "Expressive:",
+    ] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return rest.trim();
+        }
+    }
+    trimmed
+}
+
+fn parse_alternatives_json(cleaned: &str) -> Vec<CueAlternative> {
+    let Some(start) = cleaned.find('[') else {
+        return Vec::new();
+    };
+    let Some(end) = cleaned.rfind(']') else {
+        return Vec::new();
+    };
+    if end <= start {
+        return Vec::new();
+    }
+    let slice = &cleaned[start..=end];
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(slice) else {
+        return Vec::new();
+    };
+    let Some(arr) = val.as_array() else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for (idx, item) in arr.iter().enumerate() {
+        let default_style = DEFAULT_ALT_STYLES.get(idx).copied().unwrap_or("بديل");
+        let (style, text) = if let Some(s) = item.as_str() {
+            (default_style.to_string(), s.trim().to_string())
+        } else if let Some(obj) = item.as_object() {
+            let st = obj
+                .get("style")
+                .or_else(|| obj.get("label"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .unwrap_or(default_style)
+                .to_string();
+            let tr = obj
+                .get("translation")
+                .or_else(|| obj.get("text"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            (st, tr)
+        } else {
+            continue;
+        };
+        if !text.is_empty() && !text.eq_ignore_ascii_case("null") {
+            out.push(CueAlternative {
+                style,
+                translation: text,
+            });
+        }
+    }
+    out
+}
+
+fn parse_alternatives_numbered(cleaned: &str) -> Vec<CueAlternative> {
+    let parsed = crate::gemma4_profile::parse_gemma4_numbered_response(cleaned, &[1, 2, 3]);
+    let mut out = Vec::new();
+    for idx in 1..=3i64 {
+        if let Some(raw_line) = parsed.get(&idx) {
+            let tr = strip_style_prefix(raw_line).trim().to_string();
+            if !tr.is_empty() && !tr.eq_ignore_ascii_case("null") {
+                out.push(CueAlternative {
+                    style: DEFAULT_ALT_STYLES[(idx - 1) as usize].to_string(),
+                    translation: tr,
+                });
+            }
+        }
+    }
+    if !out.is_empty() {
+        return out;
+    }
+
+    // Fallback for plain "1. ..." / "1) ..." lines
+    for line in cleaned.lines() {
+        let t = line.trim();
+        for idx in 1..=3usize {
+            let dot = format!("{idx}.");
+            let paren = format!("{idx})");
+            let rest = t.strip_prefix(&dot).or_else(|| t.strip_prefix(&paren));
+            if let Some(r) = rest {
+                let tr = strip_style_prefix(r).trim().to_string();
+                if !tr.is_empty() && !tr.eq_ignore_ascii_case("null") {
+                    out.push(CueAlternative {
+                        style: DEFAULT_ALT_STYLES[idx - 1].to_string(),
+                        translation: tr,
+                    });
+                }
+                break;
+            }
+        }
+    }
+    out
+}
+
+pub fn parse_alternatives_response(raw: &str, use_numbered_format: bool) -> Vec<CueAlternative> {
+    let (cleaned, _) = crate::gemma4_profile::strip_gemma4_thinking(raw);
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        return Vec::new();
+    }
+
+    let candidates = if use_numbered_format {
+        let n = parse_alternatives_numbered(cleaned);
+        if n.is_empty() {
+            parse_alternatives_json(cleaned)
+        } else {
+            n
+        }
+    } else {
+        let j = parse_alternatives_json(cleaned);
+        if j.is_empty() {
+            parse_alternatives_numbered(cleaned)
+        } else {
+            j
+        }
+    };
+
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for alt in candidates {
+        let norm = alt.translation.trim().to_string();
+        if norm.is_empty() || !seen.insert(norm.clone()) {
+            continue;
+        }
+        out.push(CueAlternative {
+            style: alt.style,
+            translation: norm,
+        });
+        if out.len() >= 3 {
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod alternatives_tests {
+    use super::*;
+
+    #[test]
+    fn alternatives_prompts_include_context_and_glossary() {
+        let glossary = vec![GlossaryEntry {
+            term: "Titan".to_string(),
+            target: "عملاق".to_string(),
+            ..Default::default()
+        }];
+        let prev = vec![SubtitleCue {
+            id: 4,
+            text: "Where are they?".to_string(),
+            translated_text: "أين هم؟".to_string(),
+            ..Default::default()
+        }];
+        let cue = SubtitleCue {
+            id: 5,
+            text: "The Titan is coming!".to_string(),
+            translated_text: "العملاق قادم!".to_string(),
+            speaker: Some("Eren".to_string()),
+            ..Default::default()
+        };
+        let next = vec![SubtitleCue {
+            id: 6,
+            text: "Run now!".to_string(),
+            ..Default::default()
+        }];
+
+        let sys_json = build_alternatives_system_prompt("Arabic", &glossary, false);
+        assert!(sys_json.contains("STRICT JSON ARRAY"));
+        assert!(sys_json.contains("عملاق"));
+
+        let user = build_alternatives_user_prompt(
+            &cue,
+            "The Titan is coming!",
+            "العملاق قادم!",
+            &prev,
+            &next,
+            &glossary,
+            false,
+        );
+        assert!(user.contains("[PREVIOUS CONTEXT]"));
+        assert!(user.contains("#4 Where are they? => أين هم؟"));
+        assert!(user.contains("Speaker: Eren"));
+        assert!(user.contains("[UPCOMING CONTEXT]"));
+        assert!(user.contains("#6 Run now!"));
+        assert!(user.contains("عملاق"));
+    }
+
+    #[test]
+    fn parse_alternatives_handles_json_numbered_fallback_and_malformed() {
+        let fenced_json = "<think>reasoning</think>\n```json\n[{\"style\":\"طبيعي\",\"translation\":\"العملاق قادم!\"},{\"style\":\"مختصر\",\"translation\":\"عملاق قادم!\"},{\"style\":\"تعبيري\",\"translation\":\"العملاق يقترب!\"}]\n```";
+        let res = parse_alternatives_response(fenced_json, false);
+        assert_eq!(res.len(), 3);
+        assert_eq!(res[0].style, "طبيعي");
+        assert_eq!(res[1].translation, "عملاق قادم!");
+
+        // Cross-fallback: expected JSON, received numbered Gemma 4 lines
+        let numbered = "[1] طبيعي: العملاق قادم!\n[2] مختصر: العملاق!\n[3] تعبيري: ها قد أتى العملاق!";
+        let res_fb = parse_alternatives_response(numbered, false);
+        assert_eq!(res_fb.len(), 3);
+        assert_eq!(res_fb[0].translation, "العملاق قادم!");
+        assert_eq!(res_fb[2].style, "تعبيري");
+
+        // Deduplication
+        let dup = "[{\"translation\":\"نفس السطر\"},{\"translation\":\"نفس السطر\"},{\"translation\":\"بديل آخر\"}]";
+        assert_eq!(parse_alternatives_response(dup, false).len(), 2);
+
+        // Empty / malformed
+        assert!(parse_alternatives_response("", false).is_empty());
+        assert!(parse_alternatives_response("not valid output at all", false).is_empty());
+    }
+}

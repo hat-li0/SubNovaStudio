@@ -1,0 +1,413 @@
+import React, { useState } from 'react';
+import { useProjectStore } from '../../store/projectStore';
+import { usePlayerStore } from '../../store/playerStore';
+import { useTaskStore, createTaskId } from '../../store/taskStore';
+import { useI18nStore } from '../../store/i18nStore';
+import { api } from '../../services/api';
+import { Sliders, FastForward, Clock, Minimize2, Search, Replace, CheckCircle, AlertCircle, Crosshair } from 'lucide-react';
+
+export const SyncToolsPanel: React.FC = () => {
+  const currentProject = useProjectStore((s) => s.currentProject);
+  const setCues = useProjectStore((s) => s.setCues);
+  const applyRegexReplace = useProjectStore((s) => s.applyRegexReplace);
+  const t = useI18nStore((s) => s.t);
+
+  // Shift state
+  const [shiftMs, setShiftMs] = useState<number>(500);
+
+  // Linear drift state
+  const [t1Orig, setT1Orig] = useState<number>(0);
+  const [t1Target, setT1Target] = useState<number>(0);
+  const [t2Orig, setT2Orig] = useState<number>(60000);
+  const [t2Target, setT2Target] = useState<number>(60000);
+
+  // Framerate state
+  const [fromFps, setFromFps] = useState<number>(23.976);
+  const [toFps, setToFps] = useState<number>(25.0);
+
+  // Regex Find & Replace state
+  const [findRegex, setFindRegex] = useState<string>('');
+  const [replaceStr, setReplaceStr] = useState<string>('');
+  const [targetField, setTargetField] = useState<'translated_text' | 'text'>('translated_text');
+
+  // Status feedback
+  const [statusMsg, setStatusMsg] = useState<{ text: string; isError: boolean } | null>(null);
+  const [isApplying, setIsApplying] = useState(false);
+
+  const showStatus = (text: string, isError = false) => {
+    setStatusMsg({ text, isError });
+    setTimeout(() => setStatusMsg(null), 5000);
+  };
+
+  const handleShift = async (direction: 1 | -1) => {
+    if (!currentProject || isApplying) return;
+    if (isNaN(shiftMs) || shiftMs === 0) {
+      showStatus('Shift duration must be greater than 0 ms', true);
+      return;
+    }
+    const delta = Math.abs(shiftMs) * direction;
+    setIsApplying(true);
+    const taskId = createTaskId('sync');
+    useTaskStore.getState().startTask({
+      id: taskId,
+      kind: 'sync_operation',
+      title: t('syncShiftTitle'),
+      stage: t('syncShiftStage'),
+      percent: null,
+      mode: 'modal',
+      cancellable: false,
+    });
+    try {
+      await useProjectStore.getState().flushPendingSave();
+      const res = await api.shiftTime(currentProject.id, delta);
+      setCues(res.cues);
+      useTaskStore.getState().completeTask(taskId, t('syncShiftDone'), 600);
+      showStatus(`Time shifted by ${delta > 0 ? '+' : ''}${delta}ms successfully`);
+    } catch (e: any) {
+      useTaskStore.getState().failTask(taskId, e.message);
+      showStatus(`Shift failed: ${e.message}`, true);
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const handleLinearDrift = async () => {
+    if (!currentProject || isApplying) return;
+    if (t1Orig === t2Orig) {
+      showStatus('Anchor points cannot share the same timestamp (t1Orig == t2Orig)', true);
+      return;
+    }
+    setIsApplying(true);
+    const taskId = createTaskId('sync');
+    useTaskStore.getState().startTask({
+      id: taskId,
+      kind: 'sync_operation',
+      title: t('syncDriftTitle'),
+      stage: t('syncDriftStage'),
+      percent: null,
+      mode: 'modal',
+      cancellable: false,
+    });
+    try {
+      await useProjectStore.getState().flushPendingSave();
+      const res = await api.linearDriftSync(currentProject.id, t1Orig, t1Target, t2Orig, t2Target);
+      setCues(res.cues);
+      useTaskStore.getState().completeTask(taskId, t('syncDriftDone'), 600);
+      showStatus('2-Point Linear Drift Correction applied successfully!');
+    } catch (e: any) {
+      useTaskStore.getState().failTask(taskId, e.message);
+      showStatus(`Drift sync failed: ${e.message}`, true);
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const handleFramerate = async () => {
+    if (!currentProject || isApplying) return;
+    if (isNaN(fromFps) || isNaN(toFps) || fromFps <= 0 || toFps <= 0) {
+      showStatus('Framerate values must be strictly greater than 0', true);
+      return;
+    }
+    setIsApplying(true);
+    const taskId = createTaskId('sync');
+    useTaskStore.getState().startTask({
+      id: taskId,
+      kind: 'sync_operation',
+      title: t('syncFpsTitle'),
+      stage: t('syncFpsStage', { from: fromFps, to: toFps }),
+      percent: null,
+      mode: 'modal',
+      cancellable: false,
+    });
+    try {
+      await useProjectStore.getState().flushPendingSave();
+      const res = await api.convertFramerate(currentProject.id, fromFps, toFps);
+      setCues(res.cues);
+      useTaskStore.getState().completeTask(taskId, t('syncFpsDone'), 600);
+      showStatus(`Converted from ${fromFps} FPS to ${toFps} FPS!`);
+    } catch (e: any) {
+      useTaskStore.getState().failTask(taskId, e.message);
+      showStatus(`Framerate conversion failed: ${e.message}`, true);
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const handleMinGap = async () => {
+    if (!currentProject || isApplying) return;
+    setIsApplying(true);
+    const taskId = createTaskId('sync');
+    useTaskStore.getState().startTask({
+      id: taskId,
+      kind: 'sync_operation',
+      title: t('syncMinGapTitle'),
+      stage: t('syncMinGapStage'),
+      percent: null,
+      mode: 'modal',
+      cancellable: false,
+    });
+    try {
+      await useProjectStore.getState().flushPendingSave();
+      const res = await api.enforceMinGap(currentProject.id, 80);
+      setCues(res.cues);
+      useTaskStore.getState().completeTask(taskId, t('syncMinGapDone'), 600);
+      showStatus('Enforced broadcast standard 80ms minimum gap between all cues!');
+    } catch (e: any) {
+      useTaskStore.getState().failTask(taskId, e.message);
+      showStatus(`Min gap enforcement failed: ${e.message}`, true);
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const handleFindReplace = () => {
+    if (!findRegex) return;
+    try {
+      new RegExp(findRegex);
+    } catch (e: any) {
+      showStatus(`Invalid regex syntax: ${e.message}`, true);
+      return;
+    }
+    applyRegexReplace(findRegex, replaceStr, targetField);
+    showStatus('Find & Replace executed');
+  };
+
+  return (
+    <div className="flex flex-col h-full bg-obsidian-card p-4 text-xs text-slate-300 gap-4 overflow-y-auto select-none">
+      <div className="flex items-center gap-1.5 font-semibold text-slate-200 border-b border-obsidian-border pb-2">
+        <Sliders className="w-4 h-4 text-indigo-400" />
+        <span>Timing & Synchronization Suite</span>
+      </div>
+
+      {/* Status Alert Banner */}
+      {statusMsg && (
+        <div
+          className={`p-2 rounded flex items-center gap-2 text-xs border ${
+            statusMsg.isError
+              ? 'bg-rose-950/70 border-rose-800/60 text-rose-300'
+              : 'bg-emerald-950/70 border-emerald-800/60 text-emerald-300'
+          }`}
+        >
+          {statusMsg.isError ? <AlertCircle className="w-3.5 h-3.5 shrink-0" /> : <CheckCircle className="w-3.5 h-3.5 shrink-0" />}
+          <span>{statusMsg.text}</span>
+        </div>
+      )}
+
+      {/* 1. Global Time Shift */}
+      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
+        <span className="font-semibold text-slate-300 flex items-center gap-1">
+          <Clock className="w-3.5 h-3.5 text-indigo-400" />
+          <span>Global Time Shift</span>
+        </span>
+        <div className="flex items-center gap-2">
+          <input
+            type="number"
+            min={1}
+            value={shiftMs}
+            onChange={(e) => setShiftMs(Math.max(1, parseInt(e.target.value) || 0))}
+            className="w-24 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+          />
+          <span className="text-slate-500 font-mono">ms</span>
+          <div className="flex items-center gap-1.5 ml-auto">
+            <button
+              onClick={() => handleShift(-1)}
+              disabled={isApplying}
+              className="px-2.5 py-1 rounded bg-obsidian-hover hover:bg-slate-800 text-slate-200 border border-obsidian-border font-mono transition-colors disabled:opacity-50"
+            >
+              - {shiftMs}ms
+            </button>
+            <button
+              onClick={() => handleShift(1)}
+              disabled={isApplying}
+              className="px-2.5 py-1 rounded bg-obsidian-hover hover:bg-slate-800 text-slate-200 border border-obsidian-border font-mono transition-colors disabled:opacity-50"
+            >
+              + {shiftMs}ms
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. 2-Point Linear Drift Sync */}
+      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
+        <span className="font-semibold text-slate-300 flex items-center gap-1">
+          <FastForward className="w-3.5 h-3.5 text-indigo-400" />
+          <span>2-Point Linear Drift Correction</span>
+        </span>
+        <p className="text-[10px] text-slate-500">
+          Scales and aligns timestamps across dialogue drift using two anchor points.
+        </p>
+        <div className="grid grid-cols-2 gap-2 text-[11px]">
+          <div>
+            <label className="text-[10px] text-slate-500 mb-0.5 block">Pt 1 Orig (ms)</label>
+            <input
+              type="number"
+              value={t1Orig}
+              onChange={(e) => setT1Orig(parseInt(e.target.value) || 0)}
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+            />
+          </div>
+          <div>
+            <div className="flex items-center justify-between mb-0.5">
+              <label className="text-[10px] text-slate-500">{t('syncPoint1Target')}</label>
+              <button
+                type="button"
+                onClick={() => setT1Target(Math.round(usePlayerStore.getState().currentTimeMs))}
+                className="text-[9px] text-brand-primary hover:underline flex items-center gap-0.5"
+                title={t('syncCaptureTitle')}
+              >
+                <Crosshair className="w-2.5 h-2.5" />
+                <span>{t('syncCaptureBtn')}</span>
+              </button>
+            </div>
+            <input
+              type="number"
+              value={t1Target}
+              onChange={(e) => setT1Target(parseInt(e.target.value) || 0)}
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+            />
+          </div>
+          <div>
+            <label className="text-[10px] text-slate-500 mb-0.5 block">Pt 2 Orig (ms)</label>
+            <input
+              type="number"
+              value={t2Orig}
+              onChange={(e) => setT2Orig(parseInt(e.target.value) || 0)}
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+            />
+          </div>
+          <div>
+            <div className="flex items-center justify-between mb-0.5">
+              <label className="text-[10px] text-slate-500">{t('syncPoint2Target')}</label>
+              <button
+                type="button"
+                onClick={() => setT2Target(Math.round(usePlayerStore.getState().currentTimeMs))}
+                className="text-[9px] text-brand-primary hover:underline flex items-center gap-0.5"
+                title={t('syncCaptureTitle')}
+              >
+                <Crosshair className="w-2.5 h-2.5" />
+                <span>{t('syncCaptureBtn')}</span>
+              </button>
+            </div>
+            <input
+              type="number"
+              value={t2Target}
+              onChange={(e) => setT2Target(parseInt(e.target.value) || 0)}
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+            />
+          </div>
+        </div>
+        <button
+          onClick={handleLinearDrift}
+          disabled={isApplying}
+          className="w-full py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition-colors text-xs mt-1 disabled:opacity-50"
+        >
+          Apply Linear Drift Correction
+        </button>
+      </div>
+
+      {/* 3. Framerate Conversion */}
+      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
+        <span className="font-semibold text-slate-300">Framerate (FPS) Conversion</span>
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="text-[10px] text-slate-500 mb-0.5 block">From FPS</label>
+            <select
+              value={fromFps}
+              onChange={(e) => setFromFps(parseFloat(e.target.value))}
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 outline-none text-xs"
+            >
+              <option value="23.976">23.976 FPS</option>
+              <option value="24.0">24.0 FPS</option>
+              <option value="25.0">25.0 FPS</option>
+              <option value="29.97">29.97 FPS</option>
+              <option value="30.0">30.0 FPS</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-[10px] text-slate-500 mb-0.5 block">To Target FPS</label>
+            <select
+              value={toFps}
+              onChange={(e) => setToFps(parseFloat(e.target.value))}
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 outline-none text-xs"
+            >
+              <option value="25.0">25.0 FPS (PAL / TV)</option>
+              <option value="23.976">23.976 FPS (Cinema)</option>
+              <option value="24.0">24.0 FPS</option>
+              <option value="29.97">29.97 FPS (NTSC)</option>
+            </select>
+          </div>
+        </div>
+        <button
+          onClick={handleFramerate}
+          disabled={isApplying}
+          className="w-full py-1.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium transition-colors text-xs disabled:opacity-50"
+        >
+          Convert Framerate
+        </button>
+      </div>
+
+      {/* 4. Minimum Gap Enforcement */}
+      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-slate-300 flex items-center gap-1">
+            <Minimize2 className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Enforce Minimum Gap</span>
+          </span>
+          <span className="text-[10px] text-indigo-400 font-mono">80ms Standard</span>
+        </div>
+        <p className="text-[10px] text-slate-500">
+          Guarantees a 2-frame (80ms) blank gap between adjacent cues to prevent visual flickering.
+        </p>
+        <button
+          onClick={handleMinGap}
+          disabled={isApplying}
+          className="w-full py-1.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium transition-colors text-xs disabled:opacity-50"
+        >
+          Enforce 80ms Minimum Gap
+        </button>
+      </div>
+
+      {/* 5. Regex Find & Replace */}
+      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2 mt-auto">
+        <span className="font-semibold text-slate-300 flex items-center gap-1">
+          <Search className="w-3.5 h-3.5 text-indigo-400" />
+          <span>Regex Find & Replace</span>
+        </span>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={findRegex}
+            onChange={(e) => setFindRegex(e.target.value)}
+            placeholder="Regex pattern..."
+            className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+          />
+          <input
+            type="text"
+            value={replaceStr}
+            onChange={(e) => setReplaceStr(e.target.value)}
+            placeholder="Replacement..."
+            className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+          />
+        </div>
+        <div className="flex items-center justify-between">
+          <select
+            value={targetField}
+            onChange={(e) => setTargetField(e.target.value as any)}
+            className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-300 text-[11px] outline-none"
+          >
+            <option value="translated_text">Translated Text (Arabic)</option>
+            <option value="text">Original Text</option>
+          </select>
+          <button
+            onClick={handleFindReplace}
+            disabled={!findRegex}
+            className="px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-medium flex items-center gap-1 transition-colors text-xs"
+          >
+            <Replace className="w-3 h-3" />
+            <span>Replace All</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

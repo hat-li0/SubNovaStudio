@@ -1,0 +1,1509 @@
+use crate::{backup_database_if_exists, Database, DbResult, SQLITE_IN_CHUNK_SIZE};
+use rusqlite::{params, types::Value, OptionalExtension};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use subnova_core::{
+    now_unix_secs, CueReviewStatus, GlossaryEntry, Project, ProjectSummary, SubtitleCue,
+};
+
+#[derive(Debug, Clone, Default)]
+pub struct CueUpdate {
+    pub start_ms: Option<i64>,
+    pub end_ms: Option<i64>,
+    pub text: Option<String>,
+    pub translated_text: Option<String>,
+    pub speaker: Option<Option<String>>,
+    pub review_status: Option<CueReviewStatus>,
+}
+
+impl Database {
+    pub fn list_projects(&self) -> DbResult<Vec<ProjectSummary>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "
+            SELECT
+                p.id, p.name, p.work_id, p.media_path, p.media_duration_sec,
+                p.source_dir, p.original_filename, p.source_lang, p.target_lang,
+                p.style_preset, p.created_at, p.updated_at,
+                (SELECT COUNT(*) FROM cues c WHERE c.project_id = p.id) AS cue_count,
+                (SELECT COUNT(*) FROM cues c WHERE c.project_id = p.id AND TRIM(COALESCE(c.translated_text, '')) != '') AS translated_count
+            FROM projects p
+            ORDER BY p.updated_at DESC
+            ",
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            let media_path: Option<String> = row.get(3)?;
+            let media_filename = Project::derive_media_filename(media_path.as_deref());
+            Ok(ProjectSummary {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                work_id: row.get(2)?,
+                media_path,
+                media_filename,
+                media_duration_sec: row.get(4)?,
+                source_dir: row.get(5)?,
+                original_filename: row.get(6)?,
+                source_lang: row.get::<_, Option<String>>(7)?.unwrap_or_else(|| "English".to_string()),
+                target_lang: row.get::<_, Option<String>>(8)?.unwrap_or_else(|| "Arabic".to_string()),
+                style_preset: row
+                    .get::<_, Option<String>>(9)?
+                    .unwrap_or_else(|| "modern_standard_arabic".to_string()),
+                created_at: row.get::<_, Option<f64>>(10)?.unwrap_or(0.0),
+                updated_at: row.get::<_, Option<f64>>(11)?.unwrap_or(0.0),
+                cue_count: row.get::<_, i64>(12)?.max(0) as usize,
+                translated_count: row.get::<_, i64>(13)?.max(0) as usize,
+                cues: Vec::new(),
+                glossary: Vec::new(),
+            })
+        })?;
+
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    pub fn create_project(&self, project: &Project) -> DbResult<Project> {
+        self.save_project(project)?;
+        Ok(project.clone())
+    }
+
+    pub fn get_project(&self, project_id: &str) -> DbResult<Option<Project>> {
+        let conn = self.conn()?;
+        let row = conn
+            .query_row(
+                "
+                SELECT id, name, work_id, series_bible_id, media_path, media_duration_sec,
+                       source_dir, original_filename, raw_ass_header,
+                       source_lang, target_lang, style_preset, created_at, updated_at
+                FROM projects
+                WHERE id = ?1
+                ",
+                [project_id],
+                |row| {
+                    let media_path: Option<String> = row.get(4)?;
+                    let media_filename = Project::derive_media_filename(media_path.as_deref());
+                    Ok(Project {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        work_id: row.get(2)?,
+                        series_bible_id: row.get(3)?,
+                        media_path,
+                        media_filename,
+                        media_duration_sec: row.get(5)?,
+                        source_dir: row.get(6)?,
+                        original_filename: row.get(7)?,
+                        raw_ass_header: row.get(8)?,
+                        source_lang: row
+                            .get::<_, Option<String>>(9)?
+                            .unwrap_or_else(|| "English".to_string()),
+                        target_lang: row
+                            .get::<_, Option<String>>(10)?
+                            .unwrap_or_else(|| "Arabic".to_string()),
+                        style_preset: row
+                            .get::<_, Option<String>>(11)?
+                            .unwrap_or_else(|| "modern_standard_arabic".to_string()),
+                        created_at: row.get::<_, Option<f64>>(12)?.unwrap_or(0.0),
+                        updated_at: row.get::<_, Option<f64>>(13)?.unwrap_or(0.0),
+                        cues: Vec::new(),
+                        glossary: Vec::new(),
+                    })
+                },
+            )
+            .optional()?;
+
+        let Some(mut project) = row else {
+            return Ok(None);
+        };
+
+        let mut cue_stmt = conn.prepare(
+            "
+            SELECT id, start_ms, end_ms, text, translated_text, speaker, style,
+                   layer, margin_l, margin_r, margin_v, effect, raw_tags, review_status
+            FROM cues
+            WHERE project_id = ?1
+            ORDER BY start_ms ASC, id ASC
+            ",
+        )?;
+        let cue_rows = cue_stmt.query_map([project_id], |row| {
+            Ok(SubtitleCue {
+                id: row.get(0)?,
+                start_ms: row.get(1)?,
+                end_ms: row.get(2)?,
+                text: row.get(3)?,
+                translated_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                speaker: row.get(5)?,
+                style: row.get(6)?,
+                layer: row.get::<_, Option<i64>>(7)?.unwrap_or(0),
+                margin_l: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
+                margin_r: row.get::<_, Option<i64>>(9)?.unwrap_or(0),
+                margin_v: row.get::<_, Option<i64>>(10)?.unwrap_or(0),
+                effect: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                raw_tags: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
+                review_status: CueReviewStatus::parse(
+                    &row.get::<_, Option<String>>(13)?.unwrap_or_default(),
+                ),
+            })
+        })?;
+        for c in cue_rows {
+            project.cues.push(c?);
+        }
+
+        let mut glos_stmt = conn.prepare(
+            "
+            SELECT term, target, notes, gender, category, keep_original
+            FROM glossary
+            WHERE project_id = ?1
+            ",
+        )?;
+        let glos_rows = glos_stmt.query_map([project_id], |row| {
+            Ok(GlossaryEntry {
+                term: row.get(0)?,
+                target: row.get(1)?,
+                notes: row.get(2)?,
+                gender: row.get(3)?,
+                category: row.get(4)?,
+                keep_original: row.get::<_, Option<i64>>(5)?.unwrap_or(0) != 0,
+                ..Default::default()
+            })
+        })?;
+        for g in glos_rows {
+            project.glossary.push(g?);
+        }
+
+        Ok(Some(project))
+    }
+
+    pub fn save_project(&self, project: &Project) -> DbResult<()> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+
+        tx.execute(
+            "
+            INSERT INTO projects (
+                id, name, work_id, series_bible_id, media_path, media_duration_sec,
+                source_dir, original_filename, raw_ass_header,
+                source_lang, target_lang, style_preset, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                work_id = excluded.work_id,
+                series_bible_id = excluded.series_bible_id,
+                media_path = excluded.media_path,
+                media_duration_sec = excluded.media_duration_sec,
+                source_dir = excluded.source_dir,
+                original_filename = excluded.original_filename,
+                raw_ass_header = excluded.raw_ass_header,
+                source_lang = excluded.source_lang,
+                target_lang = excluded.target_lang,
+                style_preset = excluded.style_preset,
+                updated_at = excluded.updated_at
+            ",
+            params![
+                project.id,
+                project.name,
+                project.work_id,
+                project.series_bible_id,
+                project.media_path,
+                Project::normalize_duration(project.media_duration_sec),
+                project.source_dir,
+                project.original_filename,
+                project.raw_ass_header,
+                project.source_lang,
+                project.target_lang,
+                project.style_preset,
+                project.created_at,
+                project.updated_at,
+            ],
+        )?;
+
+        tx.execute("DELETE FROM cues WHERE project_id = ?1", [&project.id])?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "
+                INSERT INTO cues (
+                    id, project_id, start_ms, end_ms, text, translated_text,
+                    speaker, style, layer, margin_l, margin_r, margin_v, effect, raw_tags,
+                    review_status
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                ",
+            )?;
+            for cue in &project.cues {
+                let norm = cue.clone().normalized();
+                stmt.execute(params![
+                    norm.id,
+                    project.id,
+                    norm.start_ms,
+                    norm.end_ms,
+                    norm.text,
+                    norm.translated_text,
+                    norm.speaker,
+                    norm.style,
+                    norm.layer,
+                    norm.margin_l,
+                    norm.margin_r,
+                    norm.margin_v,
+                    norm.effect,
+                    norm.raw_tags,
+                    norm.review_status.as_str(),
+                ])?;
+            }
+        }
+
+        tx.execute("DELETE FROM glossary WHERE project_id = ?1", [&project.id])?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "
+                INSERT INTO glossary (
+                    project_id, term, target, notes, gender, category, keep_original
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                ON CONFLICT(project_id, term) DO UPDATE SET
+                    target = excluded.target,
+                    notes = excluded.notes,
+                    gender = excluded.gender,
+                    category = excluded.category,
+                    keep_original = excluded.keep_original
+                ",
+            )?;
+            for entry in &project.glossary {
+                let term = entry.term.trim();
+                let target = entry.target.trim();
+                if term.is_empty() || target.is_empty() {
+                    continue;
+                }
+                stmt.execute(params![
+                    project.id,
+                    term,
+                    target,
+                    entry.notes,
+                    entry.gender,
+                    entry.category,
+                    if entry.keep_original { 1 } else { 0 },
+                ])?;
+            }
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn update_project_source_dir(&self, project_id: &str, source_dir: &str) -> DbResult<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "UPDATE projects SET source_dir = ?1, updated_at = ?2 WHERE id = ?3",
+            params![source_dir, now_unix_secs(), project_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_cue(
+        &self,
+        project_id: &str,
+        cue_id: i64,
+        patch: CueUpdate,
+    ) -> DbResult<Option<SubtitleCue>> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing = tx
+            .query_row(
+                "
+                SELECT id, start_ms, end_ms, text, translated_text, speaker, style,
+                       layer, margin_l, margin_r, margin_v, effect, raw_tags, review_status
+                FROM cues
+                WHERE project_id = ?1 AND id = ?2
+                ",
+                params![project_id, cue_id],
+                |row| {
+                    Ok(SubtitleCue {
+                        id: row.get(0)?,
+                        start_ms: row.get(1)?,
+                        end_ms: row.get(2)?,
+                        text: row.get(3)?,
+                        translated_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                        speaker: row.get(5)?,
+                        style: row.get(6)?,
+                        layer: row.get::<_, Option<i64>>(7)?.unwrap_or(0),
+                        margin_l: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
+                        margin_r: row.get::<_, Option<i64>>(9)?.unwrap_or(0),
+                        margin_v: row.get::<_, Option<i64>>(10)?.unwrap_or(0),
+                        effect: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                        raw_tags: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
+                        review_status: CueReviewStatus::parse(
+                            &row.get::<_, Option<String>>(13)?.unwrap_or_default(),
+                        ),
+                    })
+                },
+            )
+            .optional()?;
+
+        let Some(mut cue) = existing else {
+            return Ok(None);
+        };
+
+        if let Some(s) = patch.start_ms {
+            cue.start_ms = s.max(0);
+        }
+        if let Some(e) = patch.end_ms {
+            cue.end_ms = e.max(0);
+        }
+        cue.end_ms = cue.end_ms.max(cue.start_ms);
+
+        if let Some(t) = patch.text {
+            cue.text = t;
+        }
+        if let Some(tr) = patch.translated_text {
+            cue.translated_text = tr;
+        }
+        if let Some(sp) = patch.speaker {
+            cue.speaker = sp;
+        }
+        if let Some(rs) = patch.review_status {
+            cue.review_status = rs;
+        }
+
+        tx.execute(
+            "
+            UPDATE cues
+            SET start_ms = ?1, end_ms = ?2, text = ?3, translated_text = ?4, speaker = ?5, review_status = ?6
+            WHERE project_id = ?7 AND id = ?8
+            ",
+            params![
+                cue.start_ms,
+                cue.end_ms,
+                cue.text,
+                cue.translated_text,
+                cue.speaker,
+                cue.review_status.as_str(),
+                project_id,
+                cue_id
+            ],
+        )?;
+        tx.execute(
+            "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+            params![now_unix_secs(), project_id],
+        )?;
+        tx.commit()?;
+
+        Ok(Some(cue))
+    }
+
+    pub fn update_cue_timing(
+        &self,
+        project_id: &str,
+        cue_id: i64,
+        start_ms: i64,
+        end_ms: i64,
+        prevent_overlap: bool,
+    ) -> DbResult<Option<SubtitleCue>> {
+        const MIN_CUE_DURATION_MS: i64 = 50;
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing = tx
+            .query_row(
+                "
+                SELECT id, start_ms, end_ms, text, translated_text, speaker, style,
+                       layer, margin_l, margin_r, margin_v, effect, raw_tags, review_status
+                FROM cues
+                WHERE project_id = ?1 AND id = ?2
+                ",
+                params![project_id, cue_id],
+                |row| {
+                    Ok(SubtitleCue {
+                        id: row.get(0)?,
+                        start_ms: row.get(1)?,
+                        end_ms: row.get(2)?,
+                        text: row.get(3)?,
+                        translated_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                        speaker: row.get(5)?,
+                        style: row.get(6)?,
+                        layer: row.get::<_, Option<i64>>(7)?.unwrap_or(0),
+                        margin_l: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
+                        margin_r: row.get::<_, Option<i64>>(9)?.unwrap_or(0),
+                        margin_v: row.get::<_, Option<i64>>(10)?.unwrap_or(0),
+                        effect: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                        raw_tags: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
+                        review_status: CueReviewStatus::parse(
+                            &row.get::<_, Option<String>>(13)?.unwrap_or_default(),
+                        ),
+                    })
+                },
+            )
+            .optional()?;
+
+        let Some(mut cue) = existing else {
+            return Ok(None);
+        };
+
+        let anchor_start = cue.start_ms;
+        let mut s = start_ms.max(0);
+        let mut e = end_ms.max(s.saturating_add(MIN_CUE_DURATION_MS));
+
+        if prevent_overlap {
+            let prev_end: Option<i64> = tx
+                .query_row(
+                    "
+                    SELECT end_ms FROM cues
+                    WHERE project_id = ?1 AND id != ?2
+                      AND (start_ms < ?3 OR (start_ms = ?3 AND id < ?2))
+                    ORDER BY start_ms DESC, id DESC
+                    LIMIT 1
+                    ",
+                    params![project_id, cue_id, anchor_start],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(pe) = prev_end {
+                s = s.max(pe.max(0));
+            }
+
+            let next_start: Option<i64> = tx
+                .query_row(
+                    "
+                    SELECT start_ms FROM cues
+                    WHERE project_id = ?1 AND id != ?2
+                      AND (start_ms > ?3 OR (start_ms = ?3 AND id > ?2))
+                    ORDER BY start_ms ASC, id ASC
+                    LIMIT 1
+                    ",
+                    params![project_id, cue_id, anchor_start],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(ns) = next_start {
+                if ns >= s.saturating_add(MIN_CUE_DURATION_MS) {
+                    e = e.min(ns);
+                }
+            }
+            e = e.max(s.saturating_add(MIN_CUE_DURATION_MS));
+        }
+
+        cue.start_ms = s;
+        cue.end_ms = e;
+
+        tx.execute(
+            "UPDATE cues SET start_ms = ?1, end_ms = ?2 WHERE project_id = ?3 AND id = ?4",
+            params![cue.start_ms, cue.end_ms, project_id, cue_id],
+        )?;
+        tx.execute(
+            "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+            params![now_unix_secs(), project_id],
+        )?;
+        tx.commit()?;
+
+        Ok(Some(cue))
+    }
+
+    pub fn delete_project(&self, project_id: &str) -> DbResult<bool> {
+        let conn = self.conn()?;
+        let changed = conn.execute("DELETE FROM projects WHERE id = ?1", [project_id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn upsert_glossary_entries(
+        &self,
+        project_id: &str,
+        entries: &[GlossaryEntry],
+    ) -> DbResult<usize> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut count = 0usize;
+        {
+            let mut stmt = tx.prepare_cached(
+                "
+                INSERT INTO glossary (
+                    project_id, term, target, notes, gender, category, keep_original
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                ON CONFLICT(project_id, term) DO UPDATE SET
+                    target = excluded.target,
+                    notes = excluded.notes,
+                    gender = excluded.gender,
+                    category = excluded.category,
+                    keep_original = excluded.keep_original
+                ",
+            )?;
+            for entry in entries {
+                let term = entry.term.trim();
+                let target = entry.target.trim();
+                if term.is_empty() || target.is_empty() {
+                    continue;
+                }
+                stmt.execute(params![
+                    project_id,
+                    term,
+                    target,
+                    entry.notes,
+                    entry.gender,
+                    entry.category,
+                    if entry.keep_original { 1 } else { 0 },
+                ])?;
+                count += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(count)
+    }
+
+    pub fn get_cached_translations(&self, keys: &[String]) -> DbResult<HashMap<String, String>> {
+        let mut out = HashMap::new();
+        if keys.is_empty() {
+            return Ok(out);
+        }
+        let conn = self.conn()?;
+        for chunk in keys.chunks(SQLITE_IN_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT cache_key, translated_text FROM translation_cache WHERE cache_key IN ({placeholders})"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let params_vec: Vec<Value> = chunk.iter().cloned().map(Value::Text).collect();
+            let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for r in rows {
+                let (k, v) = r?;
+                out.insert(k, v);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn put_cached_translations(
+        &self,
+        entries: &[(String, String, String, String, String)],
+    ) -> DbResult<usize> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_unix_secs();
+        let mut inserted = 0usize;
+        {
+            let mut stmt = tx.prepare_cached(
+                "
+                INSERT INTO translation_cache (cache_key, source_text, translated_text, model, style_preset, updated_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    translated_text = excluded.translated_text,
+                    updated_at = excluded.updated_at
+                ",
+            )?;
+            for (key, source_text, translated_text, model, style_preset) in entries {
+                if !is_valid_cache_translation(source_text, translated_text) {
+                    continue;
+                }
+                stmt.execute(params![
+                    key,
+                    source_text,
+                    translated_text,
+                    model,
+                    style_preset,
+                    now
+                ])?;
+                inserted += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(inserted)
+    }
+
+    pub fn clear_cues_translations(&self, project_id: &str, cue_ids: &[i64]) -> DbResult<usize> {
+        if cue_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut cleared = 0usize;
+        for chunk in cue_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "UPDATE cues SET translated_text = '' WHERE project_id = ? AND id IN ({placeholders}) AND COALESCE(review_status, 'draft') != 'locked'"
+            );
+            let mut params_vec = Vec::with_capacity(chunk.len() + 1);
+            params_vec.push(Value::Text(project_id.to_string()));
+            for id in chunk {
+                params_vec.push(Value::Integer(*id));
+            }
+            cleared += tx.execute(&sql, rusqlite::params_from_iter(params_vec))?;
+        }
+        tx.commit()?;
+        Ok(cleared)
+    }
+
+    pub fn cleanup_polluted_translation_cache(&self) -> DbResult<usize> {
+        let _ = backup_database_if_exists(&self.db_path, "cache_cleanup")?;
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT cache_key, source_text, translated_text FROM translation_cache",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut bad_keys = Vec::new();
+        for row in rows {
+            let (key, src, tgt) = row?;
+            if !is_valid_cache_translation(&src, &tgt) {
+                bad_keys.push(key);
+            }
+        }
+        drop(stmt);
+
+        if bad_keys.is_empty() {
+            return Ok(0);
+        }
+
+        let mut deleted = 0usize;
+        for chunk in bad_keys.chunks(SQLITE_IN_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!("DELETE FROM translation_cache WHERE cache_key IN ({placeholders})");
+            let params_vec: Vec<Value> = chunk.iter().cloned().map(Value::Text).collect();
+            deleted += conn.execute(&sql, rusqlite::params_from_iter(params_vec))?;
+        }
+        conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE); PRAGMA optimize;")?;
+        Ok(deleted)
+    }
+
+    pub fn load_session_cache(
+        &self,
+        session_id: &str,
+    ) -> DbResult<Vec<(String, String, String, String)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT target_lang, model, dedup_key, translated_text FROM session_translation_cache WHERE session_id = ?1",
+        )?;
+        let rows = stmt.query_map([session_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_session_cache_entry(
+        &self,
+        session_id: &str,
+        target_lang: &str,
+        model: &str,
+        dedup_key: &str,
+        source_text: &str,
+        translated_text: &str,
+    ) -> DbResult<()> {
+        let entry = [(
+            session_id.to_string(),
+            target_lang.to_string(),
+            model.to_string(),
+            dedup_key.to_string(),
+            source_text.to_string(),
+            translated_text.to_string(),
+        )];
+        let _ = self.upsert_session_cache_entries(&entry)?;
+        Ok(())
+    }
+
+    pub fn upsert_session_cache_entries(
+        &self,
+        entries: &[(String, String, String, String, String, String)],
+    ) -> DbResult<usize> {
+        if entries.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        let now = now_unix_secs();
+        let mut count = 0usize;
+        {
+            let mut stmt = tx.prepare(
+                "
+                INSERT INTO session_translation_cache (
+                    session_id, target_lang, model, dedup_key, source_text, translated_text, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                ON CONFLICT(session_id, target_lang, model, dedup_key) DO UPDATE SET
+                    source_text = excluded.source_text,
+                    translated_text = excluded.translated_text,
+                    updated_at = excluded.updated_at
+                ",
+            )?;
+            for (session_id, target_lang, model, dedup_key, source_text, translated_text) in entries {
+                count += stmt.execute(params![
+                    session_id,
+                    target_lang,
+                    model,
+                    dedup_key,
+                    source_text,
+                    translated_text,
+                    now
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(count)
+    }
+
+    pub fn upsert_translation_checkpoint(
+        &self,
+        project_id: &str,
+        job_id: &str,
+        status: &str,
+        last_completed_cue_id: i64,
+    ) -> DbResult<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "
+            INSERT INTO translation_checkpoints (
+                project_id, job_id, status, last_completed_cue_id, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT(project_id) DO UPDATE SET
+                job_id = excluded.job_id,
+                status = excluded.status,
+                last_completed_cue_id = excluded.last_completed_cue_id,
+                updated_at = excluded.updated_at
+            ",
+            params![project_id, job_id, status, last_completed_cue_id, now_unix_secs()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_translation_checkpoint(
+        &self,
+        project_id: &str,
+    ) -> DbResult<Option<TranslationCheckpoint>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT project_id, job_id, status, last_completed_cue_id, updated_at
+             FROM translation_checkpoints WHERE project_id = ?1",
+        )?;
+        let mut rows = stmt.query([project_id])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(TranslationCheckpoint {
+                project_id: row.get(0)?,
+                job_id: row.get(1)?,
+                status: row.get(2)?,
+                last_completed_cue_id: row.get(3)?,
+                updated_at: row.get(4)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn delete_translation_checkpoint(&self, project_id: &str) -> DbResult<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "DELETE FROM translation_checkpoints WHERE project_id = ?1",
+            [project_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn count_session_cache(&self, session_id: &str) -> DbResult<usize> {
+        let conn = self.conn()?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM session_translation_cache WHERE session_id = ?1",
+            [session_id],
+            |r| r.get(0),
+        )?;
+        Ok(count.max(0) as usize)
+    }
+
+    pub fn clear_session_cache(&self, session_id: &str) -> DbResult<usize> {
+        let conn = self.conn()?;
+        let deleted = conn.execute(
+            "DELETE FROM session_translation_cache WHERE session_id = ?1",
+            [session_id],
+        )?;
+        Ok(deleted)
+    }
+
+    pub fn update_cues_translations(
+        &self,
+        project_id: &str,
+        updates: &[(i64, String)],
+    ) -> DbResult<usize> {
+        if updates.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut updated = 0usize;
+        {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE cues SET translated_text = ?1 WHERE project_id = ?2 AND id = ?3 AND COALESCE(review_status, 'draft') != 'locked'",
+            )?;
+            for (cue_id, tr) in updates {
+                updated += stmt.execute(params![tr, project_id, cue_id])?;
+            }
+        }
+        tx.execute(
+            "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+            params![now_unix_secs(), project_id],
+        )?;
+        tx.commit()?;
+        Ok(updated)
+    }
+
+    pub fn create_project_snapshot(
+        &self,
+        project_id: &str,
+        label: &str,
+        trigger_type: &str,
+        model_info: &str,
+    ) -> DbResult<Option<ProjectSnapshotSummary>> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM projects WHERE id = ?1",
+            [project_id],
+            |r| r.get(0),
+        )?;
+        if exists == 0 {
+            return Ok(None);
+        }
+
+        let entries: Vec<SnapshotCueEntry> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, translated_text, review_status FROM cues WHERE project_id = ?1 ORDER BY start_ms ASC, id ASC",
+            )?;
+            let rows = stmt.query_map([project_id], |row| {
+                Ok(SnapshotCueEntry {
+                    cue_id: row.get(0)?,
+                    translated_text: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    review_status: CueReviewStatus::parse(
+                        &row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    ),
+                })
+            })?;
+            let mut out = Vec::new();
+            for item in rows {
+                out.push(item?);
+            }
+            out
+        };
+
+        let created_at = now_unix_secs();
+        let seq = SNAPSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let id = format!("snap-{}-{seq}", (created_at * 1000.0) as u64);
+        let cues_json = serde_json::to_string(&entries)?;
+        let cue_count = entries.len();
+        let clean_label = if label.trim().is_empty() {
+            "Manual Snapshot"
+        } else {
+            label.trim()
+        };
+        let clean_trigger = if trigger_type.trim().is_empty() {
+            "manual"
+        } else {
+            trigger_type.trim()
+        };
+
+        tx.execute(
+            "
+            INSERT INTO project_snapshots (
+                id, project_id, label, trigger_type, model_info, cues_json, cue_count, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ",
+            params![
+                id,
+                project_id,
+                clean_label,
+                clean_trigger,
+                model_info.trim(),
+                cues_json,
+                cue_count as i64,
+                created_at,
+            ],
+        )?;
+
+        // Enforce per-project cap (oldest pruned first, deterministic tiebreak by rowid)
+        tx.execute(
+            "
+            DELETE FROM project_snapshots
+            WHERE project_id = ?1
+              AND id NOT IN (
+                  SELECT id FROM project_snapshots
+                  WHERE project_id = ?1
+                  ORDER BY created_at DESC, rowid DESC
+                  LIMIT ?2
+              )
+            ",
+            params![project_id, MAX_SNAPSHOTS_PER_PROJECT as i64],
+        )?;
+
+        tx.commit()?;
+        Ok(Some(ProjectSnapshotSummary {
+            id,
+            project_id: project_id.to_string(),
+            label: clean_label.to_string(),
+            trigger_type: clean_trigger.to_string(),
+            model_info: model_info.trim().to_string(),
+            cue_count,
+            created_at,
+        }))
+    }
+
+    pub fn list_project_snapshots(
+        &self,
+        project_id: &str,
+    ) -> DbResult<Vec<ProjectSnapshotSummary>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "
+            SELECT id, project_id, label, trigger_type, model_info, cue_count, created_at
+            FROM project_snapshots
+            WHERE project_id = ?1
+            ORDER BY created_at DESC, rowid DESC
+            ",
+        )?;
+        let rows = stmt.query_map([project_id], |row| {
+            Ok(ProjectSnapshotSummary {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                label: row.get(2)?,
+                trigger_type: row.get(3)?,
+                model_info: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                cue_count: row.get::<_, i64>(5)?.max(0) as usize,
+                created_at: row.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_project_snapshot(
+        &self,
+        project_id: &str,
+        snapshot_id: &str,
+    ) -> DbResult<Option<ProjectSnapshot>> {
+        let conn = self.conn()?;
+        let row = conn
+            .query_row(
+                "
+                SELECT id, project_id, label, trigger_type, model_info, cues_json, cue_count, created_at
+                FROM project_snapshots
+                WHERE project_id = ?1 AND id = ?2
+                ",
+                params![project_id, snapshot_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                        row.get::<_, String>(5)?,
+                        row.get::<_, i64>(6)?.max(0) as usize,
+                        row.get::<_, f64>(7)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((id, proj_id, label, trigger_type, model_info, cues_json, cue_count, created_at)) =
+            row
+        else {
+            return Ok(None);
+        };
+        let cues: Vec<SnapshotCueEntry> = serde_json::from_str(&cues_json).unwrap_or_default();
+        Ok(Some(ProjectSnapshot {
+            id,
+            project_id: proj_id,
+            label,
+            trigger_type,
+            model_info,
+            cue_count,
+            created_at,
+            cues,
+        }))
+    }
+
+    pub fn delete_project_snapshot(&self, project_id: &str, snapshot_id: &str) -> DbResult<bool> {
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            "DELETE FROM project_snapshots WHERE project_id = ?1 AND id = ?2",
+            params![project_id, snapshot_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn restore_project_snapshot(
+        &self,
+        project_id: &str,
+        snapshot_id: &str,
+        cue_ids: Option<&[i64]>,
+    ) -> DbResult<Option<SnapshotRestoreResult>> {
+        let Some(snapshot) = self.get_project_snapshot(project_id, snapshot_id)? else {
+            return Ok(None);
+        };
+        let filter_set: Option<std::collections::HashSet<i64>> =
+            cue_ids.map(|ids| ids.iter().copied().collect());
+
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut status_map: HashMap<i64, CueReviewStatus> = HashMap::new();
+        {
+            let mut stmt =
+                tx.prepare("SELECT id, review_status FROM cues WHERE project_id = ?1")?;
+            let rows = stmt.query_map([project_id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    CueReviewStatus::parse(&r.get::<_, Option<String>>(1)?.unwrap_or_default()),
+                ))
+            })?;
+            for item in rows {
+                let (id, st) = item?;
+                status_map.insert(id, st);
+            }
+        }
+
+        let mut restored_count = 0usize;
+        let mut skipped_locked_ids = Vec::new();
+        {
+            let mut upd = tx.prepare_cached(
+                "UPDATE cues SET translated_text = ?1 WHERE project_id = ?2 AND id = ?3 AND COALESCE(review_status, 'draft') != 'locked'",
+            )?;
+            for entry in &snapshot.cues {
+                if let Some(ref set) = filter_set {
+                    if !set.contains(&entry.cue_id) {
+                        continue;
+                    }
+                }
+                let Some(&cur_status) = status_map.get(&entry.cue_id) else {
+                    continue;
+                };
+                if cur_status.is_locked() {
+                    skipped_locked_ids.push(entry.cue_id);
+                    continue;
+                }
+                restored_count += upd.execute(params![
+                    entry.translated_text,
+                    project_id,
+                    entry.cue_id
+                ])?;
+            }
+        }
+
+        if restored_count > 0 {
+            tx.execute(
+                "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+                params![now_unix_secs(), project_id],
+            )?;
+        }
+        tx.commit()?;
+
+        Ok(Some(SnapshotRestoreResult {
+            restored_count,
+            skipped_locked_ids,
+        }))
+    }
+
+    pub fn search_work_translation_memory(
+        &self,
+        work_id: &str,
+        query: &str,
+        approved_only: bool,
+        limit: usize,
+    ) -> DbResult<Vec<WorkTmHit>> {
+        let conn = self.conn()?;
+        let cap = limit.clamp(1, 100) as i64;
+        let q_trim = query.trim();
+        let status_clause = if approved_only {
+            "AND COALESCE(c.review_status, 'draft') IN ('reviewed', 'locked')"
+        } else {
+            ""
+        };
+
+        let mut out = Vec::new();
+        if q_trim.is_empty() {
+            let sql = format!(
+                "
+                SELECT c.project_id, p.name, c.id, c.text, c.translated_text, c.speaker, c.review_status
+                FROM cues c
+                INNER JOIN projects p ON p.id = c.project_id
+                WHERE p.work_id = ?1
+                  AND TRIM(COALESCE(c.translated_text, '')) != ''
+                  {status_clause}
+                ORDER BY
+                  CASE COALESCE(c.review_status, 'draft')
+                    WHEN 'locked' THEN 0
+                    WHEN 'reviewed' THEN 1
+                    ELSE 2
+                  END,
+                  p.updated_at DESC,
+                  c.id ASC
+                LIMIT ?2
+                "
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(params![work_id, cap], |row| {
+                Ok(WorkTmHit {
+                    project_id: row.get(0)?,
+                    project_name: row.get(1)?,
+                    cue_id: row.get(2)?,
+                    source_text: row.get(3)?,
+                    translated_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    speaker: row.get(5)?,
+                    review_status: CueReviewStatus::parse(
+                        &row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    ),
+                })
+            })?;
+            for item in rows {
+                out.push(item?);
+            }
+        } else {
+            let escaped = q_trim
+                .to_lowercase()
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            let like_pat = format!("%{escaped}%");
+            let raw_escaped = q_trim
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            let raw_pat = format!("%{raw_escaped}%");
+            let sql = format!(
+                "
+                SELECT c.project_id, p.name, c.id, c.text, c.translated_text, c.speaker, c.review_status
+                FROM cues c
+                INNER JOIN projects p ON p.id = c.project_id
+                WHERE p.work_id = ?1
+                  AND TRIM(COALESCE(c.translated_text, '')) != ''
+                  {status_clause}
+                  AND (
+                    LOWER(c.text) LIKE ?2 ESCAPE '\\'
+                    OR c.translated_text LIKE ?3 ESCAPE '\\'
+                    OR LOWER(COALESCE(c.speaker, '')) LIKE ?2 ESCAPE '\\'
+                  )
+                ORDER BY
+                  CASE COALESCE(c.review_status, 'draft')
+                    WHEN 'locked' THEN 0
+                    WHEN 'reviewed' THEN 1
+                    ELSE 2
+                  END,
+                  p.updated_at DESC,
+                  c.id ASC
+                LIMIT ?4
+                "
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(params![work_id, like_pat, raw_pat, cap], |row| {
+                Ok(WorkTmHit {
+                    project_id: row.get(0)?,
+                    project_name: row.get(1)?,
+                    cue_id: row.get(2)?,
+                    source_text: row.get(3)?,
+                    translated_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    speaker: row.get(5)?,
+                    review_status: CueReviewStatus::parse(
+                        &row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    ),
+                })
+            })?;
+            for item in rows {
+                out.push(item?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn load_work_cue_pairs(
+        &self,
+        work_id: &str,
+        approved_only: bool,
+    ) -> DbResult<(usize, Vec<(String, String)>)> {
+        let conn = self.conn()?;
+        let ep_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM projects WHERE work_id = ?1",
+            [work_id],
+            |r| r.get(0),
+        )?;
+        let status_clause = if approved_only {
+            "AND COALESCE(c.review_status, 'draft') IN ('reviewed', 'locked')"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "
+            SELECT c.text, c.translated_text
+            FROM cues c
+            INNER JOIN projects p ON p.id = c.project_id
+            WHERE p.work_id = ?1
+              AND TRIM(COALESCE(c.translated_text, '')) != ''
+              {status_clause}
+            ORDER BY p.updated_at DESC, c.id ASC
+            LIMIT 5000
+            "
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([work_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            ))
+        })?;
+        let mut pairs = Vec::new();
+        for item in rows {
+            pairs.push(item?);
+        }
+        Ok((ep_count.max(0) as usize, pairs))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TranslationCheckpoint {
+    pub project_id: String,
+    pub job_id: Option<String>,
+    pub status: Option<String>,
+    pub last_completed_cue_id: Option<i64>,
+    pub updated_at: Option<f64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct WorkTmHit {
+    pub project_id: String,
+    pub project_name: String,
+    pub cue_id: i64,
+    pub source_text: String,
+    pub translated_text: String,
+    pub speaker: Option<String>,
+    pub review_status: CueReviewStatus,
+}
+
+pub const MAX_SNAPSHOTS_PER_PROJECT: usize = 10;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct SnapshotCueEntry {
+    pub cue_id: i64,
+    pub translated_text: String,
+    #[serde(default)]
+    pub review_status: CueReviewStatus,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProjectSnapshotSummary {
+    pub id: String,
+    pub project_id: String,
+    pub label: String,
+    pub trigger_type: String,
+    pub model_info: String,
+    pub cue_count: usize,
+    pub created_at: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProjectSnapshot {
+    pub id: String,
+    pub project_id: String,
+    pub label: String,
+    pub trigger_type: String,
+    pub model_info: String,
+    pub cue_count: usize,
+    pub created_at: f64,
+    pub cues: Vec<SnapshotCueEntry>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SnapshotRestoreResult {
+    pub restored_count: usize,
+    pub skipped_locked_ids: Vec<i64>,
+}
+
+pub fn make_translation_cache_key(
+    source_text: &str,
+    model: &str,
+    style_preset: &str,
+    glossary_hash: &str,
+) -> String {
+    let payload = format!(
+        "{}|{}|{}|{}",
+        source_text.trim(),
+        model.trim(),
+        style_preset.trim(),
+        glossary_hash
+    );
+    let mut hasher = Sha256::new();
+    hasher.update(payload.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+pub fn is_valid_cache_translation(source_text: &str, translated_text: &str) -> bool {
+    let tgt = translated_text.trim();
+    if tgt.is_empty() {
+        return false;
+    }
+    let src = source_text.trim();
+    let src_has_letters = src.chars().any(|c| c.is_alphabetic());
+    if src_has_letters && src.to_lowercase() == tgt.to_lowercase() {
+        return false;
+    }
+    let src_has_latin_word = has_latin_word(src);
+    let tgt_has_arabic = tgt.chars().any(is_arabic_char);
+    if src_has_latin_word && !tgt_has_arabic && has_latin_word(tgt) {
+        return false;
+    }
+    true
+}
+
+fn is_arabic_char(c: char) -> bool {
+    ('\u{0600}'..='\u{06FF}').contains(&c)
+}
+
+fn has_latin_word(s: &str) -> bool {
+    let mut run = 0usize;
+    for c in s.chars() {
+        if c.is_ascii_alphabetic() {
+            run += 1;
+            if run >= 2 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_polluted_translation_cache_removes_bad_entries_without_vacuum() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test_cache_cleanup.sqlite3");
+        let db = Database::open(&db_path).unwrap();
+
+        // Insert directly so polluted rows can exist in the table.
+        {
+            let conn = db.conn().unwrap();
+            conn.execute(
+                "INSERT INTO translation_cache (cache_key, source_text, translated_text, model, style_preset, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params!["good", "Hello world", "مرحبا بالعالم", "m1", "p1", 1.0],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO translation_cache (cache_key, source_text, translated_text, model, style_preset, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params!["bad_echo", "Hello world", "Hello world", "m1", "p1", 1.0],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO translation_cache (cache_key, source_text, translated_text, model, style_preset, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params!["bad_latin", "Good morning", "Buenos dias", "m1", "p1", 1.0],
+            )
+            .unwrap();
+        }
+
+        let deleted = db.cleanup_polluted_translation_cache().unwrap();
+        assert_eq!(deleted, 2);
+
+        let remaining = db
+            .get_cached_translations(&[
+                "good".to_string(),
+                "bad_echo".to_string(),
+                "bad_latin".to_string(),
+            ])
+            .unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining.get("good").map(String::as_str), Some("مرحبا بالعالم"));
+    }
+
+    fn seed_timing_project(db: &Database) -> String {
+        let project_id = "proj-timing".to_string();
+        let project = Project {
+            id: project_id.clone(),
+            name: "Timing Test".to_string(),
+            work_id: None,
+            series_bible_id: None,
+            media_path: None,
+            media_filename: None,
+            media_duration_sec: None,
+            source_dir: None,
+            original_filename: None,
+            raw_ass_header: None,
+            source_lang: "en".to_string(),
+            target_lang: "ar".to_string(),
+            style_preset: "modern_standard_arabic".to_string(),
+            created_at: now_unix_secs(),
+            updated_at: now_unix_secs(),
+            cues: vec![
+                SubtitleCue {
+                    id: 1,
+                    start_ms: 1000,
+                    end_ms: 2000,
+                    text: "One".to_string(),
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 2,
+                    start_ms: 2500,
+                    end_ms: 3500,
+                    text: "Two".to_string(),
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 3,
+                    start_ms: 4000,
+                    end_ms: 5000,
+                    text: "Three".to_string(),
+                    ..Default::default()
+                },
+            ],
+            glossary: vec![],
+        };
+        db.save_project(&project).unwrap();
+        project_id
+    }
+
+    #[test]
+    fn update_cue_timing_enforces_min_50ms_duration() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("timing_min.sqlite3")).unwrap();
+        let pid = seed_timing_project(&db);
+
+        let updated = db.update_cue_timing(&pid, 2, 2600, 2500, false).unwrap().unwrap();
+        assert_eq!(updated.start_ms, 2600);
+        assert_eq!(updated.end_ms, 2650);
+
+        let missing = db.update_cue_timing(&pid, 999, 100, 200, true).unwrap();
+        assert!(missing.is_none());
+    }
+
+    #[test]
+    fn update_cue_timing_clamps_against_neighbors_when_prevent_overlap_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("timing_overlap.sqlite3")).unwrap();
+        let pid = seed_timing_project(&db);
+
+        let clamped = db.update_cue_timing(&pid, 2, 1500, 4600, true).unwrap().unwrap();
+        assert_eq!(clamped.start_ms, 2000);
+        assert_eq!(clamped.end_ms, 4000);
+
+        let allowed = db.update_cue_timing(&pid, 2, 1500, 4600, false).unwrap().unwrap();
+        assert_eq!(allowed.start_ms, 1500);
+        assert_eq!(allowed.end_ms, 4600);
+    }
+}
