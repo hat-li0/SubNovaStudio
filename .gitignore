@@ -20,7 +20,15 @@ frontend/.vite/
 .env
 .env.local
 .env.*
+!.env.example
 *.vault
+*.key
+*.pem
+*.p12
+*.pfx
+*.sig
+*.jks
+*.keystore
 
 # Local runtime, logs & SQLite/DB files
 *.sqlite
@@ -47,7 +55,14 @@ temp/
 # OS & IDE clutter
 .DS_Store
 Thumbs.db
+desktop.ini
 .vscode/*.log
+.vscode/settings.json
+.claude/
+.cursor/
+*.local.*
+coverage/
+*.bak
 
 # Keep shared test fixtures tracked
 !tests/fixtures/
@@ -59,3 +74,8 @@ REBUILD_BLUEPRINT.md
 checkpoint.bat
 rebuild-app.bat
 rebuild.ps1
+scripts/build-release.ps1
+src-tauri/icons/icon.icns
+src-tauri/icons/ios/
+src-tauri/icons/android/
+src-tauri/icons/SubNovaStudio.ico
