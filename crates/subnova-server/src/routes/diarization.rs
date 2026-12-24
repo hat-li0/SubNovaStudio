@@ -5,7 +5,8 @@ use axum::Json;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use subnova_core::{
-    CueDeltaPatch, DiarizationRequest, DiarizationResponse, SpeakerMapUpdateRequest, SubtitleCue,
+    is_allowed_media_extension, CueDeltaPatch, DiarizationRequest, DiarizationResponse,
+    SpeakerMapUpdateRequest, SubtitleCue,
 };
 use subnova_media::diarization::{diarize_project_cues, DEFAULT_MAX_SPEAKERS};
 use subnova_media::MediaError;
@@ -59,12 +60,15 @@ pub async fn diarize_project(
     }
 
     let media_path = PathBuf::from(&raw_path);
-    let meta = std::fs::metadata(&media_path)
-        .map_err(|_| ApiError::bad_request(format!("Media file does not exist: {raw_path}")))?;
+    if !is_allowed_media_extension(&media_path) {
+        return Err(ApiError::bad_request("Unsupported media file extension"));
+    }
+    let canonical_path = std::fs::canonicalize(&media_path)
+        .map_err(|_| ApiError::bad_request("Media file does not exist"))?;
+    let meta = std::fs::metadata(&canonical_path)
+        .map_err(|_| ApiError::bad_request("Media file does not exist"))?;
     if !meta.is_file() || meta.len() == 0 {
-        return Err(ApiError::bad_request(format!(
-            "Media file must be a non-empty file: {raw_path}"
-        )));
+        return Err(ApiError::bad_request("Media file must be a non-empty file"));
     }
 
     let task_id = req
@@ -84,10 +88,14 @@ pub async fn diarize_project(
     let ws_mgr = state.ws_manager.clone();
     let progress_task_id = task_id.clone();
     let progress_project_id = project_id.clone();
-    let progress_media_path = raw_path.clone();
+    let progress_media_name = canonical_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string();
 
     let result_res = diarize_project_cues(
-        &media_path,
+        &canonical_path,
         &proj.cues,
         &models_dir,
         max_speakers,
@@ -98,7 +106,7 @@ pub async fn diarize_project(
                 &serde_json::json!({
                     "task_id": progress_task_id,
                     "project_id": progress_project_id,
-                    "media_path": progress_media_path,
+                    "media_path": progress_media_name,
                     "progress": pct,
                 }),
             );

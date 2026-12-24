@@ -552,8 +552,8 @@ fn apply_v2_series_bible(conn: &Connection) -> DbResult<()> {
         rusqlite::params![2i64, V2_SERIES_BIBLE_NAME, unix_timestamp_secs()],
     )?;
 
-    if get_user_version(conn)? < CURRENT_SCHEMA_VERSION {
-        conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+    if get_user_version(conn)? < 2 {
+        conn.pragma_update(None, "user_version", 2i64)?;
     }
 
     Ok(())
@@ -673,5 +673,44 @@ mod tests {
             .query_row("PRAGMA mmap_size;", [], |row| row.get(0))
             .unwrap();
         assert!(mmap_size >= 0);
+    }
+
+    #[test]
+    fn v2_database_upgrades_cleanly_to_v3() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test_v2_upgrade.sqlite3");
+
+        // Create a v2 database without v3 columns (word_timings_json, speaker_map_json).
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            ensure_schema_migrations_table(&conn).unwrap();
+            apply_v1_baseline(&conn).unwrap();
+            apply_v2_series_bible(&conn).unwrap();
+            assert_eq!(get_user_version(&conn).unwrap(), 2);
+
+            let cue_cols = table_columns(&conn, "cues").unwrap();
+            assert!(!cue_cols.contains("word_timings_json"));
+            let proj_cols = table_columns(&conn, "projects").unwrap();
+            assert!(!proj_cols.contains("speaker_map_json"));
+        }
+
+        // Opening via Database::open must upgrade v2 -> v3.
+        {
+            let db = Database::open(&db_path).unwrap();
+            let conn = db.conn().unwrap();
+            assert_eq!(get_user_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+
+            let cue_cols = table_columns(&conn, "cues").unwrap();
+            assert!(cue_cols.contains("word_timings_json"));
+            let proj_cols = table_columns(&conn, "projects").unwrap();
+            assert!(proj_cols.contains("speaker_map_json"));
+        }
+
+        // Reopening must hit the fast path cleanly.
+        {
+            let db = Database::open(&db_path).unwrap();
+            let conn = db.conn().unwrap();
+            assert_eq!(get_user_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+        }
     }
 }

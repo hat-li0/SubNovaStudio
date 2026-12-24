@@ -848,6 +848,7 @@ async fn read_capped_stdout(
 async fn run_command_with_cancel(
     mut cmd: tokio::process::Command,
     cancel: Option<&CancellationToken>,
+    timeout: std::time::Duration,
 ) -> MediaResult<(std::process::ExitStatus, String, String)> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -869,19 +870,42 @@ async fn run_command_with_cancel(
         tokio::select! {
             _ = token.cancelled() => {
                 kill_process_tree(&mut child).await;
+                stdout_task.abort();
+                stderr_task.abort();
                 let _ = stdout_task.await;
                 let _ = stderr_task.await;
                 return Err(MediaError::Cancelled);
             }
-            res = child.wait() => {
-                res.map_err(|e| MediaError::ProcessFailed(format!("Failed waiting for process: {e}")))?
+            res = tokio::time::timeout(timeout, child.wait()) => {
+                match res {
+                    Ok(wait_res) => {
+                        wait_res.map_err(|e| MediaError::ProcessFailed(format!("Failed waiting for process: {e}")))?
+                    }
+                    Err(_) => {
+                        kill_process_tree(&mut child).await;
+                        stdout_task.abort();
+                        stderr_task.abort();
+                        let _ = stdout_task.await;
+                        let _ = stderr_task.await;
+                        return Err(MediaError::Timeout(timeout.as_secs()));
+                    }
+                }
             }
         }
     } else {
-        child
-            .wait()
-            .await
-            .map_err(|e| MediaError::ProcessFailed(format!("Failed waiting for process: {e}")))?
+        match tokio::time::timeout(timeout, child.wait()).await {
+            Ok(wait_res) => {
+                wait_res.map_err(|e| MediaError::ProcessFailed(format!("Failed waiting for process: {e}")))?
+            }
+            Err(_) => {
+                kill_process_tree(&mut child).await;
+                stdout_task.abort();
+                stderr_task.abort();
+                let _ = stdout_task.await;
+                let _ = stderr_task.await;
+                return Err(MediaError::Timeout(timeout.as_secs()));
+            }
+        }
     };
 
     let out_str = stdout_task.await.unwrap_or_default();
@@ -981,7 +1005,12 @@ pub async fn transcribe_media(
     let mut ff_cmd = tokio::process::Command::new(&ffmpeg_bin);
     ff_cmd.args(&ff_args);
 
-    let (ff_status, _ff_out, ff_err) = run_command_with_cancel(ff_cmd, cancel.as_ref()).await?;
+    let (ff_status, _ff_out, ff_err) = run_command_with_cancel(
+        ff_cmd,
+        cancel.as_ref(),
+        std::time::Duration::from_secs(300),
+    )
+    .await?;
     if !ff_status.success() {
         return Err(MediaError::ProcessFailed(format!(
             "FFmpeg audio extraction failed (code {:?}): {}",
@@ -1028,6 +1057,7 @@ pub async fn transcribe_media(
             json_output_prefix.as_deref(),
         ),
         cancel.as_ref(),
+        std::time::Duration::from_secs(3600),
     )
     .await?;
 
@@ -1052,6 +1082,7 @@ pub async fn transcribe_media(
                 json_output_prefix.as_deref(),
             ),
             cancel.as_ref(),
+            std::time::Duration::from_secs(3600),
         )
         .await?;
 

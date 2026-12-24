@@ -55,15 +55,30 @@ pub async fn download_subtitle(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(&api_filename);
-    let safe_filename = sanitize_upload_filename(raw_name);
-    let detected_ext = safe_filename
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .filter(|ext| !ext.is_empty())
-        .unwrap_or_else(|| "srt".to_string());
+    let mut safe_filename = sanitize_upload_filename(raw_name);
+    let detected_ext = match Path::new(&safe_filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty())
+    {
+        Some(ext) => {
+            let lower = ext.to_ascii_lowercase();
+            if !matches!(lower.as_str(), "srt" | "ass" | "ssa" | "vtt" | "sub") {
+                return Err(ApiError::bad_request("Unsupported subtitle file extension"));
+            }
+            lower
+        }
+        None => {
+            safe_filename = format!("{}.srt", safe_filename.trim_end_matches('.'));
+            "srt".to_string()
+        }
+    };
 
     let mut saved_path = None;
     if let Some(save_dir_raw) = req.save_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if save_dir_raw.starts_with("\\\\") || save_dir_raw.starts_with("//") {
+            return Err(ApiError::bad_request("UNC network paths are not allowed"));
+        }
         let save_dir = Path::new(save_dir_raw);
         if is_internal_project_dir(
             save_dir,

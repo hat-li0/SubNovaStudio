@@ -54,10 +54,13 @@ fn is_trusted_host(host_header: &str) -> bool {
         trimmed.split(':').next().unwrap_or("")
     };
 
-    matches!(
-        host_only,
-        "127.0.0.1" | "localhost" | "::1" | "testserver" | "test"
-    ) || host_only.ends_with(".localhost")
+    let is_loopback = matches!(host_only, "127.0.0.1" | "localhost" | "::1")
+        || host_only.ends_with(".localhost");
+    #[cfg(test)]
+    let is_test_host = matches!(host_only, "testserver" | "test");
+    #[cfg(not(test))]
+    let is_test_host = false;
+    is_loopback || is_test_host
 }
 
 pub async fn trusted_host_middleware(

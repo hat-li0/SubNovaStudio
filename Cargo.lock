@@ -4687,7 +4687,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "subnova-ai"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -4712,7 +4712,7 @@ dependencies = [
 
 [[package]]
 name = "subnova-core"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4738,7 +4738,7 @@ dependencies = [
 
 [[package]]
 name = "subnova-db"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "r2d2",
@@ -4756,7 +4756,7 @@ dependencies = [
 
 [[package]]
 name = "subnova-media"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "allsorts",
  "anyhow",
@@ -4781,7 +4781,7 @@ dependencies = [
 
 [[package]]
 name = "subnova-research"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "regex",
@@ -4803,7 +4803,7 @@ dependencies = [
 
 [[package]]
 name = "subnova-server"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4836,7 +4836,7 @@ dependencies = [
 
 [[package]]
 name = "subnova-studio"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "axum",
  "serde",
@@ -4858,7 +4858,7 @@ dependencies = [
 
 [[package]]
 name = "subnova-subtitles"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "chardetng",
  "encoding_rs",

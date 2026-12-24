@@ -1176,13 +1176,19 @@ pub async fn preview_video_frame(
         return Err(ApiError::bad_request("UNC network paths are not allowed"));
     }
     let path = std::path::Path::new(trimmed);
-    if !path.is_file() {
+    if !is_allowed_media_extension(path) {
+        return Err(ApiError::bad_request("Unsupported media file extension"));
+    }
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|_| ApiError::bad_request("Video file not found"))?;
+    if !canonical.is_file() {
         return Err(ApiError::bad_request("Video file not found"));
     }
     let ts = req.timestamp_ms.max(0);
     let cue_id = req.cue_id.unwrap_or(0);
-    let frame = subnova_media::frame_extract::extract_frame_jpeg_base64(path, ts, cue_id, None)
-        .await
-        .map_err(map_media_error)?;
+    let frame =
+        subnova_media::frame_extract::extract_frame_jpeg_base64(&canonical, ts, cue_id, None)
+            .await
+            .map_err(map_media_error)?;
     Ok(Json(frame))
 }
