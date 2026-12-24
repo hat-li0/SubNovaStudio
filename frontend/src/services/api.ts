@@ -2,7 +2,7 @@
  * Typed API and WebSocket client for SubNova Studio.
  */
 
-import { Project, SubtitleCue, MediaTrack, TranslationConfig, TranslationJob, QAWarning, SystemHealth, DesktopPerformancePrefs, TranslationPresetId, TranslationPresetSpec, WorkArchiveItem, WorkSummary, WorkCharacter, WorkTerm, MediaWorkType, ProviderModelInfo, HardwareProfile, ConnectionTestResult, SupportBundleReport, SeriesBible, CharacterCard, QcIssue, QcAutoFixSummary, SeasonQueueStatus, ImportFromWorkRequest, ImportFromWorkSummary, WaveformPeaksResponse, LiveAssPreviewResponse, CueTimingPatchRequest, WhisperStatusResponse, WhisperDownloadRequest, WhisperDownloadResponse, WhisperTranscribeRequest, WhisperTranscribeResponse } from '../core/types';
+import { Project, SubtitleCue, MediaTrack, TranslationConfig, TranslationJob, QAWarning, SystemHealth, DesktopPerformancePrefs, TranslationPresetId, TranslationPresetSpec, WorkArchiveItem, WorkSummary, WorkCharacter, WorkTerm, MediaWorkType, ProviderModelInfo, HardwareProfile, ConnectionTestResult, SupportBundleReport, SeriesBible, CharacterCard, QcIssue, QcAutoFixSummary, SeasonQueueStatus, ImportFromWorkRequest, ImportFromWorkSummary, WaveformPeaksResponse, LiveAssPreviewResponse, CueTimingPatchRequest, WhisperStatusResponse, WhisperDownloadRequest, WhisperDownloadResponse, WhisperTranscribeRequest, WhisperTranscribeResponse, SceneDetectRequest, SceneDetectResponse, SnapToScenesRequest, SnapToScenesResponse, SubnovaPackImportSummary } from '../core/types';
 
 import { formatUserError } from '../core/errorFormatter';
 import { translate } from '../store/i18nStore';
@@ -802,10 +802,23 @@ export const api = {
       }
     ),
 
-  scanProjectQc: (projectId: string, cpsLimit = 20, cplLimit = 42) =>
-    fetchJson<{ project_id: string; issues: QcIssue[]; total_issues: number }>(
-      `/api/qa/${encodeURIComponent(projectId)}/qc-scan?cps_limit=${encodeURIComponent(cpsLimit)}&cpl_limit=${encodeURIComponent(cplLimit)}`
-    ),
+  scanProjectQc: (
+    projectId: string,
+    optsOrCps: number | { cpsLimit?: number; cplLimit?: number; checkDiacritics?: boolean } = 20,
+    cplLimitArg = 42
+  ) => {
+    const cpsLimit = typeof optsOrCps === 'number' ? optsOrCps : (optsOrCps.cpsLimit ?? 20);
+    const cplLimit = typeof optsOrCps === 'number' ? cplLimitArg : (optsOrCps.cplLimit ?? 42);
+    const checkDiacritics = typeof optsOrCps === 'object' && Boolean(optsOrCps.checkDiacritics);
+    const params = new URLSearchParams({
+      cps_limit: String(cpsLimit),
+      cpl_limit: String(cplLimit),
+    });
+    if (checkDiacritics) params.set('check_diacritics', 'true');
+    return fetchJson<{ project_id: string; issues: QcIssue[]; total_issues: number }>(
+      `/api/qa/${encodeURIComponent(projectId)}/qc-scan?${params.toString()}`
+    );
+  },
 
   getSeasonQueueStatus: (batchId: string) =>
     fetchJson<SeasonQueueStatus>(`/api/batch/${encodeURIComponent(batchId)}/season-status`),
@@ -1196,4 +1209,69 @@ export const api = {
       body: JSON.stringify(req),
       timeoutMs: 0,
     }),
+
+  // Wave 1: Scene Cuts, Snap & .subnova-pack
+  detectSceneCuts: (req: SceneDetectRequest) =>
+    fetchJson<SceneDetectResponse>('/api/media/scene-cuts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+      timeoutMs: 0,
+    }),
+
+  snapToSceneCuts: (req: SnapToScenesRequest) =>
+    fetchJson<SnapToScenesResponse>('/api/qa-sync/snap-scenes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    }),
+
+  exportSubnovaPackBlob: async (
+    bibleId: string,
+    projectId?: string | null,
+    workId?: string | null
+  ): Promise<Blob> => {
+    await bootstrapTauriSession();
+    const params = new URLSearchParams();
+    if (projectId) params.set('project_id', projectId);
+    if (workId) params.set('work_id', workId);
+    const qs = params.toString();
+    const res = await fetch(
+      `${BASE_URL}/api/series-bibles/${encodeURIComponent(bibleId)}/pack${qs ? `?${qs}` : ''}`,
+      { headers: getAuthHeaders() }
+    );
+    if (!res.ok) {
+      throw new ApiError(formatUserError({ message: `HTTP error ${res.status}`, status: res.status }), {
+        status: res.status,
+      });
+    }
+    return res.blob();
+  },
+
+  importSubnovaPack: async (
+    file: File,
+    projectId?: string | null
+  ): Promise<SubnovaPackImportSummary> => {
+    await bootstrapTauriSession();
+    const form = new FormData();
+    form.append('file', file);
+    if (projectId) form.append('project_id', projectId);
+    const res = await fetch(`${BASE_URL}/api/series-bibles/pack/import`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: form,
+    });
+    if (!res.ok) {
+      let msg = `HTTP error ${res.status}`;
+      try {
+        const payload = await res.json();
+        if (payload?.detail) msg = String(payload.detail);
+        else if (payload?.error) msg = String(payload.error);
+      } catch {}
+      throw new ApiError(formatUserError({ message: msg, status: res.status }), {
+        status: res.status,
+      });
+    }
+    return res.json();
+  },
 };

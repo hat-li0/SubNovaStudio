@@ -1,5 +1,6 @@
 use crate::formatting::{
-    balance_arabic_lines, clean_corrupted_backslashes, extract_clean_dialogue, sanitize_ass_tags,
+    balance_arabic_lines, canonicalize_arabic_bidi, clean_corrupted_backslashes,
+    extract_clean_dialogue, is_bidi_control, sanitize_ass_tags,
     strip_raw_byte_tokens_and_stray_html,
 };
 use crate::sync_engine::enforce_minimum_gap;
@@ -567,34 +568,93 @@ fn is_qc_protected_status(status: CueReviewStatus) -> bool {
     matches!(status, CueReviewStatus::Locked | CueReviewStatus::Reviewed)
 }
 
-fn clean_arabic_bidi_marks(text: &str) -> (String, usize) {
-    let mut out = String::with_capacity(text.len());
-    let mut fixes = 0usize;
-    let mut prev_bidi: Option<char> = None;
+const AMBIGUOUS_ARABIC_HOMOGRAPHS: &[&str] = &[
+    "أنت", "علم", "شعر", "ملك", "قبل", "بعد", "كتب", "قتل", "سلم", "دين", "علي",
+];
 
-    for ch in text.chars() {
-        if matches!(ch, '\u{200F}' | '\u{200E}') {
-            if prev_bidi == Some(ch) {
-                fixes += 1;
-                continue;
+#[derive(Debug, Clone, Copy, Default)]
+pub struct QcScanOptions {
+    pub check_diacritics: bool,
+}
+
+fn find_undiacritized_homographs(masked: &str) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    for raw_tok in masked.split(|c: char| {
+        c.is_whitespace()
+            || is_bidi_control(c)
+            || matches!(
+                c,
+                '.' | '!'
+                    | '؟'
+                    | '?'
+                    | '،'
+                    | '؛'
+                    | '…'
+                    | ':'
+                    | ','
+                    | ';'
+                    | '-'
+                    | '—'
+                    | '"'
+                    | '\''
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '«'
+                    | '»'
+                    | '“'
+                    | '”'
+                    | '‘'
+                    | '’'
+            )
+    }) {
+        if raw_tok.is_empty() || raw_tok.contains("__SNTAG") {
+            continue;
+        }
+        if let Some(&word) = AMBIGUOUS_ARABIC_HOMOGRAPHS.iter().find(|&&w| w == raw_tok) {
+            if !found.contains(&word) {
+                found.push(word);
             }
-            prev_bidi = Some(ch);
-            out.push(ch);
-        } else {
-            prev_bidi = None;
-            out.push(ch);
         }
     }
+    found
+}
 
-    let trimmed = out
-        .trim_matches(|c| matches!(c, '\u{200F}' | '\u{200E}'))
-        .to_string();
-    if trimmed.len() != out.len() {
-        fixes += 1;
-        out = trimmed;
+fn has_bidi_control_clutter(masked: &str) -> bool {
+    let mut prev_bidi: Option<char> = None;
+    let mut rle_depth = 0i32;
+    let mut lre_depth = 0i32;
+    for ch in masked.chars() {
+        match ch {
+            '\u{200F}' | '\u{200E}' => {
+                if prev_bidi == Some(ch) {
+                    return true;
+                }
+                prev_bidi = Some(ch);
+            }
+            '\u{202B}' => {
+                rle_depth += 1;
+                prev_bidi = None;
+            }
+            '\u{202A}' => {
+                lre_depth += 1;
+                prev_bidi = None;
+            }
+            '\u{202C}' => {
+                if rle_depth > 0 {
+                    rle_depth -= 1;
+                } else if lre_depth > 0 {
+                    lre_depth -= 1;
+                } else {
+                    return true;
+                }
+                prev_bidi = None;
+            }
+            _ => prev_bidi = None,
+        }
     }
-
-    (out, fixes)
+    rle_depth != 0 || lre_depth != 0 || masked.contains('\u{200E}') || masked.contains('\u{202A}')
 }
 
 fn normalize_arabic_punctuation_outside_tags(text: &str) -> (String, usize) {
@@ -660,11 +720,6 @@ fn has_arabic_ascii_punctuation(masked: &str) -> bool {
     fixes > 0
 }
 
-fn has_duplicate_or_stray_bidi(masked: &str) -> bool {
-    let (_, fixes) = clean_arabic_bidi_marks(masked);
-    fixes > 0
-}
-
 /// Scans cues for commercial Auto-QC issues across CPS, CPL, overlaps, negative durations,
 /// corrupted ASS tags, Arabic RTL/BiDi punctuation & marks, line balance, and glossary rules.
 pub fn scan_qc_issues(
@@ -672,6 +727,17 @@ pub fn scan_qc_issues(
     glossary: &[GlossaryEntry],
     cps_limit: f64,
     cpl_limit: usize,
+) -> Vec<QcIssue> {
+    scan_qc_issues_with_options(cues, glossary, cps_limit, cpl_limit, QcScanOptions::default())
+}
+
+/// Scans cues with optional lint rules such as disambiguation diacritics checking.
+pub fn scan_qc_issues_with_options(
+    cues: &[SubtitleCue],
+    glossary: &[GlossaryEntry],
+    cps_limit: f64,
+    cpl_limit: usize,
+    opts: QcScanOptions,
 ) -> Vec<QcIssue> {
     let mut issues = Vec::new();
     let legacy = lint_cues(cues, glossary, cps_limit, cpl_limit);
@@ -710,13 +776,28 @@ pub fn scan_qc_issues(
             continue;
         }
 
-        if has_duplicate_or_stray_bidi(&protected.masked) {
+        let (canonical_bidi, bidi_fixes) = canonicalize_arabic_bidi(&protected.masked);
+        if bidi_fixes > 0 {
+            let had_controls = protected.masked.chars().any(is_bidi_control);
+            let (code, message) = if has_bidi_control_clutter(&protected.masked)
+                || (had_controls && canonical_bidi.chars().count() < protected.masked.chars().count())
+            {
+                (
+                    "bidi_control_clutter",
+                    "Duplicate, unbalanced, or stray BiDi control marks detected.",
+                )
+            } else {
+                (
+                    "bidi_player_compat",
+                    "Missing player-compatibility BiDi anchors (RLM/RLE) for Arabic text.",
+                )
+            };
             issues.push(QcIssue {
                 cue_id: cue.id,
                 category: QcIssueCategory::ArabicRtlBidi,
                 severity: QASeverity::Info,
-                code: "bidi_control_clutter".to_string(),
-                message: "Duplicate or stray BiDi control marks (RLM/LRM) detected.".to_string(),
+                code: code.to_string(),
+                message: message.to_string(),
                 auto_fixable: true,
                 suggested_fix: None,
             });
@@ -732,6 +813,24 @@ pub fn scan_qc_issues(
                 auto_fixable: true,
                 suggested_fix: None,
             });
+        }
+
+        if opts.check_diacritics {
+            let ambiguous = find_undiacritized_homographs(&protected.masked);
+            if !ambiguous.is_empty() {
+                issues.push(QcIssue {
+                    cue_id: cue.id,
+                    category: QcIssueCategory::ArabicDiacritics,
+                    severity: QASeverity::Info,
+                    code: "arabic_diacritics_ambiguity".to_string(),
+                    message: format!(
+                        "Consider disambiguation diacritics for: {}",
+                        ambiguous.join("، ")
+                    ),
+                    auto_fixable: false,
+                    suggested_fix: None,
+                });
+            }
         }
 
         let vis = visible_arabic_text(&cue.translated_text);
@@ -818,18 +917,18 @@ pub fn auto_fix_safe_issues(
                     summary.total_fixes += 1;
                 }
 
-                let (bidi_clean, bidi_fixes) = clean_arabic_bidi_marks(&masked);
-                if bidi_fixes > 0 {
-                    masked = bidi_clean;
-                    summary.bidi_fixes += bidi_fixes;
-                    summary.total_fixes += bidi_fixes;
-                }
-
                 let (punct_clean, punct_fixes) = normalize_arabic_punctuation_outside_tags(&masked);
                 if punct_fixes > 0 {
                     masked = punct_clean;
                     summary.punctuation_fixes += punct_fixes;
                     summary.total_fixes += punct_fixes;
+                }
+
+                let (bidi_clean, bidi_fixes) = canonicalize_arabic_bidi(&masked);
+                if bidi_fixes > 0 {
+                    masked = bidi_clean;
+                    summary.bidi_fixes += bidi_fixes;
+                    summary.total_fixes += bidi_fixes;
                 }
 
                 let (mut restored, tr_report) = restore_and_repair_ass_tags(&tr_protected, &masked);
@@ -1012,5 +1111,50 @@ mod tests {
         assert!(latin_word_re().is_some());
         assert!(raw_byte_re().is_some());
         assert!(corrupted_bs_re().is_some());
+    }
+
+    #[test]
+    fn diacritics_lint_is_opt_in_and_consolidated_per_cue() {
+        let cues = vec![
+            SubtitleCue {
+                id: 1,
+                start_ms: 0,
+                end_ms: 2000,
+                text: "Who are you?".to_string(),
+                translated_text: "أنت تعرف علم الكتب".to_string(),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 2,
+                start_ms: 2500,
+                end_ms: 4500,
+                text: "Already vocalized".to_string(),
+                translated_text: "أَنتَ بخير".to_string(),
+                ..Default::default()
+            },
+        ];
+
+        let default_issues = scan_qc_issues(&cues, &[], 20.0, 42);
+        assert!(default_issues
+            .iter()
+            .all(|i| i.category != QcIssueCategory::ArabicDiacritics));
+
+        let opts_issues = scan_qc_issues_with_options(
+            &cues,
+            &[],
+            20.0,
+            42,
+            QcScanOptions {
+                check_diacritics: true,
+            },
+        );
+        let diacritic_issues: Vec<_> = opts_issues
+            .iter()
+            .filter(|i| i.category == QcIssueCategory::ArabicDiacritics)
+            .collect();
+        assert_eq!(diacritic_issues.len(), 1);
+        assert_eq!(diacritic_issues[0].cue_id, 1);
+        assert_eq!(diacritic_issues[0].code, "arabic_diacritics_ambiguity");
+        assert!(!diacritic_issues[0].auto_fixable);
     }
 }

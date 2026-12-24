@@ -89,6 +89,8 @@ interface PlayerState {
   arabicFont: string;
   fontSize: number;
   sandboxStyle: SubtitleSandboxStyle;
+  sceneCutsMs: number[];
+  sceneCutsMediaPath: string | null;
 
   setCurrentTimeMs: (ms: number) => void;
   setDurationMs: (ms: number) => void;
@@ -104,6 +106,8 @@ interface PlayerState {
   updateSandboxStyle: (patch: Partial<SubtitleSandboxStyle>) => void;
   resetSandboxStyle: () => void;
   seekTo: (ms: number) => void;
+  setSceneCuts: (mediaPath: string | null, cutsMs: number[]) => void;
+  clearSceneCuts: () => void;
 }
 
 const PLAYER_PREFS_KEY = 'subnova_player_prefs_v1';
@@ -196,6 +200,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   arabicFont: normalizeStoredArabicFont(typeof initialPrefs.arabicFont === 'string' ? initialPrefs.arabicFont : undefined),
   fontSize: initialSandboxStyle.exportFontSize,
   sandboxStyle: initialSandboxStyle,
+  sceneCutsMs: [],
+  sceneCutsMediaPath: null,
 
   setCurrentTimeMs: (ms: number) =>
     set((state) => {
@@ -279,4 +285,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const maxMs = state.durationMs > 0 ? state.durationMs : Infinity;
       return { currentTimeMs: Math.max(0, Math.min(maxMs, Math.round(ms))) };
     }),
+  setSceneCuts: (mediaPath: string | null, cutsMs: number[]) =>
+    set({ sceneCutsMediaPath: mediaPath, sceneCutsMs: cutsMs }),
+  clearSceneCuts: () => set({ sceneCutsMediaPath: null, sceneCutsMs: [] }),
 }));

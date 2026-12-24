@@ -102,6 +102,10 @@ pub fn build_router(state: AppState) -> Router {
                 .post(routes::phase4_media::post_waveform_peaks),
         )
         .route(
+            "/media/scene-cuts",
+            post(routes::qa_sync::detect_scene_cuts),
+        )
+        .route(
             "/media/whisper/status",
             get(routes::phase4_media::get_whisper_status),
         )
@@ -223,6 +227,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/qa-sync/min-gap",
             post(routes::qa_sync::enforce_project_min_gap),
+        )
+        .route(
+            "/qa-sync/snap-scenes",
+            post(routes::qa_sync::snap_project_to_scenes),
         )
         .route("/media/recognize", post(routes::media::recognize_media))
         .route(

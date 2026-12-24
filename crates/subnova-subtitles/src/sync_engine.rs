@@ -1,4 +1,5 @@
-use subnova_core::SubtitleCue;
+use std::collections::HashMap;
+use subnova_core::{CueReviewStatus, SubtitleCue};
 
 pub const MIN_CUE_DURATION_MS: i64 = 100;
 
@@ -67,5 +68,199 @@ pub fn enforce_minimum_gap(cues: &mut [SubtitleCue], min_gap_ms: i64) {
             }
         }
         last_idx_by_layer.insert(layer, idx);
+    }
+}
+
+fn nearest_cut_within(cuts: &[i64], ts: i64, max_snap_ms: i64) -> Option<i64> {
+    if cuts.is_empty() || max_snap_ms <= 0 {
+        return None;
+    }
+    let idx = cuts.partition_point(|&c| c < ts);
+    let mut best: Option<(i64, i64)> = None;
+    if idx < cuts.len() {
+        let c = cuts[idx];
+        let d = (c - ts).abs();
+        if d <= max_snap_ms {
+            best = Some((d, c));
+        }
+    }
+    if idx > 0 {
+        let c = cuts[idx - 1];
+        let d = (c - ts).abs();
+        if d <= max_snap_ms && best.map(|(bd, _)| d < bd).unwrap_or(true) {
+            best = Some((d, c));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+pub fn snap_to_scene_cuts(
+    cues: &mut [SubtitleCue],
+    cuts_ms: &[i64],
+    max_snap_ms: i64,
+    lead_in_ms: i64,
+    lead_out_ms: i64,
+    respect_locked: bool,
+) -> usize {
+    if cues.is_empty() || cuts_ms.is_empty() || max_snap_ms <= 0 {
+        return 0;
+    }
+
+    let mut cuts: Vec<i64> = cuts_ms.iter().copied().filter(|&c| c >= 0).collect();
+    if cuts.is_empty() {
+        return 0;
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+
+    // Group indices by layer and process each layer in chronological order.
+    let mut by_layer: HashMap<i64, Vec<usize>> = HashMap::new();
+    for (idx, cue) in cues.iter().enumerate() {
+        by_layer.entry(cue.layer).or_default().push(idx);
+    }
+
+    let mut changed = 0usize;
+    for indices in by_layer.values_mut() {
+        indices.sort_by_key(|&i| (cues[i].start_ms, cues[i].id, i));
+        let len = indices.len();
+
+        for pos in 0..len {
+            let idx = indices[pos];
+            let orig_start = cues[idx].start_ms;
+            let orig_end = cues[idx].end_ms;
+
+            if respect_locked
+                && matches!(
+                    cues[idx].review_status,
+                    CueReviewStatus::Locked | CueReviewStatus::Reviewed
+                )
+            {
+                continue;
+            }
+
+            let mut new_start = orig_start;
+            let mut new_end = orig_end;
+
+            if let Some(cut) = nearest_cut_within(&cuts, orig_start, max_snap_ms) {
+                new_start = (cut + lead_in_ms).max(0);
+            }
+            if let Some(cut) = nearest_cut_within(&cuts, orig_end, max_snap_ms) {
+                new_end = (cut - lead_out_ms).max(0);
+            }
+
+            let prev_end = if pos > 0 {
+                Some(cues[indices[pos - 1]].end_ms)
+            } else {
+                None
+            };
+            let next_start = if pos + 1 < len {
+                Some(cues[indices[pos + 1]].start_ms)
+            } else {
+                None
+            };
+
+            if let Some(pe) = prev_end {
+                if new_start < pe {
+                    new_start = pe;
+                }
+            }
+            if let Some(ns) = next_start {
+                if new_end > ns {
+                    new_end = ns;
+                }
+            }
+
+            new_start = new_start.max(0);
+            if new_end < new_start + MIN_CUE_DURATION_MS {
+                // Keep original timings if snapping would collapse below minimum duration.
+                continue;
+            }
+
+            if new_start != orig_start || new_end != orig_end {
+                cues[idx].start_ms = new_start;
+                cues[idx].end_ms = new_end;
+                changed += 1;
+            }
+        }
+    }
+
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cue(id: i64, start_ms: i64, end_ms: i64, layer: i64, status: CueReviewStatus) -> SubtitleCue {
+        SubtitleCue {
+            id,
+            start_ms,
+            end_ms,
+            layer,
+            review_status: status,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn snap_to_scene_cuts_snaps_within_window_with_offsets() {
+        let mut cues = vec![
+            cue(1, 920, 1940, 0, CueReviewStatus::Draft),
+            cue(2, 4000, 5000, 0, CueReviewStatus::Draft),
+        ];
+        let changed = snap_to_scene_cuts(&mut cues, &[1000, 2000], 180, 20, 40, true);
+        assert_eq!(changed, 1);
+        assert_eq!(cues[0].start_ms, 1020);
+        assert_eq!(cues[0].end_ms, 1960);
+        assert_eq!(cues[1].start_ms, 4000);
+        assert_eq!(cues[1].end_ms, 5000);
+    }
+
+    #[test]
+    fn snap_to_scene_cuts_respects_locked_and_reviewed_cues() {
+        let mut cues = vec![
+            cue(1, 950, 1950, 0, CueReviewStatus::Locked),
+            cue(2, 2950, 3950, 0, CueReviewStatus::Reviewed),
+            cue(3, 4950, 5950, 0, CueReviewStatus::Draft),
+        ];
+        let changed = snap_to_scene_cuts(
+            &mut cues,
+            &[1000, 2000, 3000, 4000, 5000, 6000],
+            180,
+            0,
+            0,
+            true,
+        );
+        assert_eq!(changed, 1);
+        assert_eq!((cues[0].start_ms, cues[0].end_ms), (950, 1950));
+        assert_eq!((cues[1].start_ms, cues[1].end_ms), (2950, 3950));
+        assert_eq!((cues[2].start_ms, cues[2].end_ms), (5000, 6000));
+    }
+
+    #[test]
+    fn snap_to_scene_cuts_prevents_same_layer_overlap_but_allows_cross_layer() {
+        let mut cues = vec![
+            cue(1, 1000, 1950, 0, CueReviewStatus::Draft),
+            cue(2, 2000, 3000, 0, CueReviewStatus::Draft),
+            cue(3, 1980, 2500, 1, CueReviewStatus::Draft),
+        ];
+        let changed = snap_to_scene_cuts(&mut cues, &[2100], 180, 0, 0, true);
+        // Cue 1 end would snap to 2100, clamped to next same-layer start 2000.
+        // Cue 2 start snaps to 2100.
+        // Cue 3 (layer 1) start snaps to 2100 independently.
+        assert_eq!(changed, 3);
+        assert_eq!(cues[0].end_ms, 2000);
+        assert_eq!(cues[1].start_ms, 2100);
+        assert!(cues[0].end_ms <= cues[1].start_ms);
+        assert_eq!(cues[2].start_ms, 2100);
+    }
+
+    #[test]
+    fn snap_to_scene_cuts_enforces_non_negative_and_min_duration() {
+        let mut cues = vec![cue(1, 50, 120, 0, CueReviewStatus::Draft)];
+        let changed = snap_to_scene_cuts(&mut cues, &[0, 60], 100, 0, 0, true);
+        assert_eq!(changed, 0);
+        assert_eq!(cues[0].start_ms, 50);
+        assert_eq!(cues[0].end_ms, 120);
     }
 }

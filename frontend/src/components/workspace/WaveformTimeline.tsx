@@ -11,6 +11,7 @@ import { SubtitleCue } from '../../core/types';
 const RULER_HEIGHT = 20;
 const EDGE_HANDLE_PX = 7;
 const MIN_CUE_MS = 50;
+const SCENE_SNAP_THRESHOLD_MS = 120;
 const MIN_PX_PER_SEC = 16;
 const MAX_PX_PER_SEC = 260;
 const DEFAULT_PX_PER_SEC = 64;
@@ -72,6 +73,7 @@ export const WaveformTimeline: React.FC = () => {
   const isPlayingRef = useRef<boolean>(usePlayerStore.getState().isPlaying);
   const cuesRef = useRef<SubtitleCue[]>(useProjectStore.getState().cues);
   const activeCueIdRef = useRef<number | null>(useProjectStore.getState().activeCueId);
+  const sceneCutsMsRef = useRef<number[]>(usePlayerStore.getState().sceneCutsMs);
   const pxPerSecRef = useRef<number>(DEFAULT_PX_PER_SEC);
   const scrollLeftPxRef = useRef<number>(0);
   const snapRef = useRef<boolean>(snapPreventOverlap);
@@ -112,10 +114,12 @@ export const WaveformTimeline: React.FC = () => {
       const changed =
         state.currentTimeMs !== playheadMsRef.current ||
         state.durationMs !== durationMsRef.current ||
-        state.isPlaying !== isPlayingRef.current;
+        state.isPlaying !== isPlayingRef.current ||
+        state.sceneCutsMs !== sceneCutsMsRef.current;
       playheadMsRef.current = state.currentTimeMs;
       durationMsRef.current = state.durationMs;
       isPlayingRef.current = state.isPlaying;
+      sceneCutsMsRef.current = state.sceneCutsMs;
       if (changed) {
         if (state.isPlaying && !dragRef.current) {
           const playX = (state.currentTimeMs / 1000) * pxPerSecRef.current;
@@ -378,6 +382,38 @@ export const WaveformTimeline: React.FC = () => {
               }
             }
 
+            // Scene-cut vertical amber dashed lines & top ruler diamond ticks
+            const sceneCuts = sceneCutsMsRef.current;
+            if (sceneCuts.length > 0) {
+              ctx.save();
+              for (let i = 0; i < sceneCuts.length; i++) {
+                const cutX = (sceneCuts[i] / 1000) * pxPerSec - scrollLeft;
+                if (cutX < -6 || cutX > width + 6) continue;
+                const alignedX = Math.round(cutX) + 0.5;
+
+                // Dashed vertical amber line across waveform area
+                ctx.strokeStyle = 'rgba(245, 158, 11, 0.72)';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([3, 3]);
+                ctx.beginPath();
+                ctx.moveTo(alignedX, RULER_HEIGHT);
+                ctx.lineTo(alignedX, height);
+                ctx.stroke();
+
+                // Small amber diamond tick in the top ruler
+                ctx.setLineDash([]);
+                ctx.fillStyle = '#F59E0B';
+                ctx.beginPath();
+                ctx.moveTo(cutX, RULER_HEIGHT - 9);
+                ctx.lineTo(cutX + 3.5, RULER_HEIGHT - 5.5);
+                ctx.lineTo(cutX, RULER_HEIGHT - 2);
+                ctx.lineTo(cutX - 3.5, RULER_HEIGHT - 5.5);
+                ctx.closePath();
+                ctx.fill();
+              }
+              ctx.restore();
+            }
+
             // Playhead line + triangular cap
             const playX = (playheadMsRef.current / 1000) * pxPerSec - scrollLeft;
             if (playX >= -2 && playX <= width + 2) {
@@ -539,19 +575,59 @@ export const WaveformTimeline: React.FC = () => {
     if (Math.abs(deltaPx) > 2) drag.moved = true;
     const deltaMs = Math.round((deltaPx / pxPerSecRef.current) * 1000);
 
+    const findNearestSceneCut = (targetMs: number, minMs: number, maxMs: number): number | null => {
+      const cuts = sceneCutsMsRef.current;
+      if (!snapRef.current || cuts.length === 0) return null;
+      let best: number | null = null;
+      let bestDist = SCENE_SNAP_THRESHOLD_MS + 1;
+      for (let i = 0; i < cuts.length; i++) {
+        const cut = cuts[i];
+        if (cut < minMs || cut > maxMs) continue;
+        const dist = Math.abs(cut - targetMs);
+        if (dist <= SCENE_SNAP_THRESHOLD_MS && dist < bestDist) {
+          bestDist = dist;
+          best = cut;
+        }
+      }
+      return best;
+    };
+
     if (drag.mode === 'resize-start') {
       const maxStart = drag.origEndMs - MIN_CUE_MS;
-      drag.previewStartMs = Math.max(drag.minAllowedStartMs, Math.min(maxStart, drag.origStartMs + deltaMs));
+      let nextStart = Math.max(drag.minAllowedStartMs, Math.min(maxStart, drag.origStartMs + deltaMs));
+      const snapped = findNearestSceneCut(nextStart, drag.minAllowedStartMs, maxStart);
+      if (snapped !== null) nextStart = snapped;
+      drag.previewStartMs = nextStart;
     } else if (drag.mode === 'resize-end') {
       const minEnd = drag.origStartMs + MIN_CUE_MS;
       const clampedMax =
         drag.maxAllowedEndMs >= minEnd ? drag.maxAllowedEndMs : Number.MAX_SAFE_INTEGER;
-      drag.previewEndMs = Math.max(minEnd, Math.min(clampedMax, drag.origEndMs + deltaMs));
+      let nextEnd = Math.max(minEnd, Math.min(clampedMax, drag.origEndMs + deltaMs));
+      const snapped = findNearestSceneCut(nextEnd, minEnd, clampedMax);
+      if (snapped !== null) nextEnd = snapped;
+      drag.previewEndMs = nextEnd;
     } else if (drag.mode === 'slide') {
       const dur = Math.max(MIN_CUE_MS, drag.origEndMs - drag.origStartMs);
-      let nextStart = Math.max(drag.minAllowedStartMs, drag.origStartMs + deltaMs);
-      if (drag.maxAllowedEndMs < Number.MAX_SAFE_INTEGER && nextStart + dur > drag.maxAllowedEndMs) {
-        nextStart = Math.max(drag.minAllowedStartMs, drag.maxAllowedEndMs - dur);
+      const maxStartBound =
+        drag.maxAllowedEndMs < Number.MAX_SAFE_INTEGER
+          ? Math.max(drag.minAllowedStartMs, drag.maxAllowedEndMs - dur)
+          : Number.MAX_SAFE_INTEGER;
+      let nextStart = Math.max(drag.minAllowedStartMs, Math.min(maxStartBound, drag.origStartMs + deltaMs));
+      if (snapRef.current && sceneCutsMsRef.current.length > 0) {
+        const snapStart = findNearestSceneCut(nextStart, drag.minAllowedStartMs, maxStartBound);
+        const rawEnd = nextStart + dur;
+        const snapEnd = findNearestSceneCut(
+          rawEnd,
+          drag.minAllowedStartMs + dur,
+          drag.maxAllowedEndMs
+        );
+        const startDist = snapStart !== null ? Math.abs(snapStart - nextStart) : Infinity;
+        const endDist = snapEnd !== null ? Math.abs(snapEnd - rawEnd) : Infinity;
+        if (startDist <= endDist && snapStart !== null) {
+          nextStart = snapStart;
+        } else if (snapEnd !== null) {
+          nextStart = snapEnd - dur;
+        }
       }
       drag.previewStartMs = nextStart;
       drag.previewEndMs = nextStart + dur;

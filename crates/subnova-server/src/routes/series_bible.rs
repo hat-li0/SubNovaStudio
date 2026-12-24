@@ -1,11 +1,15 @@
 use crate::error::ApiError;
 use crate::state::AppState;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use subnova_core::{
-    now_unix_secs, CharacterCard, ImportFromWorkRequest, ImportFromWorkSummary, SeriesBible,
+    decode_subnova_pack, encode_subnova_pack, now_unix_secs, CharacterCard,
+    ImportFromWorkRequest, ImportFromWorkSummary, SeriesBible, SubnovaPackImportSummary,
+    MAX_PACK_ARCHIVE_BYTES,
 };
 use subnova_db::series_bible_db::ImportFromWorkError;
 
@@ -80,6 +84,14 @@ pub struct BindProjectSeriesBibleRequest {
     pub series_bible_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct ExportPackQuery {
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub work_id: Option<String>,
+}
+
 pub fn series_bible_router() -> Router<AppState> {
     Router::new()
         .route(
@@ -95,10 +107,18 @@ pub fn series_bible_router() -> Router<AppState> {
             post(import_series_bible_from_work),
         )
         .route(
+            "/series-bibles/pack/import",
+            post(import_subnova_pack).layer(DefaultBodyLimit::max(MAX_PACK_ARCHIVE_BYTES)),
+        )
+        .route(
             "/series-bibles/:bible_id",
             get(get_series_bible)
                 .put(update_series_bible)
                 .delete(delete_series_bible),
+        )
+        .route(
+            "/series-bibles/:bible_id/pack",
+            get(export_subnova_pack),
         )
         .route(
             "/series-bibles/:bible_id/characters",
@@ -341,4 +361,119 @@ pub async fn import_series_bible_from_work(
             Err(ApiError::not_found("Target series bible not found"))
         }
     }
+}
+
+fn sanitize_pack_filename(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut prev_dash = false;
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        "series-bible.subnova-pack".to_string()
+    } else {
+        format!("{trimmed}.subnova-pack")
+    }
+}
+
+pub async fn export_subnova_pack(
+    State(state): State<AppState>,
+    Path(bible_id): Path<String>,
+    Query(query): Query<ExportPackQuery>,
+) -> Result<Response, ApiError> {
+    let bid = bible_id.clone();
+    let bundle = state
+        .db
+        .run_blocking(move |db| {
+            db.export_subnova_pack_bundle(
+                &bid,
+                query.project_id.as_deref(),
+                query.work_id.as_deref(),
+            )
+        })
+        .await?
+        .ok_or_else(|| ApiError::not_found("Series bible not found"))?;
+
+    let filename = bundle
+        .series_bible
+        .as_ref()
+        .map(|b| sanitize_pack_filename(&b.title))
+        .unwrap_or_else(|| sanitize_pack_filename(&bible_id));
+
+    let zip_bytes =
+        encode_subnova_pack(&bundle).map_err(|err| ApiError::internal(err.to_string()))?;
+
+    let content_disposition = HeaderValue::from_str(&format!(
+        "attachment; filename=\"{filename}\""
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"series-bible.subnova-pack\""));
+
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/zip")),
+            (header::CONTENT_DISPOSITION, content_disposition),
+        ],
+        zip_bytes,
+    )
+        .into_response())
+}
+
+pub async fn import_subnova_pack(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> Result<Json<SubnovaPackImportSummary>, ApiError> {
+    let mut file_bytes: Option<Vec<u8>> = None;
+    let mut project_id: Option<String> = None;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::bad_request(format!("Invalid multipart payload: {e}")))?
+    {
+        match field.name() {
+            Some("file") => {
+                let data = field
+                    .bytes()
+                    .await
+                    .map_err(|e| ApiError::bad_request(format!("Failed to read pack file: {e}")))?;
+                if data.len() > MAX_PACK_ARCHIVE_BYTES {
+                    return Err(ApiError::bad_request(format!(
+                        "Pack archive exceeds maximum size of {MAX_PACK_ARCHIVE_BYTES} bytes"
+                    )));
+                }
+                file_bytes = Some(data.to_vec());
+            }
+            Some("project_id") => {
+                let text = field
+                    .text()
+                    .await
+                    .map_err(|e| ApiError::bad_request(format!("Invalid project_id field: {e}")))?;
+                let trimmed = text.trim().to_string();
+                if !trimmed.is_empty() {
+                    project_id = Some(trimmed);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let bytes = file_bytes
+        .ok_or_else(|| ApiError::bad_request("Missing required multipart 'file' field"))?;
+    let (_manifest, bundle) = decode_subnova_pack(&bytes)
+        .map_err(|err| ApiError::bad_request(err.to_string()))?;
+
+    let summary = state
+        .db
+        .run_blocking(move |db| db.import_subnova_pack_bundle(&bundle, project_id.as_deref()))
+        .await?;
+
+    Ok(Json(summary))
 }

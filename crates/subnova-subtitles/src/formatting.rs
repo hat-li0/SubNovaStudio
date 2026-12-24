@@ -46,6 +46,11 @@ fn any_ass_tag_re() -> Option<&'static Regex> {
     subnova_core::static_regex(&RE, r"\{[^}]*\}")
 }
 
+fn sntag_placeholder_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"__SNTAG[A-Z]*_\d+__")
+}
+
 fn raw_byte_token_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     subnova_core::static_regex(&RE, r"<0x[0-9A-Fa-f]{2}>")
@@ -429,13 +434,67 @@ pub fn sanitize_ass_tags(text: &str) -> String {
     out
 }
 
+const ARABIC_ORPHAN_CONNECTORS: &[&str] = &[
+    "في", "من", "على", "إلى", "الى", "عن", "مع", "لا", "ما", "لم", "لن", "قد", "أن", "إن", "ان",
+    "أو", "او", "يا", "هل", "بل", "ثم", "لو", "إذا", "اذا", "كي", "لكي", "حتى", "عند", "بين",
+    "فوق", "تحت", "أمام", "خلف", "ضد", "نحو", "دون", "بدون", "الذي", "التي", "الذين", "هذا",
+    "هذه", "ذلك", "تلك", "كل", "بعض", "غير", "و", "ب", "ل", "ك", "ف",
+];
+
+pub(crate) fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{200F}' | '\u{200E}' | '\u{202A}' | '\u{202B}' | '\u{202C}')
+}
+
+fn is_neutral_edge_punct(c: char) -> bool {
+    matches!(c, '.' | '!' | '؟' | '?' | '،' | '؛' | '…' | ':' | '-')
+}
+
+fn is_neutral_trailing_punct(c: char) -> bool {
+    matches!(c, '.' | '!' | '؟' | '?' | '،' | '؛' | '…' | ':')
+}
+
+fn strip_tags_bidi_and_punct(word: &str) -> String {
+    let no_tags = any_ass_tag_re()
+        .map_or(std::borrow::Cow::Borrowed(word), |re| re.replace_all(word, ""));
+    no_tags
+        .chars()
+        .filter(|&c| {
+            !is_bidi_control(c)
+                && !c.is_whitespace()
+                && !matches!(
+                    c,
+                    '.' | '!'
+                        | '؟'
+                        | '?'
+                        | '،'
+                        | '؛'
+                        | '…'
+                        | ':'
+                        | ','
+                        | ';'
+                        | '-'
+                        | '—'
+                        | '"'
+                        | '\''
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '«'
+                        | '»'
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                )
+        })
+        .collect()
+}
+
 fn visible_len(s: &str) -> usize {
     let no_tags = any_ass_tag_re()
         .map_or(std::borrow::Cow::Borrowed(s), |re| re.replace_all(s, ""));
-    no_tags
-        .chars()
-        .filter(|&c| !matches!(c, '\u{200F}' | '\u{200E}'))
-        .count()
+    no_tags.chars().filter(|&c| !is_bidi_control(c)).count()
 }
 
 fn tokenize_preserving_ass_tags(s: &str) -> Vec<&str> {
@@ -510,9 +569,14 @@ pub fn balance_arabic_lines(text: &str, target_line_count: usize) -> String {
         let left = words[..i].join(" ");
         let right = words[i..].join(" ");
         let diff = (visible_len(&left) as i64 - visible_len(&right) as i64).abs();
-        let punct_bonus = if left
+        let last_vis_char = any_ass_tag_re()
+            .map_or(std::borrow::Cow::Borrowed(left.as_str()), |re| {
+                re.replace_all(&left, "")
+            })
             .chars()
-            .last()
+            .rev()
+            .find(|c| !is_bidi_control(*c) && !c.is_whitespace());
+        let punct_bonus = if last_vis_char
             .map(|c| matches!(c, '،' | '؛' | '؟' | '.' | '!' | ':' | '-' | '—'))
             .unwrap_or(false)
         {
@@ -520,7 +584,29 @@ pub fn balance_arabic_lines(text: &str, target_line_count: usize) -> String {
         } else {
             0
         };
-        let score = diff - punct_bonus;
+        let left_end_clean = strip_tags_bidi_and_punct(words[i - 1]);
+        let connector_penalty = if ARABIC_ORPHAN_CONNECTORS.contains(&left_end_clean.as_str()) {
+            24
+        } else {
+            0
+        };
+        let orphan_penalty = if words.len() >= 4 {
+            let single_left_orphan =
+                i == 1 && strip_tags_bidi_and_punct(words[0]).chars().count() <= 3;
+            let single_right_orphan = i == words.len() - 1
+                && strip_tags_bidi_and_punct(words[words.len() - 1])
+                    .chars()
+                    .count()
+                    <= 3;
+            if single_left_orphan || single_right_orphan {
+                14
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let score = diff - punct_bonus + connector_penalty + orphan_penalty;
         if score < best_score {
             best_score = score;
             best_idx = i;
@@ -645,6 +731,78 @@ pub fn restore_formatting(
     work = fix_arabic_orthography(&work);
 
     sanitize_ass_tags(&format!("{}{}{}", meta.leading_tags, work, meta.trailing_tags))
+}
+
+/// Canonicalizes Arabic BiDi controls on TagGuardian-masked text line-by-line.
+///
+/// Guarantees strict idempotency: `canonicalize_arabic_bidi(&canonical).1 == 0` always.
+pub fn canonicalize_arabic_bidi(masked: &str) -> (String, usize) {
+    const RLM: char = '\u{200F}';
+    const RLE: char = '\u{202B}';
+    const PDF: char = '\u{202C}';
+
+    let mut out_lines = Vec::new();
+    let mut fix_count = 0usize;
+
+    for line in masked.split('\n') {
+        let no_placeholders = sntag_placeholder_re()
+            .map_or(std::borrow::Cow::Borrowed(line), |re| {
+                re.replace_all(line, "")
+            });
+        let has_arabic = no_placeholders
+            .chars()
+            .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+        if !has_arabic {
+            out_lines.push(line.to_string());
+            continue;
+        }
+
+        let stripped: String = line.chars().filter(|&c| !is_bidi_control(c)).collect();
+        let lead_ws_len = stripped.len() - stripped.trim_start().len();
+        let trail_ws_start = stripped.trim_end().len();
+        let lead_ws = &stripped[..lead_ws_len];
+        let core = &stripped[lead_ws_len..trail_ws_start];
+        let trail_ws = &stripped[trail_ws_start..];
+
+        let core_no_ph = sntag_placeholder_re()
+            .map_or(std::borrow::Cow::Borrowed(core), |re| {
+                re.replace_all(core, "")
+            });
+        let core_visible = core_no_ph.trim();
+        let has_mixed_ltr = core_visible
+            .chars()
+            .any(|c| c.is_ascii_alphabetic() || c.is_ascii_digit());
+        let ends_with_trailing_neutral = core_visible
+            .chars()
+            .last()
+            .is_some_and(is_neutral_trailing_punct);
+        let has_edge_neutral = core_visible.chars().next().is_some_and(is_neutral_edge_punct)
+            || core_visible.chars().last().is_some_and(is_neutral_edge_punct);
+
+        let rebuilt = if has_mixed_ltr {
+            if ends_with_trailing_neutral {
+                format!("{lead_ws}{RLE}{core}{RLM}{PDF}{trail_ws}")
+            } else {
+                format!("{lead_ws}{RLE}{core}{PDF}{trail_ws}")
+            }
+        } else if has_edge_neutral {
+            format!("{lead_ws}{RLM}{core}{RLM}{trail_ws}")
+        } else {
+            stripped
+        };
+
+        if rebuilt != line {
+            fix_count += 1;
+        }
+        out_lines.push(rebuilt);
+    }
+
+    let canonical = out_lines.join("\n");
+    if canonical == masked {
+        (canonical, 0)
+    } else {
+        (canonical, fix_count.max(1))
+    }
 }
 
 pub fn anchor_arabic_bidi(text: &str) -> String {
@@ -863,6 +1021,7 @@ mod tests {
         assert!(leading_tags_re().is_some());
         assert!(trailing_tags_re().is_some());
         assert!(any_ass_tag_re().is_some());
+        assert!(sntag_placeholder_re().is_some());
         assert!(raw_byte_token_re().is_some());
         assert!(stray_block_html_re().is_some());
         assert!(corrupted_arabic_backslash_re().is_some());
@@ -881,5 +1040,44 @@ mod tests {
         assert!(wrapped.ends_with(r"{\r}"));
         assert!(wrapped.contains(r"{\fnTimes New Roman}"));
         assert_eq!(wrapped.lines().count(), 2);
+    }
+
+    #[test]
+    fn balance_arabic_lines_avoids_orphan_preposition_split() {
+        let input = "لقد ذهبت إلى المدرسة الكبيرة اليوم مبكرا جدا";
+        let wrapped = balance_arabic_lines(input, 2);
+        let lines: Vec<&str> = wrapped.lines().collect();
+        assert_eq!(lines.len(), 2);
+        let left_last = lines[0].split_whitespace().last().unwrap_or("");
+        assert!(
+            !ARABIC_ORPHAN_CONNECTORS.contains(&strip_tags_bidi_and_punct(left_last).as_str()),
+            "left line should not end with orphan connector '{left_last}': {wrapped:?}"
+        );
+    }
+
+    #[test]
+    fn canonicalize_arabic_bidi_handles_mixed_pure_and_is_idempotent() {
+        let mixed = "وصل __SNTAG_0__Goku!";
+        let (c1, f1) = canonicalize_arabic_bidi(mixed);
+        assert_eq!(f1, 1);
+        assert_eq!(c1, "\u{202B}وصل __SNTAG_0__Goku!\u{200F}\u{202C}");
+        assert_eq!(canonicalize_arabic_bidi(&c1).1, 0);
+
+        let pure_punct = "مرحبا بكم!";
+        let (c2, f2) = canonicalize_arabic_bidi(pure_punct);
+        assert_eq!(f2, 1);
+        assert_eq!(c2, "\u{200F}مرحبا بكم!\u{200F}");
+        assert_eq!(canonicalize_arabic_bidi(&c2).1, 0);
+
+        let clean = "\u{200F}\u{200F}مرحبا بكم__SNTAG_0__";
+        let (c3, f3) = canonicalize_arabic_bidi(clean);
+        assert_eq!(f3, 1);
+        assert_eq!(c3, "مرحبا بكم__SNTAG_0__");
+        assert_eq!(canonicalize_arabic_bidi(&c3).1, 0);
+
+        let english = "Hello world 123!";
+        let (c4, f4) = canonicalize_arabic_bidi(english);
+        assert_eq!(f4, 0);
+        assert_eq!(c4, english);
     }
 }

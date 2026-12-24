@@ -301,3 +301,78 @@ fn test_auto_qc_scan_and_idempotent_autofix_preserves_ass_tags() {
     assert_eq!(sum2.fixed_cues, 0);
     assert!(mod2.is_empty());
 }
+
+#[test]
+fn test_smart_bidi_autofix_leaves_zero_bidi_warnings_and_diacritics_opt_in() {
+    use subnova_core::{CueReviewStatus, QcIssueCategory};
+    use subnova_subtitles::qa_linter::{
+        auto_fix_safe_issues, scan_qc_issues, scan_qc_issues_with_options, QcScanOptions,
+    };
+
+    let mut cues = vec![
+        SubtitleCue {
+            id: 1,
+            start_ms: 1000,
+            end_ms: 3000,
+            text: "Goku arrived!".to_string(),
+            translated_text: r"{\an8}وصل Goku!".to_string(),
+            review_status: CueReviewStatus::Draft,
+            ..Default::default()
+        },
+        SubtitleCue {
+            id: 2,
+            start_ms: 3500,
+            end_ms: 5500,
+            text: "Hello!".to_string(),
+            translated_text: "مرحبا!".to_string(),
+            review_status: CueReviewStatus::Draft,
+            ..Default::default()
+        },
+        SubtitleCue {
+            id: 3,
+            start_ms: 6000,
+            end_ms: 8000,
+            text: "You read".to_string(),
+            translated_text: "أنت كتب".to_string(),
+            review_status: CueReviewStatus::Draft,
+            ..Default::default()
+        },
+    ];
+
+    let before = scan_qc_issues(&cues, &[], 20.0, 42);
+    assert!(before.iter().any(|i| i.code == "bidi_player_compat"));
+    assert!(before
+        .iter()
+        .all(|i| i.category != QcIssueCategory::ArabicDiacritics));
+
+    let (_sum, modified) = auto_fix_safe_issues("proj-bidi", &mut cues, &[], 80, 20.0, 42);
+    assert!(modified.contains(&1));
+    assert!(modified.contains(&2));
+    assert!(cues[0].translated_text.contains('\u{202B}'));
+    assert!(cues[0].translated_text.contains('\u{202C}'));
+    assert!(cues[0].translated_text.contains("!\u{200F}\u{202C}"));
+    assert_eq!(cues[1].translated_text, "\u{200F}مرحبا!\u{200F}");
+
+    let after = scan_qc_issues(&cues, &[], 20.0, 42);
+    assert!(
+        after
+            .iter()
+            .all(|i| i.code != "bidi_player_compat" && i.code != "bidi_control_clutter"),
+        "expected 0 BiDi warnings after auto_fix_safe_issues, got: {after:?}"
+    );
+
+    let after_diacritics = scan_qc_issues_with_options(
+        &cues,
+        &[],
+        20.0,
+        42,
+        QcScanOptions {
+            check_diacritics: true,
+        },
+    );
+    let diac_count = after_diacritics
+        .iter()
+        .filter(|i| i.category == QcIssueCategory::ArabicDiacritics)
+        .count();
+    assert_eq!(diac_count, 1);
+}

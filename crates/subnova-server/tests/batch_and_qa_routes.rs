@@ -776,3 +776,137 @@ async fn test_import_series_bible_from_work_route_idempotent_and_404() {
     assert_eq!(body_2["characters_updated"], 0);
     assert_eq!(body_2["characters_preserved"], 1);
 }
+
+#[tokio::test]
+async fn test_scene_cuts_invalid_path_and_snap_scenes_route() {
+    use subnova_core::CueReviewStatus;
+
+    let (_dir, app, state) = setup_app();
+
+    // 1. Empty media_path -> 400
+    let res_empty = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/media/scene-cuts")
+                .header("X-SubNova-Token", "m4-tok")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "media_path": "   " }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_empty.status(), StatusCode::BAD_REQUEST);
+
+    // 2. Non-existent media_path -> 400
+    let res_missing = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/media/scene-cuts")
+                .header("X-SubNova-Token", "m4-tok")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "media_path": "C:/does/not/exist/movie.mkv" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_missing.status(), StatusCode::BAD_REQUEST);
+
+    // 3. Snap scenes snaps unlocked cue and preserves Locked & Reviewed cues
+    let proj = Project {
+        id: "proj-snap-scenes".to_string(),
+        name: "Snap Test".to_string(),
+        work_id: None,
+        series_bible_id: None,
+        media_path: None,
+        media_filename: None,
+        media_duration_sec: None,
+        source_dir: None,
+        original_filename: None,
+        raw_ass_header: None,
+        source_lang: "English".to_string(),
+        target_lang: "Arabic".to_string(),
+        style_preset: "modern_standard_arabic".to_string(),
+        created_at: 1.0,
+        updated_at: 1.0,
+        cues: vec![
+            SubtitleCue {
+                id: 1,
+                start_ms: 920,
+                end_ms: 1940,
+                text: "Draft cue".to_string(),
+                translated_text: "سطر مسودة".to_string(),
+                review_status: CueReviewStatus::Draft,
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 2,
+                start_ms: 3050,
+                end_ms: 4050,
+                text: "Locked cue".to_string(),
+                translated_text: "سطر مقفل".to_string(),
+                review_status: CueReviewStatus::Locked,
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 3,
+                start_ms: 5050,
+                end_ms: 6050,
+                text: "Reviewed cue".to_string(),
+                translated_text: "سطر مراجع".to_string(),
+                review_status: CueReviewStatus::Reviewed,
+                ..Default::default()
+            },
+        ],
+        glossary: vec![],
+    };
+    state.db.save_project(&proj).unwrap();
+
+    let mut rx = state.ws_manager.subscribe();
+    let res_snap = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/qa-sync/snap-scenes")
+                .header("X-SubNova-Token", "m4-tok")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "project_id": "proj-snap-scenes",
+                        "cuts_ms": [1000, 2000, 3000, 4000, 5000, 6000],
+                        "max_snap_ms": 180,
+                        "lead_in_ms": 20,
+                        "lead_out_ms": 40,
+                        "respect_locked": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_snap.status(), StatusCode::OK);
+    let snap_json = json_body(res_snap).await;
+    assert_eq!(snap_json["status"], "snapped");
+    assert_eq!(snap_json["snapped_cues"], 1);
+    assert_eq!(snap_json["cues"][0]["start_ms"], 1020);
+    assert_eq!(snap_json["cues"][0]["end_ms"], 1960);
+    assert_eq!(snap_json["cues"][1]["start_ms"], 3050);
+    assert_eq!(snap_json["cues"][1]["end_ms"], 4050);
+    assert_eq!(snap_json["cues"][2]["start_ms"], 5050);
+    assert_eq!(snap_json["cues"][2]["end_ms"], 6050);
+
+    let ws_msg = rx.try_recv().expect("expected cue_delta broadcast");
+    let ws_json: serde_json::Value = serde_json::from_str(&ws_msg).unwrap();
+    assert_eq!(ws_json["event"], "cue_delta");
+    assert_eq!(ws_json["data"]["project_id"], "proj-snap-scenes");
+    assert_eq!(ws_json["data"]["source"], "scene_snap");
+    assert_eq!(ws_json["data"]["patches"].as_array().unwrap().len(), 1);
+}

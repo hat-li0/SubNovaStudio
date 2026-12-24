@@ -93,6 +93,10 @@ impl AppConfig {
         self.data_dir.join("waveforms")
     }
 
+    pub fn scenes_dir(&self) -> PathBuf {
+        self.data_dir.join("scenes")
+    }
+
     pub fn whisper_dir(&self) -> PathBuf {
         self.data_dir.join("whisper")
     }

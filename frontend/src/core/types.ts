@@ -475,6 +475,7 @@ export type QcIssueCategory =
   | 'negative_duration'
   | 'ass_tag'
   | 'arabic_rtl_bidi'
+  | 'arabic_diacritics'
   | 'line_balance'
   | 'glossary'
   | 'other';
@@ -609,4 +610,42 @@ export interface WhisperTranscribeResponse {
   gpu_fallback_to_cpu: boolean;
   fallback_reason?: string | null;
   duration_ms: number;
+}
+
+export interface SceneDetectRequest {
+  media_path: string;
+  threshold?: number;
+  task_id?: string;
+}
+
+export interface SceneDetectResponse {
+  media_path: string;
+  threshold: number;
+  cuts_ms: number[];
+  cached: boolean;
+}
+
+export interface SnapToScenesRequest {
+  project_id: string;
+  cuts_ms: number[];
+  max_snap_ms?: number;
+  lead_in_ms?: number;
+  lead_out_ms?: number;
+  respect_locked?: boolean;
+}
+
+export interface SnapToScenesResponse {
+  status: string;
+  snapped_cues: number;
+  cues: SubtitleCue[];
+}
+
+export interface SubnovaPackImportSummary {
+  bible_id?: string | null;
+  bible_title?: string | null;
+  characters_imported: number;
+  glossary_imported: number;
+  series_tm_imported: number;
+  work_imported: boolean;
+  bound_project_id?: string | null;
 }

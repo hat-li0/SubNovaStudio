@@ -1,16 +1,30 @@
 import React, { useState } from 'react';
 import { useProjectStore } from '../../store/projectStore';
 import { usePlayerStore } from '../../store/playerStore';
+import { useHistoryStore } from '../../store/historyStore';
 import { useTaskStore, createTaskId } from '../../store/taskStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { api } from '../../services/api';
-import { Sliders, FastForward, Clock, Minimize2, Search, Replace, CheckCircle, AlertCircle, Crosshair } from 'lucide-react';
+import { Sliders, FastForward, Clock, Minimize2, Search, Replace, CheckCircle, AlertCircle, Crosshair, Scissors, Magnet, Loader2 } from 'lucide-react';
 
 export const SyncToolsPanel: React.FC = () => {
   const currentProject = useProjectStore((s) => s.currentProject);
   const setCues = useProjectStore((s) => s.setCues);
   const applyRegexReplace = useProjectStore((s) => s.applyRegexReplace);
+  const sceneCutsMs = usePlayerStore((s) => s.sceneCutsMs);
+  const sceneCutsMediaPath = usePlayerStore((s) => s.sceneCutsMediaPath);
   const t = useI18nStore((s) => s.t);
+
+  // Scene Cut Detection & Snap state
+  const [sceneThreshold, setSceneThreshold] = useState<number>(0.35);
+  const [maxSnapMs, setMaxSnapMs] = useState<number>(180);
+  const [leadOutMs, setLeadOutMs] = useState<number>(40);
+  const [isDetectingScenes, setIsDetectingScenes] = useState(false);
+  const [isSnappingScenes, setIsSnappingScenes] = useState(false);
+  const [sceneCached, setSceneCached] = useState(false);
+
+  const mediaPath = currentProject?.media_path ?? null;
+  const activeSceneCuts = mediaPath && sceneCutsMediaPath === mediaPath ? sceneCutsMs : [];
 
   // Shift state
   const [shiftMs, setShiftMs] = useState<number>(500);
@@ -157,6 +171,46 @@ export const SyncToolsPanel: React.FC = () => {
       showStatus(`Min gap enforcement failed: ${e.message}`, true);
     } finally {
       setIsApplying(false);
+    }
+  };
+
+  const handleDetectSceneCuts = async () => {
+    if (!mediaPath || isDetectingScenes) return;
+    setIsDetectingScenes(true);
+    try {
+      const res = await api.detectSceneCuts({
+        media_path: mediaPath,
+        threshold: sceneThreshold,
+      });
+      usePlayerStore.getState().setSceneCuts(mediaPath, res.cuts_ms);
+      setSceneCached(Boolean(res.cached));
+      showStatus(t('sceneCutsCount', { count: res.cuts_ms.length }));
+    } catch (e: any) {
+      showStatus(e?.message || t('taskFailed'), true);
+    } finally {
+      setIsDetectingScenes(false);
+    }
+  };
+
+  const handleSnapToSceneCuts = async () => {
+    if (!currentProject || activeSceneCuts.length === 0 || isSnappingScenes || isApplying) return;
+    setIsSnappingScenes(true);
+    try {
+      await useProjectStore.getState().flushPendingSave();
+      useHistoryStore.getState().pushState(useProjectStore.getState().cues);
+      const res = await api.snapToSceneCuts({
+        project_id: currentProject.id,
+        cuts_ms: activeSceneCuts,
+        max_snap_ms: maxSnapMs,
+        lead_out_ms: leadOutMs,
+        respect_locked: true,
+      });
+      setCues(res.cues, false);
+      showStatus(t('sceneSnapDone', { count: res.snapped_cues }));
+    } catch (e: any) {
+      showStatus(e?.message || t('taskFailed'), true);
+    } finally {
+      setIsSnappingScenes(false);
     }
   };
 
@@ -365,6 +419,104 @@ export const SyncToolsPanel: React.FC = () => {
         >
           Enforce 80ms Minimum Gap
         </button>
+      </div>
+
+      {/* 4.5. Scene Cut Detection & Snap */}
+      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-slate-300 flex items-center gap-1.5">
+            <Scissors className="w-3.5 h-3.5 text-amber-400" />
+            <span>{t('sceneCutsTitle')}</span>
+          </span>
+          <div className="flex items-center gap-1.5">
+            {activeSceneCuts.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-700/50 text-amber-300 text-[10px] font-medium tabular-nums">
+                {t('sceneCutsCount', { count: activeSceneCuts.length })}
+              </span>
+            )}
+            {sceneCached && activeSceneCuts.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-slate-400 text-[10px]">
+                {t('sceneCachedBadge')}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {!mediaPath ? (
+          <p className="text-[11px] text-slate-500">{t('sceneNoMedia')}</p>
+        ) : (
+          <>
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px] text-slate-400">
+                <label htmlFor="scene-threshold-slider">{t('sceneThresholdLabel')}</label>
+                <span className="font-mono text-amber-300 tabular-nums">{sceneThreshold.toFixed(2)}</span>
+              </div>
+              <input
+                id="scene-threshold-slider"
+                type="range"
+                min={0.15}
+                max={0.7}
+                step={0.01}
+                value={sceneThreshold}
+                onChange={(e) => setSceneThreshold(parseFloat(e.target.value))}
+                className="w-full accent-amber-500 cursor-pointer"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleDetectSceneCuts}
+              disabled={isDetectingScenes}
+              className="w-full py-1.5 rounded bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 font-medium transition-colors text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              {isDetectingScenes ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Scissors className="w-3.5 h-3.5" />
+              )}
+              <span>{isDetectingScenes ? t('sceneDetecting') : t('sceneDetectBtn')}</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div>
+                <label className="text-[10px] text-slate-500 mb-0.5 block">{t('sceneMaxSnapMs')}</label>
+                <input
+                  type="number"
+                  min={20}
+                  max={1000}
+                  value={maxSnapMs}
+                  onChange={(e) => setMaxSnapMs(Math.max(20, parseInt(e.target.value) || 180))}
+                  className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-500 mb-0.5 block">{t('sceneLeadOutMs')}</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  value={leadOutMs}
+                  onChange={(e) => setLeadOutMs(Math.max(0, parseInt(e.target.value) || 0))}
+                  className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none tabular-nums"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSnapToSceneCuts}
+              disabled={isSnappingScenes || isApplying || activeSceneCuts.length === 0 || !currentProject}
+              className="w-full py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-medium transition-colors text-xs flex items-center justify-center gap-1.5"
+            >
+              {isSnappingScenes ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Magnet className="w-3.5 h-3.5" />
+              )}
+              <span>{t('sceneSnapBtn')}</span>
+            </button>
+          </>
+        )}
       </div>
 
       {/* 5. Regex Find & Replace */}

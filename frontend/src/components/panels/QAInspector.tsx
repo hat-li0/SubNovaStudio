@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useProjectStore } from '../../store/projectStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { useHistoryStore } from '../../store/historyStore';
@@ -6,9 +6,9 @@ import { useTaskStore, createTaskId } from '../../store/taskStore';
 import { useToastStore } from '../../store/toastStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useI18nStore } from '../../store/i18nStore';
-import { api } from '../../services/api';
+import { api, CueAlternative } from '../../services/api';
 import { QcAutoFixSummary, QcIssue, QcIssueCategory } from '../../core/types';
-import { ShieldCheck, AlertCircle, AlertTriangle, CheckCircle, Wand2, RefreshCw, BookCheck, Sparkles, Lock, CornerDownRight } from 'lucide-react';
+import { ShieldCheck, AlertCircle, AlertTriangle, CheckCircle, Wand2, RefreshCw, BookCheck, Sparkles, Lock, CornerDownRight, Keyboard, Check, Edit3, RotateCcw, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 
 export const QAInspector: React.FC = () => {
   const currentProject = useProjectStore((s) => s.currentProject);
@@ -28,16 +28,28 @@ export const QAInspector: React.FC = () => {
   const [severityFilter, setSeverityFilter] = useState<'all' | 'error' | 'warning' | 'info'>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | QcIssueCategory>('all');
   const [qcIssues, setQcIssues] = useState<QcIssue[]>([]);
+  const [checkDiacritics, setCheckDiacritics] = useState(false);
   const [lastFixSummary, setLastFixSummary] = useState<QcAutoFixSummary | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(120);
+
+  // Keyboard-First QA Review Mode state
+  const [isReviewMode, setIsReviewMode] = useState(false);
+  const [reviewIndex, setReviewIndex] = useState(0);
+  const [isEditingInline, setIsEditingInline] = useState(false);
+  const [inlineDraft, setInlineDraft] = useState('');
+  const [reviewAlts, setReviewAlts] = useState<CueAlternative[]>([]);
+  const [isLoadingAlts, setIsLoadingAlts] = useState(false);
+  const [altsError, setAltsError] = useState<string | null>(null);
+  const inlineEditorRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     setVisibleLimit(120);
   }, [qaWarnings]);
 
-  const runLint = async (showTask = false) => {
+  const runLint = async (showTask = false, diacriticsOverride?: boolean) => {
     if (!currentProject) return;
+    const useDiacritics = diacriticsOverride !== undefined ? diacriticsOverride : checkDiacritics;
     setIsLinting(true);
     setErrorMessage(null);
     const taskId = showTask ? createTaskId('qa') : null;
@@ -56,7 +68,7 @@ export const QAInspector: React.FC = () => {
       await useProjectStore.getState().flushPendingSave();
       const [res, qcRes] = await Promise.all([
         api.lintProject(currentProject.id),
-        api.scanProjectQc(currentProject.id).catch(() => null),
+        api.scanProjectQc(currentProject.id, { checkDiacritics: useDiacritics }).catch(() => null),
       ]);
       setQAWarnings(res.warnings);
       if (qcRes) {
@@ -276,27 +288,414 @@ export const QAInspector: React.FC = () => {
     { key: 'negative_duration', label: t('qcCatNegativeDuration') },
     { key: 'ass_tag', label: t('qcCatAssTag') },
     { key: 'arabic_rtl_bidi', label: t('qcCatArabicRtlBidi') },
+    { key: 'arabic_diacritics', label: t('qaCategoryDiacritics') },
     { key: 'line_balance', label: t('qcCatLineBalance') },
     { key: 'glossary', label: t('qcCatGlossary') },
   ];
 
+  // Clamp reviewIndex when filteredWarnings changes
+  useEffect(() => {
+    if (filteredWarnings.length === 0) {
+      setReviewIndex(0);
+    } else if (reviewIndex >= filteredWarnings.length) {
+      setReviewIndex(filteredWarnings.length - 1);
+    }
+  }, [filteredWarnings.length, reviewIndex]);
+
+  const activeReviewIssue = isReviewMode ? filteredWarnings[reviewIndex] ?? null : null;
+  const activeReviewCue = activeReviewIssue ? cueById.get(activeReviewIssue.cue_id) ?? null : null;
+
+  const startPreRollPlayback = useCallback((startMs: number) => {
+    const preRollMs = Math.max(0, startMs - 500);
+    const player = usePlayerStore.getState();
+    player.seekTo(preRollMs);
+    player.setIsPlaying(true);
+  }, []);
+
+  // Auto-Pre-roll Loop on active review cue change & imperative playerStore subscription
+  useEffect(() => {
+    if (!isReviewMode || !activeReviewCue) return;
+    setActiveCueId(activeReviewCue.id);
+    setIsEditingInline(false);
+    setInlineDraft(activeReviewCue.translated_text);
+    setReviewAlts([]);
+    setAltsError(null);
+    startPreRollPlayback(activeReviewCue.start_ms);
+
+    const cueStart = activeReviewCue.start_ms;
+    const cueEnd = activeReviewCue.end_ms;
+    const unsub = usePlayerStore.subscribe((state) => {
+      if (state.isPlaying && state.currentTimeMs >= cueEnd + 300) {
+        usePlayerStore.getState().seekTo(Math.max(0, cueStart - 500));
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, [isReviewMode, activeReviewCue?.id, activeReviewCue?.start_ms, activeReviewCue?.end_ms, setActiveCueId, startPreRollPlayback]);
+
+  const goNextIssue = useCallback(() => {
+    if (filteredWarnings.length <= 1) return;
+    setReviewIndex((idx) => (idx + 1) % filteredWarnings.length);
+  }, [filteredWarnings.length]);
+
+  const goPrevIssue = useCallback(() => {
+    if (filteredWarnings.length <= 1) return;
+    setReviewIndex((idx) => (idx - 1 + filteredWarnings.length) % filteredWarnings.length);
+  }, [filteredWarnings.length]);
+
+  const handleAcceptCue = useCallback(
+    (overrideText?: string) => {
+      if (!activeReviewCue) return;
+      const patch =
+        overrideText !== undefined
+          ? { translated_text: overrideText, review_status: 'reviewed' as const }
+          : { review_status: 'reviewed' as const };
+      useProjectStore.getState().updateCue(activeReviewCue.id, patch);
+      setIsEditingInline(false);
+      useToastStore.getState().addToast('success', t('qaReviewSavedToast'), { durationMs: 1800 });
+      goNextIssue();
+    },
+    [activeReviewCue, goNextIssue, t]
+  );
+
+  const handleOpenInlineEdit = useCallback(() => {
+    if (!activeReviewCue) return;
+    setInlineDraft(activeReviewCue.translated_text);
+    setIsEditingInline(true);
+    requestAnimationFrame(() => {
+      inlineEditorRef.current?.focus();
+    });
+  }, [activeReviewCue]);
+
+  const handleLoadAlternatives = useCallback(async () => {
+    if (!currentProject || !activeReviewCue || isLoadingAlts) return;
+    setIsLoadingAlts(true);
+    setAltsError(null);
+    try {
+      const aiConfig = useSettingsStore.getState().config;
+      const res = await api.generateCueAlternatives(currentProject.id, activeReviewCue.id, aiConfig);
+      if (res.locked) {
+        setAltsError(t('altLockedHint'));
+        setReviewAlts([]);
+      } else {
+        setReviewAlts(res.alternatives.slice(0, 3));
+        if (res.alternatives.length === 0) {
+          setAltsError(t('altEmpty'));
+        }
+      }
+    } catch (e: any) {
+      setAltsError(e?.message || t('altConnectError'));
+    } finally {
+      setIsLoadingAlts(false);
+    }
+  }, [currentProject, activeReviewCue, isLoadingAlts, t]);
+
+  const handleApplyAlternative = useCallback(
+    (translation: string) => {
+      if (!activeReviewCue) return;
+      useProjectStore.getState().updateCue(activeReviewCue.id, { translated_text: translation });
+      setInlineDraft(translation);
+      useToastStore.getState().addToast('success', t('gridAltApplied'), { durationMs: 1800 });
+    },
+    [activeReviewCue, t]
+  );
+
+  const handleReplayOrTogglePlay = useCallback(() => {
+    if (!activeReviewCue) return;
+    const player = usePlayerStore.getState();
+    if (player.isPlaying) {
+      player.setIsPlaying(false);
+    } else {
+      startPreRollPlayback(activeReviewCue.start_ms);
+    }
+  }, [activeReviewCue, startPreRollPlayback]);
+
+  // Global keyboard handler while Review Mode is active
+  useEffect(() => {
+    if (!isReviewMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tagName = target?.tagName?.toLowerCase();
+      const isInputFocused =
+        tagName === 'input' ||
+        tagName === 'textarea' ||
+        tagName === 'select' ||
+        Boolean(target?.isContentEditable);
+
+      if (isInputFocused) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          target?.blur();
+          setIsEditingInline(false);
+        } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && isEditingInline) {
+          e.preventDefault();
+          target?.blur();
+          handleAcceptCue(inlineDraft);
+        }
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const key = e.key.toLowerCase();
+      if (e.key === 'Enter' || key === 'a') {
+        e.preventDefault();
+        handleAcceptCue();
+      } else if (key === 'e') {
+        e.preventDefault();
+        handleOpenInlineEdit();
+      } else if (key === 'r') {
+        e.preventDefault();
+        handleLoadAlternatives();
+      } else if (key === 'n' || key === 'j') {
+        e.preventDefault();
+        goNextIssue();
+      } else if (key === 'p' || key === 'k') {
+        e.preventDefault();
+        goPrevIssue();
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        handleReplayOrTogglePlay();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        if (isEditingInline) {
+          setIsEditingInline(false);
+        } else {
+          setIsReviewMode(false);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isReviewMode,
+    isEditingInline,
+    inlineDraft,
+    handleAcceptCue,
+    handleOpenInlineEdit,
+    handleLoadAlternatives,
+    goNextIssue,
+    goPrevIssue,
+    handleReplayOrTogglePlay,
+  ]);
+
   return (
     <div className="flex flex-col h-full bg-obsidian-card p-4 text-xs text-slate-300 gap-3.5 overflow-y-auto select-none">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-obsidian-border pb-2">
-        <div className="flex items-center gap-1.5 font-semibold text-slate-200">
-          <ShieldCheck className="w-4 h-4 text-indigo-400" />
-          <span>{t('qaPanelHeader')}</span>
+      <div className="flex items-center justify-between border-b border-obsidian-border pb-2 gap-2">
+        <div className="flex items-center gap-1.5 font-semibold text-slate-200 min-w-0">
+          <ShieldCheck className="w-4 h-4 text-indigo-400 shrink-0" />
+          <span className="truncate">{t('qaPanelHeader')}</span>
         </div>
-        <button
-          onClick={() => runLint(true)}
-          disabled={isLinting}
-          className="text-slate-400 hover:text-slate-200 p-1 rounded hover:bg-obsidian-hover transition-colors"
-          title={t('qaRescanTitle')}
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isLinting ? 'animate-spin' : ''}`} />
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !isReviewMode;
+              setIsReviewMode(next);
+              if (next) setReviewIndex(0);
+            }}
+            disabled={!isReviewMode && filteredWarnings.length === 0}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold border transition-colors disabled:opacity-40 ${
+              isReviewMode
+                ? 'bg-amber-600/25 border-amber-500/60 text-amber-200 hover:bg-amber-600/35'
+                : 'bg-obsidian-hover border-obsidian-border text-slate-300 hover:text-white hover:border-indigo-500/50'
+            }`}
+          >
+            <Keyboard className="w-3 h-3" />
+            <span>{isReviewMode ? t('qaReviewModeExit') : t('qaReviewModeBtn')}</span>
+          </button>
+          <button
+            onClick={() => runLint(true)}
+            disabled={isLinting}
+            className="text-slate-400 hover:text-slate-200 p-1 rounded hover:bg-obsidian-hover transition-colors"
+            title={t('qaRescanTitle')}
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLinting ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </div>
+
+      {/* Disambiguation Diacritics Opt-In Toggle */}
+      <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-obsidian-canvas border border-obsidian-border cursor-pointer hover:border-slate-700 transition-colors">
+        <span className="text-[11px] text-slate-300 font-medium">{t('qaDiacriticsToggle')}</span>
+        <input
+          type="checkbox"
+          checked={checkDiacritics}
+          onChange={(e) => {
+            const next = e.target.checked;
+            setCheckDiacritics(next);
+            runLint(false, next);
+          }}
+          className="accent-indigo-500 w-3.5 h-3.5 cursor-pointer"
+        />
+      </label>
+
+      {/* Keyboard-First QA Review Mode Stage */}
+      {isReviewMode && (
+        <div className="p-3 rounded-lg bg-obsidian-canvas border border-amber-500/40 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-amber-300 font-semibold text-[11px]">
+              <Keyboard className="w-3.5 h-3.5" />
+              <span>{t('qaReviewPreRoll')}</span>
+            </div>
+            {filteredWarnings.length > 0 && (
+              <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-700/50 text-amber-200 text-[10px] font-mono tabular-nums">
+                {reviewIndex + 1} / {filteredWarnings.length}
+              </span>
+            )}
+          </div>
+
+          {!activeReviewIssue || !activeReviewCue ? (
+            <p className="text-[11px] text-slate-400 text-center py-3">{t('qaReviewEmpty')}</p>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-mono text-indigo-400 font-semibold">
+                  {t('qaCueLabel', { id: activeReviewCue.id })}
+                </span>
+                <span className="text-[10px] text-amber-300 truncate">{activeReviewIssue.message}</span>
+              </div>
+
+              <div className="p-2 rounded bg-obsidian-card border border-obsidian-border text-[11px] text-slate-400 ltr-isolated">
+                {activeReviewCue.text}
+              </div>
+
+              {isEditingInline ? (
+                <div className="flex flex-col gap-1.5">
+                  <textarea
+                    ref={inlineEditorRef}
+                    value={inlineDraft}
+                    onChange={(e) => setInlineDraft(e.target.value)}
+                    rows={2}
+                    dir="rtl"
+                    className="w-full bg-obsidian-hover border border-indigo-500/60 rounded px-2.5 py-1.5 text-xs text-slate-100 font-arabic outline-none resize-none"
+                  />
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingInline(false)}
+                      className="px-2 py-1 rounded bg-obsidian-hover border border-obsidian-border text-slate-300 text-[10px]"
+                    >
+                      {t('confirmCancel')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAcceptCue(inlineDraft)}
+                      className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[10px] inline-flex items-center gap-1"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>{t('qaReviewAccept')} (Ctrl+Enter)</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  dir="rtl"
+                  onDoubleClick={handleOpenInlineEdit}
+                  className="p-2 rounded bg-obsidian-hover/60 border border-obsidian-border text-xs text-slate-100 font-arabic min-h-[2.25rem]"
+                >
+                  {activeReviewCue.translated_text || t('clickToTranslate')}
+                </div>
+              )}
+
+              {/* AI Alternatives Pills */}
+              {(isLoadingAlts || altsError || reviewAlts.length > 0) && (
+                <div className="flex flex-col gap-1.5 pt-0.5">
+                  {isLoadingAlts && (
+                    <div className="flex items-center gap-1.5 text-[10px] text-cyan-300">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>{t('altGenerating')}</span>
+                    </div>
+                  )}
+                  {altsError && <p className="text-[10px] text-rose-300">{altsError}</p>}
+                  {reviewAlts.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      {reviewAlts.map((alt, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleApplyAlternative(alt.translation)}
+                          className="text-start p-1.5 rounded bg-cyan-950/40 hover:bg-cyan-900/50 border border-cyan-700/40 text-[11px] text-slate-100 transition-colors flex items-start gap-2"
+                        >
+                          <span className="px-1.5 py-0.2 rounded bg-cyan-900/80 text-cyan-200 font-mono text-[9px] shrink-0 mt-0.5">
+                            {idx + 1}
+                          </span>
+                          <span dir="rtl" className="font-arabic flex-1">
+                            {alt.translation}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Compact Action Controls */}
+              <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleAcceptCue(isEditingInline ? inlineDraft : undefined)}
+                  className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[10px] inline-flex items-center gap-1"
+                >
+                  <Check className="w-3 h-3" />
+                  <span>{t('qaReviewAccept')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenInlineEdit}
+                  className="px-2 py-1 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 text-[10px] inline-flex items-center gap-1"
+                >
+                  <Edit3 className="w-3 h-3" />
+                  <span>{t('qaReviewEdit')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoadingAlts}
+                  onClick={handleLoadAlternatives}
+                  className="px-2 py-1 rounded bg-cyan-950/70 hover:bg-cyan-900/70 border border-cyan-700/50 text-cyan-200 text-[10px] inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>{t('qaReviewAlternatives')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReplayOrTogglePlay}
+                  className="px-2 py-1 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 text-[10px] inline-flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{t('qaReviewReplay')}</span>
+                </button>
+                <div className="flex items-center gap-1 ms-auto">
+                  <button
+                    type="button"
+                    onClick={goPrevIssue}
+                    title={t('qaReviewPrev')}
+                    className="p-1 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-300"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5 rtl:rotate-0 ltr:rotate-180" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goNextIssue}
+                    title={t('qaReviewNext')}
+                    className="p-1 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-300"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5 rtl:rotate-0 ltr:rotate-180" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Compact RTL-safe Hotkey Legend */}
+              <div className="text-[10px] text-slate-400 border-t border-obsidian-border pt-1.5 leading-relaxed">
+                {t('qaReviewShortcuts')}
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Summary Score Badges */}
       {errorMessage && (

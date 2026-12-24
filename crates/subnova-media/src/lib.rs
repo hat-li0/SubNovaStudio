@@ -6,6 +6,7 @@ pub mod ffprobe;
 pub mod folder_scanner;
 pub mod muxer;
 pub mod process;
+pub mod scene_detect;
 pub mod waveform_peaks;
 pub mod whisper;
 pub mod whisper_catalog;

@@ -707,6 +707,7 @@ pub enum QcIssueCategory {
     NegativeDuration,
     AssTag,
     ArabicRtlBidi,
+    ArabicDiacritics,
     LineBalance,
     Glossary,
     Other,
@@ -874,4 +875,90 @@ pub struct WhisperTranscribeResponse {
     pub gpu_fallback_to_cpu: bool,
     pub fallback_reason: Option<String>,
     pub duration_ms: u64,
+}
+
+fn default_max_snap_ms() -> i64 {
+    180
+}
+
+fn default_lead_out_ms() -> i64 {
+    40
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SceneDetectRequest {
+    pub media_path: String,
+    #[serde(default)]
+    pub threshold: Option<f64>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SceneDetectResponse {
+    pub media_path: String,
+    pub threshold: f64,
+    pub cuts_ms: Vec<i64>,
+    pub cached: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapToScenesRequest {
+    pub project_id: String,
+    pub cuts_ms: Vec<i64>,
+    #[serde(default = "default_max_snap_ms")]
+    pub max_snap_ms: i64,
+    #[serde(default)]
+    pub lead_in_ms: i64,
+    #[serde(default = "default_lead_out_ms")]
+    pub lead_out_ms: i64,
+    #[serde(default = "default_true_flag")]
+    pub respect_locked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapToScenesResponse {
+    pub status: String,
+    pub snapped_cues: usize,
+    pub cues: Vec<SubtitleCue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SubnovaPackCounts {
+    pub characters: usize,
+    pub glossary_entries: usize,
+    pub series_tm_entries: usize,
+    pub has_work_metadata: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SubnovaPackManifest {
+    pub schema_version: u32,
+    pub app_version: String,
+    pub created_at: f64,
+    pub sha256: String,
+    pub counts: SubnovaPackCounts,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SubnovaPackBundle {
+    #[serde(default)]
+    pub series_bible: Option<SeriesBible>,
+    #[serde(default)]
+    pub glossary: Vec<GlossaryEntry>,
+    #[serde(default)]
+    pub series_tm: Vec<SeriesTmEntry>,
+    #[serde(default)]
+    pub work_metadata: Option<crate::work_models::WorkArchiveItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SubnovaPackImportSummary {
+    pub bible_id: Option<String>,
+    pub bible_title: Option<String>,
+    pub characters_imported: usize,
+    pub glossary_imported: usize,
+    pub series_tm_imported: usize,
+    pub work_imported: bool,
+    pub bound_project_id: Option<String>,
 }

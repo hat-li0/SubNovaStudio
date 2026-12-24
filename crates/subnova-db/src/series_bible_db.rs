@@ -3,8 +3,10 @@ use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use subnova_core::{
-    now_unix_secs, CharacterCard, CharacterRelationship, ImportFromWorkRequest,
-    ImportFromWorkSummary, SeriesBible, SeriesTmEntry, SubtitleCue,
+    now_unix_secs, CharacterCard, CharacterGender, CharacterRelationship, CharacterRole,
+    EntryOrigin, GlossaryEntry, ImportFromWorkRequest, ImportFromWorkSummary, MediaWorkType,
+    SeriesBible, SeriesTmEntry, SpeechFormality, SubnovaPackBundle, SubnovaPackImportSummary,
+    SubtitleCue, TermCategory,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,6 +390,382 @@ impl Database {
             |row| row.get(0),
         )?;
         Ok(count.max(0) as usize)
+    }
+
+    pub fn list_series_tm_entries(&self, bible_id: &str) -> DbResult<Vec<SeriesTmEntry>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "
+            SELECT bible_id, source_hash, source_text, translated_text, episode_id, updated_at
+            FROM series_tm_entries
+            WHERE bible_id = ?1
+            ORDER BY updated_at DESC, source_hash ASC
+            ",
+        )?;
+        let rows = stmt.query_map([bible_id], |row| {
+            Ok(SeriesTmEntry {
+                bible_id: row.get(0)?,
+                source_hash: row.get(1)?,
+                source_text: row.get(2)?,
+                translated_text: row.get(3)?,
+                episode_id: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                updated_at: row.get::<_, Option<f64>>(5)?.unwrap_or(0.0),
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    pub fn export_subnova_pack_bundle(
+        &self,
+        bible_id: &str,
+        project_id: Option<&str>,
+        work_id: Option<&str>,
+    ) -> DbResult<Option<SubnovaPackBundle>> {
+        let Some(bible) = self.get_series_bible(bible_id)? else {
+            return Ok(None);
+        };
+        let series_tm = self.list_series_tm_entries(bible_id)?;
+
+        let glossary = if let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let conn = self.conn()?;
+            let mut stmt = conn.prepare(
+                "
+                SELECT term, target, notes, gender, category, keep_original
+                FROM glossary
+                WHERE project_id = ?1
+                ORDER BY term ASC
+                ",
+            )?;
+            let rows = stmt.query_map([pid], |row| {
+                Ok(GlossaryEntry {
+                    term: row.get(0)?,
+                    target: row.get(1)?,
+                    notes: row.get(2)?,
+                    gender: row.get(3)?,
+                    category: row.get(4)?,
+                    keep_original: row.get::<_, Option<i64>>(5)?.unwrap_or(0) != 0,
+                    ..Default::default()
+                })
+            })?;
+            let mut out = Vec::new();
+            for item in rows {
+                out.push(item?);
+            }
+            out
+        } else {
+            Vec::new()
+        };
+
+        let work_metadata = if let Some(wid) = work_id.map(str::trim).filter(|s| !s.is_empty()) {
+            self.get_work(wid)?
+        } else {
+            None
+        };
+
+        Ok(Some(SubnovaPackBundle {
+            series_bible: Some(bible),
+            glossary,
+            series_tm,
+            work_metadata,
+        }))
+    }
+
+    pub fn import_subnova_pack_bundle(
+        &self,
+        bundle: &SubnovaPackBundle,
+        bind_project_id: Option<&str>,
+    ) -> DbResult<SubnovaPackImportSummary> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_unix_secs();
+
+        let mut summary = SubnovaPackImportSummary::default();
+
+        if let Some(ref bible) = bundle.series_bible {
+            let created_at = if bible.created_at > 0.0 {
+                bible.created_at
+            } else {
+                now
+            };
+            let updated_at = if bible.updated_at > 0.0 {
+                bible.updated_at
+            } else {
+                now
+            };
+
+            tx.execute(
+                "
+                INSERT INTO series_bibles (
+                    id, title, arabic_title, description, world_notes,
+                    default_formality, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    arabic_title = excluded.arabic_title,
+                    description = excluded.description,
+                    world_notes = excluded.world_notes,
+                    default_formality = excluded.default_formality,
+                    updated_at = excluded.updated_at
+                ",
+                params![
+                    bible.id,
+                    bible.title,
+                    bible.arabic_title,
+                    bible.description,
+                    bible.world_notes,
+                    bible.default_formality,
+                    created_at,
+                    updated_at,
+                ],
+            )?;
+
+            for ch in &bible.characters {
+                let aliases_json = serde_json::to_string(&ch.aliases)?;
+                tx.execute(
+                    "
+                    INSERT INTO character_cards (
+                        id, bible_id, name, arabic_name, aliases_json, gender,
+                        pronoun_lock, speech_register, addressing_notes, relationship_notes,
+                        is_locked, created_at, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                    ON CONFLICT(id) DO UPDATE SET
+                        bible_id = excluded.bible_id,
+                        name = excluded.name,
+                        arabic_name = excluded.arabic_name,
+                        aliases_json = excluded.aliases_json,
+                        gender = excluded.gender,
+                        pronoun_lock = excluded.pronoun_lock,
+                        speech_register = excluded.speech_register,
+                        addressing_notes = excluded.addressing_notes,
+                        relationship_notes = excluded.relationship_notes,
+                        is_locked = excluded.is_locked,
+                        updated_at = excluded.updated_at
+                    ",
+                    params![
+                        ch.id,
+                        bible.id,
+                        ch.name,
+                        ch.arabic_name,
+                        aliases_json,
+                        ch.gender,
+                        ch.pronoun_lock,
+                        ch.speech_register,
+                        ch.addressing_notes,
+                        ch.relationship_notes,
+                        if ch.is_locked { 1 } else { 0 },
+                        if ch.created_at > 0.0 { ch.created_at } else { now },
+                        if ch.updated_at > 0.0 { ch.updated_at } else { now },
+                    ],
+                )?;
+                summary.characters_imported += 1;
+            }
+
+            summary.bible_id = Some(bible.id.clone());
+            summary.bible_title = Some(bible.title.clone());
+        }
+
+        if let Some(ref target_bible_id) = summary.bible_id {
+            if !bundle.series_tm.is_empty() {
+                let mut stmt = tx.prepare_cached(
+                    "
+                    INSERT INTO series_tm_entries (
+                        bible_id, source_hash, source_text, translated_text, episode_id, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    ON CONFLICT(bible_id, source_hash) DO UPDATE SET
+                        source_text = excluded.source_text,
+                        translated_text = excluded.translated_text,
+                        episode_id = excluded.episode_id,
+                        updated_at = excluded.updated_at
+                    ",
+                )?;
+                for entry in &bundle.series_tm {
+                    if entry.source_hash.trim().is_empty() || entry.translated_text.trim().is_empty()
+                    {
+                        continue;
+                    }
+                    let ts = if entry.updated_at > 0.0 {
+                        entry.updated_at
+                    } else {
+                        now
+                    };
+                    stmt.execute(params![
+                        target_bible_id,
+                        entry.source_hash,
+                        entry.source_text,
+                        entry.translated_text,
+                        entry.episode_id,
+                        ts,
+                    ])?;
+                    summary.series_tm_imported += 1;
+                }
+            }
+        }
+
+        if let Some(ref work) = bundle.work_metadata {
+            tx.execute(
+                "
+                INSERT INTO works (
+                    id, canonical_title, arabic_title, media_type, aliases_json,
+                    synopsis, world_rules, default_style_preset, cover_url,
+                    sources_json, origin, created_at, updated_at, last_researched_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                ON CONFLICT(id) DO UPDATE SET
+                    canonical_title = excluded.canonical_title,
+                    arabic_title = excluded.arabic_title,
+                    media_type = excluded.media_type,
+                    aliases_json = excluded.aliases_json,
+                    synopsis = excluded.synopsis,
+                    world_rules = excluded.world_rules,
+                    default_style_preset = excluded.default_style_preset,
+                    cover_url = excluded.cover_url,
+                    sources_json = excluded.sources_json,
+                    origin = excluded.origin,
+                    updated_at = excluded.updated_at,
+                    last_researched_at = excluded.last_researched_at
+                ",
+                params![
+                    work.id,
+                    work.canonical_title,
+                    work.arabic_title,
+                    pack_media_type_str(&work.media_type),
+                    serde_json::to_string(&work.aliases)?,
+                    work.synopsis,
+                    work.world_rules,
+                    work.default_style_preset,
+                    work.cover_url,
+                    serde_json::to_string(&work.sources)?,
+                    pack_origin_str(&work.origin),
+                    work.created_at,
+                    work.updated_at,
+                    work.last_researched_at,
+                ],
+            )?;
+
+            tx.execute("DELETE FROM work_characters WHERE work_id = ?1", [&work.id])?;
+            {
+                let mut stmt = tx.prepare_cached(
+                    "
+                    INSERT INTO work_characters (
+                        id, work_id, source_name, arabic_name, aliases_json, gender, role,
+                        is_pinned, personality, speech_style, formality, address_rules,
+                        relationships_json, catchphrases_json, notes, origin, is_locked,
+                        created_at, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                    ",
+                )?;
+                for ch in &work.characters {
+                    stmt.execute(params![
+                        ch.id,
+                        work.id,
+                        ch.source_name,
+                        ch.arabic_name,
+                        serde_json::to_string(&ch.aliases)?,
+                        pack_gender_str(&ch.gender),
+                        pack_role_str(&ch.role),
+                        if ch.is_pinned { 1 } else { 0 },
+                        ch.personality,
+                        ch.speech_style,
+                        pack_formality_str(&ch.formality),
+                        ch.address_rules,
+                        serde_json::to_string(&ch.relationships)?,
+                        serde_json::to_string(&ch.catchphrases)?,
+                        ch.notes,
+                        pack_origin_str(&ch.origin),
+                        if ch.is_locked { 1 } else { 0 },
+                        ch.created_at,
+                        ch.updated_at,
+                    ])?;
+                }
+            }
+
+            tx.execute("DELETE FROM work_terms WHERE work_id = ?1", [&work.id])?;
+            {
+                let mut stmt = tx.prepare_cached(
+                    "
+                    INSERT INTO work_terms (
+                        id, work_id, term, target, plural_term, plural_target, category,
+                        gender, notes, forbidden_alternatives_json, origin, is_locked,
+                        created_at, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                    ",
+                )?;
+                for t in &work.terms {
+                    stmt.execute(params![
+                        t.id,
+                        work.id,
+                        t.term,
+                        t.target,
+                        t.plural_term,
+                        t.plural_target,
+                        pack_category_str(&t.category),
+                        t.gender,
+                        t.notes,
+                        serde_json::to_string(&t.forbidden_alternatives)?,
+                        pack_origin_str(&t.origin),
+                        if t.is_locked { 1 } else { 0 },
+                        t.created_at,
+                        t.updated_at,
+                    ])?;
+                }
+            }
+
+            summary.work_imported = true;
+        }
+
+        if let Some(pid) = bind_project_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let project_exists: bool = tx
+                .query_row("SELECT 1 FROM projects WHERE id = ?1", [pid], |_| Ok(()))
+                .optional()?
+                .is_some();
+
+            if project_exists {
+                if !bundle.glossary.is_empty() {
+                    let mut stmt = tx.prepare_cached(
+                        "
+                        INSERT INTO glossary (
+                            project_id, term, target, notes, gender, category, keep_original
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                        ON CONFLICT(project_id, term) DO UPDATE SET
+                            target = excluded.target,
+                            notes = excluded.notes,
+                            gender = excluded.gender,
+                            category = excluded.category,
+                            keep_original = excluded.keep_original
+                        ",
+                    )?;
+                    for g in &bundle.glossary {
+                        if g.term.trim().is_empty() {
+                            continue;
+                        }
+                        stmt.execute(params![
+                            pid,
+                            g.term,
+                            g.target,
+                            g.notes,
+                            g.gender,
+                            g.category.as_deref().unwrap_or("term"),
+                            if g.keep_original { 1 } else { 0 },
+                        ])?;
+                        summary.glossary_imported += 1;
+                    }
+                }
+
+                if let Some(ref bid) = summary.bible_id {
+                    tx.execute(
+                        "UPDATE projects SET series_bible_id = ?2, updated_at = ?3 WHERE id = ?1",
+                        params![pid, bid, now],
+                    )?;
+                }
+                summary.bound_project_id = Some(pid.to_string());
+            }
+        }
+
+        tx.commit()?;
+        Ok(summary)
     }
 
     /// Commits a batch of updated cues inside a single `BEGIN IMMEDIATE` SQLite transaction.
@@ -880,6 +1258,71 @@ fn find_matching_character_index(
             .iter()
             .any(|a| keys.contains(&a.trim().to_ascii_lowercase()))
     })
+}
+
+fn pack_media_type_str(m: &MediaWorkType) -> &'static str {
+    match m {
+        MediaWorkType::Anime => "anime",
+        MediaWorkType::Series => "series",
+        MediaWorkType::Movie => "movie",
+        MediaWorkType::Game => "game",
+        MediaWorkType::Manga => "manga",
+        MediaWorkType::Documentary => "documentary",
+        MediaWorkType::Other => "other",
+    }
+}
+
+fn pack_origin_str(o: &EntryOrigin) -> &'static str {
+    match o {
+        EntryOrigin::Internet => "internet",
+        EntryOrigin::Manual => "manual",
+        EntryOrigin::Hybrid => "hybrid",
+    }
+}
+
+fn pack_gender_str(g: &CharacterGender) -> &'static str {
+    match g {
+        CharacterGender::Male => "male",
+        CharacterGender::Female => "female",
+        CharacterGender::Neutral => "neutral",
+        CharacterGender::Unknown => "unknown",
+    }
+}
+
+fn pack_role_str(r: &CharacterRole) -> &'static str {
+    match r {
+        CharacterRole::Main => "main",
+        CharacterRole::Supporting => "supporting",
+        CharacterRole::Antagonist => "antagonist",
+        CharacterRole::Minor => "minor",
+    }
+}
+
+fn pack_formality_str(f: &SpeechFormality) -> &'static str {
+    match f {
+        SpeechFormality::Formal => "formal",
+        SpeechFormality::Royal => "royal",
+        SpeechFormality::Casual => "casual",
+        SpeechFormality::Slang => "slang",
+        SpeechFormality::Archaic => "archaic",
+        SpeechFormality::Childlike => "childlike",
+        SpeechFormality::Military => "military",
+        SpeechFormality::Stoic => "stoic",
+        SpeechFormality::Polite => "polite",
+    }
+}
+
+fn pack_category_str(c: &TermCategory) -> &'static str {
+    match c {
+        TermCategory::Term => "term",
+        TermCategory::Location => "location",
+        TermCategory::Organization => "organization",
+        TermCategory::Ability => "ability",
+        TermCategory::Title => "title",
+        TermCategory::Honorific => "honorific",
+        TermCategory::Catchphrase => "catchphrase",
+        TermCategory::Forbidden => "forbidden",
+    }
 }
 
 fn load_characters_for_bible(

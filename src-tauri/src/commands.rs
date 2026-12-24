@@ -405,6 +405,7 @@ pub async fn scan_project_qc(
     let query = subnova_server::routes::qa_sync::LintQuery {
         cps_limit: cps_limit.unwrap_or(20.0),
         cpl_limit: cpl_limit.unwrap_or(42),
+        check_diacritics: false,
     };
     let app_state = state.app_state.clone();
     subnova_server::routes::qa_sync::scan_qc_project(

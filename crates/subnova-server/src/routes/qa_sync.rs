@@ -3,12 +3,20 @@ use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
-use subnova_core::{now_unix_secs, CueDeltaPatch, TranslationConfig};
+use subnova_core::{
+    now_unix_secs, CueDeltaPatch, SceneDetectRequest, SceneDetectResponse, SnapToScenesRequest,
+    SnapToScenesResponse, TranslationConfig,
+};
+use subnova_media::scene_detect::{
+    detect_scene_cuts as run_detect_scene_cuts, DEFAULT_SCENE_THRESHOLD,
+};
+use subnova_media::MediaError;
 use subnova_subtitles::qa_linter::{
-    auto_fix_safe_issues, lint_cues, normalize_glossary_terms, scan_qc_issues,
+    auto_fix_safe_issues, lint_cues, normalize_glossary_terms, scan_qc_issues_with_options,
+    QcScanOptions,
 };
 use subnova_subtitles::sync_engine::{
-    convert_framerate, enforce_minimum_gap, linear_drift_sync, shift_time,
+    convert_framerate, enforce_minimum_gap, linear_drift_sync, shift_time, snap_to_scene_cuts,
 };
 
 #[derive(Debug, Deserialize)]
@@ -17,6 +25,8 @@ pub struct LintQuery {
     pub cps_limit: f64,
     #[serde(default = "default_cpl")]
     pub cpl_limit: usize,
+    #[serde(default)]
+    pub check_diacritics: bool,
 }
 
 fn default_cps() -> f64 {
@@ -141,7 +151,15 @@ pub async fn scan_qc_project(
         .run_blocking(move |db| db.get_project(&pid))
         .await?
         .ok_or_else(|| ApiError::not_found("Project not found"))?;
-    let issues = scan_qc_issues(&proj.cues, &proj.glossary, query.cps_limit, query.cpl_limit);
+    let issues = scan_qc_issues_with_options(
+        &proj.cues,
+        &proj.glossary,
+        query.cps_limit,
+        query.cpl_limit,
+        QcScanOptions {
+            check_diacritics: query.check_diacritics,
+        },
+    );
     let total_issues = issues.len();
     Ok(Json(serde_json::json!({
         "project_id": project_id,
@@ -354,4 +372,151 @@ pub async fn enforce_project_min_gap(
         "status": "min_gap_enforced",
         "cues": cues,
     })))
+}
+
+pub async fn detect_scene_cuts(
+    State(state): State<AppState>,
+    Json(req): Json<SceneDetectRequest>,
+) -> Result<Json<SceneDetectResponse>, ApiError> {
+    let raw_path = req.media_path.trim().to_string();
+    if raw_path.is_empty() {
+        return Err(ApiError::bad_request("media_path cannot be empty"));
+    }
+    if raw_path.starts_with("\\\\") || raw_path.starts_with("//") {
+        return Err(ApiError::bad_request("UNC network paths are not allowed"));
+    }
+
+    let task_id = req
+        .task_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let token = if let Some(ref tid) = task_id {
+        Some(state.task_registry.register(tid).await)
+    } else {
+        None
+    };
+
+    let media_path = std::path::PathBuf::from(&raw_path);
+    let scenes_dir = state.config.scenes_dir();
+    let threshold = req.threshold.unwrap_or(DEFAULT_SCENE_THRESHOLD);
+    let ws_mgr = state.ws_manager.clone();
+    let progress_task_id = task_id.clone();
+    let progress_media_path = raw_path.clone();
+
+    let result = run_detect_scene_cuts(
+        &media_path,
+        &scenes_dir,
+        &state.ffprobe,
+        threshold,
+        token,
+        |pct| {
+            ws_mgr.broadcast(
+                "scene_detect_progress",
+                &serde_json::json!({
+                    "task_id": progress_task_id,
+                    "media_path": progress_media_path,
+                    "progress": pct,
+                }),
+            );
+        },
+    )
+    .await;
+
+    if let Some(ref tid) = task_id {
+        state.task_registry.remove(tid).await;
+    }
+
+    let resp = result.map_err(|err| match err {
+        MediaError::Cancelled => ApiError::cancelled("Scene detection cancelled"),
+        MediaError::InvalidInput(m) => ApiError::bad_request(m),
+        MediaError::BitmapSubtitleUnsupported(c) => {
+            ApiError::bad_request(format!("Bitmap subtitle codec is not supported: {c}"))
+        }
+        MediaError::BinaryNotFound(b) => {
+            ApiError::internal(format!("Required binary not found on PATH: {b}"))
+        }
+        MediaError::Timeout(s) => ApiError::internal(format!("Scene detection timed out ({s}s)")),
+        MediaError::ProcessFailed(m) | MediaError::ParseError(m) => ApiError::internal(m),
+        MediaError::Io(e) => ApiError::internal(e.to_string()),
+    })?;
+
+    Ok(Json(resp))
+}
+
+pub async fn snap_project_to_scenes(
+    State(state): State<AppState>,
+    Json(req): Json<SnapToScenesRequest>,
+) -> Result<Json<SnapToScenesResponse>, ApiError> {
+    let pid = req.project_id.clone();
+    let cuts_ms = req.cuts_ms;
+    let max_snap_ms = req.max_snap_ms;
+    let lead_in_ms = req.lead_in_ms;
+    let lead_out_ms = req.lead_out_ms;
+    let respect_locked = req.respect_locked;
+
+    let (snapped_cues, cues, patches) = state
+        .db
+        .run_blocking(move |db| {
+            let Some(mut proj) = db.get_project(&pid)? else {
+                return Ok(None);
+            };
+            let _ = db.create_project_snapshot(&pid, "Before scene-cut snap", "scene_snap", "");
+
+            let before: std::collections::HashMap<i64, (i64, i64)> = proj
+                .cues
+                .iter()
+                .map(|c| (c.id, (c.start_ms, c.end_ms)))
+                .collect();
+
+            let snapped_cues = snap_to_scene_cuts(
+                &mut proj.cues,
+                &cuts_ms,
+                max_snap_ms,
+                lead_in_ms,
+                lead_out_ms,
+                respect_locked,
+            );
+
+            let updated_cues: Vec<subnova_core::SubtitleCue> = proj
+                .cues
+                .iter()
+                .filter(|c| before.get(&c.id) != Some(&(c.start_ms, c.end_ms)))
+                .cloned()
+                .collect();
+
+            if !updated_cues.is_empty() {
+                db.update_cues_immediate(&pid, &updated_cues)?;
+            }
+
+            let patches: Vec<CueDeltaPatch> = updated_cues
+                .into_iter()
+                .map(|c| CueDeltaPatch {
+                    cue_id: c.id,
+                    start_ms: Some(c.start_ms),
+                    end_ms: Some(c.end_ms),
+                    text: None,
+                    translated_text: None,
+                    speaker: None,
+                    review_status: None,
+                })
+                .collect();
+
+            Ok(Some((snapped_cues, proj.cues, patches)))
+        })
+        .await?
+        .ok_or_else(|| ApiError::not_found("Project not found"))?;
+
+    if !patches.is_empty() {
+        state
+            .ws_manager
+            .broadcast_cue_delta(&req.project_id, "scene_snap", patches);
+    }
+
+    Ok(Json(SnapToScenesResponse {
+        status: "snapped".to_string(),
+        snapped_cues,
+        cues,
+    }))
 }

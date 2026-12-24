@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookMarked,
   Sparkles,
@@ -11,6 +11,9 @@ import {
   Users,
   BookOpen,
   Trash2,
+  Download,
+  Upload,
+  Loader2,
 } from 'lucide-react';
 import { useWorksStore } from '../../store/worksStore';
 import { useProjectStore } from '../../store/projectStore';
@@ -34,6 +37,93 @@ export const WorksArchivePanel: React.FC = () => {
   const requestConfirm = useToastStore((s) => s.requestConfirm);
   const t = useI18nStore((s) => s.t);
   const [isSyncingBible, setIsSyncingBible] = useState(false);
+  const [isExportingPack, setIsExportingPack] = useState(false);
+  const [isImportingPack, setIsImportingPack] = useState(false);
+  const packInputRef = useRef<HTMLInputElement>(null);
+
+  const handleExportPack = async () => {
+    if (isExportingPack) return;
+    setIsExportingPack(true);
+    try {
+      let bibleId = currentProject?.series_bible_id || null;
+      let exportName = linkedWork?.canonical_title || currentProject?.name || 'subnova-pack';
+
+      if (!bibleId) {
+        const { bibles } = await api.listSeriesBibles();
+        const workCanonical = linkedWork?.canonical_title?.trim().toLowerCase();
+        const workArabic = linkedWork?.arabic_title?.trim().toLowerCase();
+        const projName = currentProject?.name?.trim().toLowerCase();
+        const matched = bibles.find((b) => {
+          const bt = b.title.trim().toLowerCase();
+          const ba = b.arabic_title.trim().toLowerCase();
+          return (
+            (workCanonical && bt === workCanonical) ||
+            (workArabic && ba && ba === workArabic) ||
+            (projName && (bt === projName || (ba && ba === projName)))
+          );
+        });
+        if (matched) {
+          bibleId = matched.id;
+          exportName = matched.title || exportName;
+        }
+      }
+
+      if (!bibleId) {
+        addToast('info', t('packNoBibleHint'));
+        return;
+      }
+
+      const blob = await api.exportSubnovaPackBlob(
+        bibleId,
+        currentProject?.id ?? null,
+        linkedWork?.id ?? null
+      );
+      const safeName =
+        exportName
+          .replace(/[^a-zA-Z0-9\u0600-\u06FF._-]+/g, '_')
+          .replace(/^_+|_+$/g, '') || 'subnova-pack';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeName}.subnova-pack`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      addToast('success', t('packExportSuccess'));
+    } catch (err: any) {
+      addToast('error', err?.message || t('taskFailed'));
+    } finally {
+      setIsExportingPack(false);
+    }
+  };
+
+  const handleImportPackChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || isImportingPack) return;
+    setIsImportingPack(true);
+    try {
+      const res = await api.importSubnovaPack(file, currentProject?.id ?? null);
+      await fetchWorks().catch(() => {});
+      if (res.bound_project_id && currentProject && res.bound_project_id === currentProject.id) {
+        const refreshed = await api.getProject(currentProject.id);
+        useProjectStore.getState().syncProjectFromServer(refreshed);
+      }
+      addToast(
+        'success',
+        t('packImportSuccess', {
+          chars: res.characters_imported,
+          glossary: res.glossary_imported,
+          tm: res.series_tm_imported,
+        })
+      );
+    } catch (err: any) {
+      addToast('error', err?.message || t('taskFailed'));
+    } finally {
+      setIsImportingPack(false);
+    }
+  };
 
   const mediaTypeLabel = (type: string) => {
     switch (type) {
@@ -131,6 +221,43 @@ export const WorksArchivePanel: React.FC = () => {
           <Maximize2 className="w-3 h-3" />
           <span>{t('worksStudioBtn')}</span>
         </button>
+      </div>
+
+      {/* .subnova-pack Export & Import Controls */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={handleExportPack}
+          disabled={isExportingPack}
+          className="py-1.5 px-2 rounded-md bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium text-[11px] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+        >
+          {isExportingPack ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+          ) : (
+            <Download className="w-3.5 h-3.5 text-indigo-400" />
+          )}
+          <span>{t('packExportBtn')}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => packInputRef.current?.click()}
+          disabled={isImportingPack}
+          className="py-1.5 px-2 rounded-md bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium text-[11px] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+        >
+          {isImportingPack ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+          ) : (
+            <Upload className="w-3.5 h-3.5 text-emerald-400" />
+          )}
+          <span>{t('packImportBtn')}</span>
+        </button>
+        <input
+          ref={packInputRef}
+          type="file"
+          accept=".subnova-pack,.zip"
+          onChange={handleImportPackChange}
+          className="hidden"
+        />
       </div>
 
       {/* Linked Work Card */}

@@ -6,6 +6,7 @@ pub mod desktop_prefs;
 pub mod diagnostics;
 pub mod fs_atomic;
 pub mod models;
+pub mod pack;
 pub mod path_utils;
 pub mod presets;
 pub mod security;
@@ -21,6 +22,7 @@ pub use desktop_prefs::{
 };
 pub use fs_atomic::{atomic_replace_file, atomic_write_bytes};
 pub use models::*;
+pub use pack::*;
 pub use path_utils::*;
 pub use presets::*;
 pub use security::*;
