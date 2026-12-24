@@ -62,7 +62,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDczODY4NUMwRTA0NTQzNUUKUldSZVEwWGd3SVdHYzMvV0xmQUpmV2pXc1R0ZGpEQVp1TDl4eXo0U0VPeXFJZDUwOWlIY1FpNkMK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE2RUQwMUY3MTI3NEQyNzYKUldSMjBuUVM5d0h0RnFydTVuSXdySWxMVVd5QktjSU04MU9GQWh0aThVMlJqYWpxekdlaXY4dFoK",
       "endpoints": [
         "https://github.com/hat-li0/SubNovaStudio/releases/latest/download/latest.json"
       ]
