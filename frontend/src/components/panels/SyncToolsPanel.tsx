@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useProjectStore } from '../../store/projectStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useTaskStore, createTaskId } from '../../store/taskStore';
+import { useToastStore } from '../../store/toastStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { api } from '../../services/api';
-import { Sliders, FastForward, Clock, Minimize2, Search, Replace, CheckCircle, AlertCircle, Crosshair, Scissors, Magnet, Loader2 } from 'lucide-react';
+import { AudioAutoSyncResponse } from '../../core/types';
+import { Sliders, FastForward, Clock, Minimize2, Search, Replace, CheckCircle, AlertCircle, Crosshair, Scissors, Magnet, Loader2, Wand2 } from 'lucide-react';
 
 export const SyncToolsPanel: React.FC = () => {
   const currentProject = useProjectStore((s) => s.currentProject);
@@ -25,6 +27,15 @@ export const SyncToolsPanel: React.FC = () => {
 
   const mediaPath = currentProject?.media_path ?? null;
   const activeSceneCuts = mediaPath && sceneCutsMediaPath === mediaPath ? sceneCutsMs : [];
+
+  // Audio Auto-Sync state
+  const [allowDrift, setAllowDrift] = useState<boolean>(true);
+  const [isAutoSyncRunning, setIsAutoSyncRunning] = useState<boolean>(false);
+  const [audioSyncResult, setAudioSyncResult] = useState<AudioAutoSyncResponse | null>(null);
+
+  useEffect(() => {
+    setAudioSyncResult(null);
+  }, [currentProject?.id, mediaPath]);
 
   // Shift state
   const [shiftMs, setShiftMs] = useState<number>(500);
@@ -214,6 +225,36 @@ export const SyncToolsPanel: React.FC = () => {
     }
   };
 
+  const handleAudioAutoSync = async (dryRun: boolean) => {
+    if (!currentProject || !mediaPath || isAutoSyncRunning || isApplying) return;
+    setIsAutoSyncRunning(true);
+    try {
+      await useProjectStore.getState().flushPendingSave();
+      if (!dryRun) {
+        useHistoryStore.getState().pushState(useProjectStore.getState().cues);
+      }
+      const res = await api.audioAutoSync({
+        project_id: currentProject.id,
+        media_path: mediaPath,
+        allow_drift: allowDrift,
+        dry_run: dryRun,
+      });
+      setAudioSyncResult(res);
+      if (!dryRun) {
+        if (Array.isArray(res.cues) && res.cues.length > 0) {
+          setCues(res.cues, false);
+        }
+        const msg = t('audioSyncAppliedToast', { count: res.updated_cues });
+        showStatus(msg);
+        useToastStore.getState().addToast('success', msg);
+      }
+    } catch (e: any) {
+      showStatus(e?.message || t('taskFailed'), true);
+    } finally {
+      setIsAutoSyncRunning(false);
+    }
+  };
+
   const handleFindReplace = () => {
     if (!findRegex) return;
     try {
@@ -246,6 +287,93 @@ export const SyncToolsPanel: React.FC = () => {
           <span>{statusMsg.text}</span>
         </div>
       )}
+
+      {/* 0. Audio Auto-Sync */}
+      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-slate-300 flex items-center gap-1.5">
+            <Wand2 className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{t('audioSyncTitle')}</span>
+          </span>
+          {audioSyncResult && (() => {
+            const confPct =
+              audioSyncResult.confidence <= 1
+                ? Math.round(audioSyncResult.confidence * 100)
+                : Math.round(audioSyncResult.confidence);
+            const badgeCls =
+              confPct >= 70
+                ? 'bg-emerald-950/70 border-emerald-700/50 text-emerald-300'
+                : confPct >= 40
+                ? 'bg-amber-950/70 border-amber-700/50 text-amber-300'
+                : 'bg-rose-950/70 border-rose-700/50 text-rose-300';
+            return (
+              <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold tabular-nums ${badgeCls}`}>
+                {t('audioSyncConfidenceLabel')}: {confPct}%
+              </span>
+            );
+          })()}
+        </div>
+
+        {!mediaPath ? (
+          <p className="text-[11px] text-slate-500">{t('audioSyncNoMedia')}</p>
+        ) : (
+          <>
+            <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowDrift}
+                onChange={(e) => setAllowDrift(e.target.checked)}
+                disabled={isAutoSyncRunning}
+                className="rounded border-obsidian-border bg-obsidian-hover accent-emerald-500 cursor-pointer"
+              />
+              <span>{t('audioSyncAllowDrift')}</span>
+            </label>
+
+            {audioSyncResult && (
+              <div className="grid grid-cols-2 gap-2 p-2 rounded bg-obsidian-card border border-obsidian-border text-[11px]">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[10px] text-slate-500">{t('audioSyncOffsetLabel')}</span>
+                  <span className="font-mono text-slate-100 tabular-nums ltr-isolated text-start">
+                    {audioSyncResult.offset_ms >= 0 ? '+' : ''}
+                    {Math.round(audioSyncResult.offset_ms)} ms
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[10px] text-slate-500">{t('audioSyncDriftLabel')}</span>
+                  <span className="font-mono text-slate-100 tabular-nums ltr-isolated text-start">
+                    {audioSyncResult.drift_scale.toFixed(5)}x
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleAudioAutoSync(true)}
+                disabled={isAutoSyncRunning || isApplying || !currentProject}
+                className="py-1.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium transition-colors text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
+              >
+                {isAutoSyncRunning && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isAutoSyncRunning ? t('audioSyncRunning') : t('audioSyncPreviewBtn')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAudioAutoSync(false)}
+                disabled={isAutoSyncRunning || isApplying || !currentProject}
+                className="py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition-colors text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
+              >
+                {isAutoSyncRunning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Wand2 className="w-3.5 h-3.5" />
+                )}
+                <span>{t('audioSyncApplyBtn')}</span>
+              </button>
+            </div>
+          </>
+        )}
+      </div>
 
       {/* 1. Global Time Shift */}
       <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">

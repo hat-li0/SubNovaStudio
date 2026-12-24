@@ -9,8 +9,107 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+use subnova_core::GpuEncoderCapabilities;
 use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
+
+static GPU_ENCODERS_CACHE: OnceCell<GpuEncoderCapabilities> = OnceCell::const_new();
+
+const HARDWARE_ENCODER_PRIORITY: &[&str] = &["h264_nvenc", "h264_amf", "h264_qsv"];
+
+pub fn parse_gpu_encoders_output(output: &str) -> GpuEncoderCapabilities {
+    let mut available: Vec<String> = Vec::new();
+    for &candidate in HARDWARE_ENCODER_PRIORITY {
+        let found = output.lines().any(|line| {
+            line.split_whitespace().any(|tok| tok == candidate)
+        });
+        if found {
+            available.push(candidate.to_string());
+        }
+    }
+    available.push("libx264".to_string());
+    let recommended = available
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "libx264".to_string());
+    GpuEncoderCapabilities {
+        available,
+        recommended,
+    }
+}
+
+pub async fn probe_gpu_encoders() -> GpuEncoderCapabilities {
+    GPU_ENCODERS_CACHE
+        .get_or_init(|| async {
+            let ffmpeg_bin = find_binary("ffmpeg");
+            let mut cmd = tokio::process::Command::new(&ffmpeg_bin);
+            cmd.args(["-hide_banner", "-encoders"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            apply_no_window(&mut cmd);
+
+            let res = tokio::time::timeout(Duration::from_secs(10), cmd.output()).await;
+            match res {
+                Ok(Ok(out)) if out.status.success() => {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    parse_gpu_encoders_output(&stdout)
+                }
+                _ => GpuEncoderCapabilities {
+                    available: vec!["libx264".to_string()],
+                    recommended: "libx264".to_string(),
+                },
+            }
+        })
+        .await
+        .clone()
+}
+
+pub fn build_hard_burn_encoder_args(encoder: &str, preset: &str, crf: u8) -> Vec<String> {
+    let enc = encoder.trim().to_ascii_lowercase();
+    match enc.as_str() {
+        "h264_nvenc" => vec![
+            "-c:v".to_string(),
+            "h264_nvenc".to_string(),
+            "-preset".to_string(),
+            "p4".to_string(),
+            "-rc".to_string(),
+            "vbr".to_string(),
+            "-cq".to_string(),
+            crf.to_string(),
+            "-b:v".to_string(),
+            "0".to_string(),
+        ],
+        "h264_amf" => vec![
+            "-c:v".to_string(),
+            "h264_amf".to_string(),
+            "-quality".to_string(),
+            "balanced".to_string(),
+            "-rc".to_string(),
+            "cqp".to_string(),
+            "-qp_i".to_string(),
+            crf.to_string(),
+            "-qp_p".to_string(),
+            crf.to_string(),
+        ],
+        "h264_qsv" => vec![
+            "-c:v".to_string(),
+            "h264_qsv".to_string(),
+            "-preset".to_string(),
+            "medium".to_string(),
+            "-global_quality".to_string(),
+            crf.to_string(),
+        ],
+        _ => vec![
+            "-c:v".to_string(),
+            "libx264".to_string(),
+            "-preset".to_string(),
+            preset.to_string(),
+            "-crf".to_string(),
+            crf.to_string(),
+        ],
+    }
+}
 
 pub fn escape_ffmpeg_filter_path(path: &Path) -> String {
     let forward = path.to_string_lossy().replace('\\', "/");
@@ -71,6 +170,34 @@ pub async fn soft_mux(
     target_format: &str,
     language: &str,
     track_title: &str,
+    duration_sec: f64,
+    cancel: Option<CancellationToken>,
+    on_progress: impl FnMut(u8),
+) -> MediaResult<PathBuf> {
+    soft_mux_with_fonts(
+        video_path,
+        subtitle_path,
+        desired_output,
+        target_format,
+        language,
+        track_title,
+        &[],
+        duration_sec,
+        cancel,
+        on_progress,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn soft_mux_with_fonts(
+    video_path: &Path,
+    subtitle_path: &Path,
+    desired_output: &Path,
+    target_format: &str,
+    language: &str,
+    track_title: &str,
+    font_attachments: &[(&Path, &str, &str)],
     duration_sec: f64,
     cancel: Option<CancellationToken>,
     mut on_progress: impl FnMut(u8),
@@ -140,6 +267,27 @@ pub async fn soft_mux(
         format!("language={language}"),
         "-metadata:s:s:0".to_string(),
         format!("title={track_title}"),
+    ]);
+
+    if fmt_lower != "mp4" {
+        let mut attach_idx = 0usize;
+        for (font_path, mime_type, filename) in font_attachments {
+            if !font_path.is_file() {
+                continue;
+            }
+            args.extend([
+                "-attach".to_string(),
+                font_path.to_string_lossy().to_string(),
+                format!("-metadata:s:t:{attach_idx}"),
+                format!("mimetype={mime_type}"),
+                format!("-metadata:s:t:{attach_idx}"),
+                format!("filename={filename}"),
+            ]);
+            attach_idx += 1;
+        }
+    }
+
+    args.extend([
         "-progress".to_string(),
         "pipe:1".to_string(),
         "-nostats".to_string(),
@@ -233,8 +381,35 @@ pub async fn hard_burn(
     crf: u8,
     duration_sec: f64,
     cancel: Option<CancellationToken>,
-    mut on_progress: impl FnMut(u8),
+    on_progress: impl FnMut(u8),
 ) -> MediaResult<PathBuf> {
+    let (path, _encoder) = hard_burn_with_encoder(
+        video_path,
+        subtitle_path,
+        desired_output,
+        preset,
+        crf,
+        Some("libx264"),
+        duration_sec,
+        cancel,
+        on_progress,
+    )
+    .await?;
+    Ok(path)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn hard_burn_with_encoder(
+    video_path: &Path,
+    subtitle_path: &Path,
+    desired_output: &Path,
+    preset: &str,
+    crf: u8,
+    preferred_encoder: Option<&str>,
+    duration_sec: f64,
+    cancel: Option<CancellationToken>,
+    mut on_progress: impl FnMut(u8),
+) -> MediaResult<(PathBuf, String)> {
     if cancel.as_ref().map(|c| c.is_cancelled()).unwrap_or(false) {
         return Err(MediaError::Cancelled);
     }
@@ -255,25 +430,82 @@ pub async fn hard_burn(
     if let Some(parent) = safe_output.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp_output = atomic_temp_sibling(&safe_output);
+
+    let chosen_encoder = match preferred_encoder
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+    {
+        Some(enc) => enc.to_ascii_lowercase(),
+        None => probe_gpu_encoders().await.recommended,
+    };
+
+    let first_attempt = run_hard_burn_attempt(
+        video_path,
+        subtitle_path,
+        &safe_output,
+        &chosen_encoder,
+        preset,
+        crf,
+        duration_sec,
+        cancel.as_ref(),
+        &mut on_progress,
+    )
+    .await;
+
+    match first_attempt {
+        Ok(()) => Ok((safe_output, chosen_encoder)),
+        Err(MediaError::ProcessFailed(msg)) if chosen_encoder != "libx264" => {
+            tracing::warn!(
+                encoder = %chosen_encoder,
+                error = %msg,
+                "Hardware encoder failed during hard-burn; retrying with libx264"
+            );
+            run_hard_burn_attempt(
+                video_path,
+                subtitle_path,
+                &safe_output,
+                "libx264",
+                preset,
+                crf,
+                duration_sec,
+                cancel.as_ref(),
+                &mut on_progress,
+            )
+            .await?;
+            Ok((safe_output, "libx264".to_string()))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_hard_burn_attempt(
+    video_path: &Path,
+    subtitle_path: &Path,
+    safe_output: &Path,
+    encoder: &str,
+    preset: &str,
+    crf: u8,
+    duration_sec: f64,
+    cancel: Option<&CancellationToken>,
+    on_progress: &mut impl FnMut(u8),
+) -> MediaResult<()> {
+    let tmp_output = atomic_temp_sibling(safe_output);
 
     let escaped_sub = escape_ffmpeg_filter_path(subtitle_path);
-    let args = vec![
+    let mut args = vec![
         "-y".to_string(),
         "-i".to_string(),
         video_path.to_string_lossy().to_string(),
         "-vf".to_string(),
         format!("subtitles=filename='{escaped_sub}'"),
-        "-c:v".to_string(),
-        "libx264".to_string(),
-        "-preset".to_string(),
-        preset.to_string(),
-        "-crf".to_string(),
-        crf.to_string(),
+    ];
+    args.extend(build_hard_burn_encoder_args(encoder, preset, crf));
+    args.extend([
         "-c:a".to_string(),
         "copy".to_string(),
         tmp_output.to_string_lossy().to_string(),
-    ];
+    ]);
 
     let ffmpeg_bin = find_binary("ffmpeg");
     let mut cmd = tokio::process::Command::new(&ffmpeg_bin);
@@ -318,7 +550,7 @@ pub async fn hard_burn(
 
     let status = tokio::select! {
         _ = async {
-            if let Some(ref tok) = cancel {
+            if let Some(tok) = cancel {
                 tok.cancelled().await;
             } else {
                 std::future::pending::<()>().await;
@@ -344,13 +576,13 @@ pub async fn hard_burn(
         let _ = fs::remove_file(&tmp_output);
         let msg = last_err_lines.join("\n");
         return Err(MediaError::ProcessFailed(if msg.trim().is_empty() {
-            format!("ffmpeg hard-burn exited with status {status}")
+            format!("ffmpeg hard-burn ({encoder}) exited with status {status}")
         } else {
             msg
         }));
     }
 
-    commit_temp_file(&tmp_output, &safe_output)?;
+    commit_temp_file(&tmp_output, safe_output)?;
     on_progress(100);
-    Ok(safe_output)
+    Ok(())
 }

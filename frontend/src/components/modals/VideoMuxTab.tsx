@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { api, ApiError } from '../../services/api';
+import { GpuEncoderCapabilities } from '../../core/types';
 import { runVideoMuxTask } from '../../services/mediaTasks';
 import { formatUserError } from '../../core/errorFormatter';
 import { useProjectStore } from '../../store/projectStore';
@@ -21,6 +22,7 @@ import {
   AlertCircle,
   XCircle,
   Type,
+  Cpu,
 } from 'lucide-react';
 
 const MUX_PREFS_KEY = 'subnova_mux_prefs_v2';
@@ -68,6 +70,15 @@ export const VideoMuxTab: React.FC<Props> = ({
   const setArabicFont = usePlayerStore((s) => s.setArabicFont);
   const [muxType, setMuxType] = useState<'soft' | 'hard'>(initialPrefs.muxType || 'soft');
   const [localContainer, setLocalContainer] = useState<string>(initialPrefs.targetContainer || 'mkv');
+  const [gpuEncoder, setGpuEncoder] = useState<string>(initialPrefs.gpuEncoder || 'auto');
+  const [embedSubsetFonts, setEmbedSubsetFonts] = useState<boolean>(
+    typeof initialPrefs.embedSubsetFonts === 'boolean' ? initialPrefs.embedSubsetFonts : true
+  );
+  const [gpuCaps, setGpuCaps] = useState<GpuEncoderCapabilities>({
+    available: ['libx264'],
+    recommended: 'libx264',
+  });
+  const [embeddedFontsCount, setEmbeddedFontsCount] = useState<number | null>(null);
   const [isMuxing, setIsMuxing] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [muxProgress, setMuxProgress] = useState<{ percent: number; message: string } | null>(null);
@@ -84,8 +95,30 @@ export const VideoMuxTab: React.FC<Props> = ({
   const activeContainer = propTargetContainer ?? localContainer;
 
   useEffect(() => {
-    saveMuxPrefs({ muxType, targetContainer: activeContainer });
-  }, [muxType, activeContainer]);
+    saveMuxPrefs({ muxType, targetContainer: activeContainer, gpuEncoder, embedSubsetFonts });
+  }, [muxType, activeContainer, gpuEncoder, embedSubsetFonts]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getGpuEncoders()
+      .then((caps) => {
+        if (!active || !caps) return;
+        const available =
+          Array.isArray(caps.available) && caps.available.length > 0 ? caps.available : ['libx264'];
+        setGpuCaps({
+          available,
+          recommended: caps.recommended || available[0] || 'libx264',
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setGpuCaps({ available: ['libx264'], recommended: 'libx264' });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const onMuxProgress = (ev: Event) => {
@@ -152,6 +185,7 @@ export const VideoMuxTab: React.FC<Props> = ({
     });
     onBusyChange?.(true);
     setMuxSuccessPath(null);
+    setEmbeddedFontsCount(null);
     setErrorMessage(null);
 
     // Enforce safe non-colliding output filename with matching target container extension
@@ -161,6 +195,9 @@ export const VideoMuxTab: React.FC<Props> = ({
     if (safeName.toLowerCase() === mediaName.toLowerCase()) {
       safeName = `${stem}_subtitled.${activeContainer}`;
     }
+
+    const resolvedGpuEncoder = muxType === 'hard' && gpuEncoder !== 'auto' ? gpuEncoder : undefined;
+    const resolvedEmbedSubsetFonts = muxType === 'soft' && activeContainer === 'mkv' ? embedSubsetFonts : undefined;
 
     try {
       const res = await runVideoMuxTask({
@@ -173,8 +210,11 @@ export const VideoMuxTab: React.FC<Props> = ({
         fontName: arabicFont,
         fontSize: DEFAULT_SUBTITLE_EXPORT_FONT_SIZE,
         preserveSourceStyle: true,
+        gpuEncoder: resolvedGpuEncoder,
+        embedSubsetFonts: resolvedEmbedSubsetFonts,
       });
       syncLegacySourceDir(res.directory, res.source_dir);
+      setEmbeddedFontsCount(typeof res.embedded_fonts === 'number' ? res.embedded_fonts : null);
       notifyMuxSuccess(res.output_path);
     } catch (e: any) {
       if (
@@ -203,8 +243,11 @@ export const VideoMuxTab: React.FC<Props> = ({
               fontName: arabicFont,
               fontSize: DEFAULT_SUBTITLE_EXPORT_FONT_SIZE,
               preserveSourceStyle: true,
+              gpuEncoder: resolvedGpuEncoder,
+              embedSubsetFonts: resolvedEmbedSubsetFonts,
             });
             syncLegacySourceDir(retryRes.directory, retryRes.source_dir);
+            setEmbeddedFontsCount(typeof retryRes.embedded_fonts === 'number' ? retryRes.embedded_fonts : null);
             notifyMuxSuccess(retryRes.output_path);
           }
         } catch (retryErr: any) {
@@ -303,6 +346,56 @@ export const VideoMuxTab: React.FC<Props> = ({
         </select>
       </div>
 
+      {/* GPU Hardware Encoder Selector (Hardsub only) */}
+      {muxType === 'hard' && (
+        <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="mux-gpu-encoder" className="text-[11px] font-medium text-slate-300 flex items-center gap-1.5">
+              <Cpu className="w-3.5 h-3.5 text-indigo-400" />
+              <span>{t('muxGpuEncoderLabel')}</span>
+            </label>
+            <span className="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-500/40 text-indigo-200 text-[10px] font-mono ltr-isolated">
+              {gpuCaps.recommended}
+            </span>
+          </div>
+          <select
+            id="mux-gpu-encoder"
+            value={gpuEncoder}
+            onChange={(e) => setGpuEncoder(e.target.value)}
+            disabled={isMuxing}
+            className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 text-xs outline-none ltr-isolated"
+          >
+            <option value="auto">
+              {t('muxEncoderAuto')} — {gpuCaps.recommended}
+            </option>
+            {gpuCaps.available.map((enc) => (
+              <option key={enc} value={enc}>
+                {enc}
+                {enc === gpuCaps.recommended ? ` (${t('muxEncoderAuto')})` : ''}
+              </option>
+            ))}
+          </select>
+          <p className="text-[10px] text-slate-500">{t('muxEncoderCpuFallback')}</p>
+        </div>
+      )}
+
+      {/* Embed & Subset ASS Fonts Toggle (Soft MKV only) */}
+      {muxType === 'soft' && activeContainer === 'mkv' && (
+        <label className="bg-obsidian-canvas px-3 py-2.5 rounded-md border border-obsidian-border flex items-start gap-2.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={embedSubsetFonts}
+            onChange={(e) => setEmbedSubsetFonts(e.target.checked)}
+            disabled={isMuxing}
+            className="mt-0.5 rounded border-obsidian-border bg-obsidian-hover accent-indigo-500 cursor-pointer"
+          />
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="text-xs font-medium text-slate-200">{t('muxEmbedFontsLabel')}</span>
+            <span className="text-[10px] text-slate-500">{t('muxEmbedFontsHint')}</span>
+          </div>
+        </label>
+      )}
+
       {/* Subtitle Font for Video Mux/Burn */}
       <div className="flex items-center justify-between gap-2 bg-obsidian-canvas px-3 py-2 rounded-md border border-obsidian-border">
         <div className="flex flex-col min-w-0">
@@ -323,9 +416,14 @@ export const VideoMuxTab: React.FC<Props> = ({
 
       {muxSuccessPath && (
         <div className="p-2.5 rounded bg-emerald-950/60 border border-emerald-800/40 text-emerald-300 text-[11px] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 truncate">
+          <div className="flex items-center gap-1.5 min-w-0">
             <Check className="w-4 h-4 text-emerald-400 shrink-0" />
             <span className="truncate">Saved to: {muxSuccessPath}</span>
+            {embeddedFontsCount !== null && embeddedFontsCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-emerald-900/70 border border-emerald-700/50 text-emerald-200 text-[10px] shrink-0">
+                {t('muxFontsEmbeddedBadge', { count: embeddedFontsCount })}
+              </span>
+            )}
           </div>
           <button
             onClick={() => handleOpenFolder(muxSuccessPath)}

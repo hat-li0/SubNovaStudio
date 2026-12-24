@@ -3,6 +3,7 @@
 pub mod recognizer;
 pub mod research_service;
 pub mod sources;
+pub mod subtitle_fetcher;
 
 pub mod context_compiler {
     pub use subnova_core::work_context_compiler::*;

@@ -474,7 +474,9 @@ export async function runVideoMuxTask(params: {
   fontName?: string;
   fontSize?: number;
   preserveSourceStyle?: boolean;
-}): Promise<{ output_path: string; directory: string; source_dir?: string | null }> {
+  gpuEncoder?: string;
+  embedSubsetFonts?: boolean;
+}): Promise<{ output_path: string; directory: string; source_dir?: string | null; encoder_used?: string; embedded_fonts?: number }> {
   const {
     projectId,
     mediaPath,
@@ -486,6 +488,8 @@ export async function runVideoMuxTask(params: {
     fontName,
     fontSize,
     preserveSourceStyle,
+    gpuEncoder,
+    embedSubsetFonts,
   } = params;
   const filename = customFilename || mediaPath.split(/[\\/]/).pop() || mediaPath;
   const taskId = createTaskId('mux');
@@ -517,7 +521,9 @@ export async function runVideoMuxTask(params: {
       taskId,
       fontName,
       fontSize,
-      preserveSourceStyle
+      preserveSourceStyle,
+      gpuEncoder,
+      embedSubsetFonts
     );
     useTaskStore.getState().completeTask(taskId, translate('mediaMuxDone'), 2200);
     return res;

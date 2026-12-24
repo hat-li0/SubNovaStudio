@@ -649,3 +649,66 @@ export interface SubnovaPackImportSummary {
   work_imported: boolean;
   bound_project_id?: string | null;
 }
+
+export interface AudioAutoSyncRequest {
+  project_id: string;
+  media_path?: string | null;
+  max_offset_ms?: number;
+  allow_drift?: boolean;
+  dry_run?: boolean;
+  task_id?: string;
+}
+
+export interface AudioAutoSyncResponse {
+  offset_ms: number;
+  drift_scale: number;
+  confidence: number;
+  applied: boolean;
+  updated_cues: number;
+  cues: SubtitleCue[];
+}
+
+export interface GpuEncoderCapabilities {
+  available: string[];
+  recommended: string;
+}
+
+export interface SubtitleFetchSearchRequest {
+  media_path?: string | null;
+  query?: string | null;
+  language?: string | null;
+  api_key?: string | null;
+}
+
+export interface SubtitleFetchCandidate {
+  file_id: string;
+  title: string;
+  language: string;
+  format: string;
+  matched_by_hash: boolean;
+  download_count: number;
+  fps?: number | null;
+}
+
+export interface SubtitleFetchSearchResponse {
+  movie_hash?: string | null;
+  file_size?: number | null;
+  candidates: SubtitleFetchCandidate[];
+  api_key_configured: boolean;
+  offline_fallback: boolean;
+  message?: string | null;
+}
+
+export interface SubtitleFetchDownloadRequest {
+  project_id?: string | null;
+  file_id: string;
+  save_dir?: string | null;
+  filename?: string | null;
+  api_key?: string | null;
+}
+
+export interface SubtitleFetchDownloadResponse {
+  saved_path?: string | null;
+  imported_cues: number;
+  format: string;
+}

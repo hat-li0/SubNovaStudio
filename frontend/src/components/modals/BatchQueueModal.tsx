@@ -6,7 +6,8 @@ import { useWorksStore } from '../../store/worksStore';
 import { useToastStore } from '../../store/toastStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { api } from '../../services/api';
-import { SeriesBible } from '../../core/types';
+import { SeriesBible, SubtitleFetchSearchResponse } from '../../core/types';
+import { ScannedFileItem } from '../../core/batchTypes';
 import { formatUserError } from '../../core/errorFormatter';
 import { openLocalPathFlow } from '../../services/mediaTasks';
 import { BatchEpisodeRow } from './BatchEpisodeRow';
@@ -25,6 +26,9 @@ import {
   History,
   Trash2,
   ExternalLink,
+  Download,
+  Subtitles,
+  Hash,
 } from 'lucide-react';
 
 export const BatchQueueModal: React.FC = () => {
@@ -103,12 +107,22 @@ export const BatchQueueModal: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'queue' | 'history'>('queue');
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [seriesBibles, setSeriesBibles] = useState<SeriesBible[]>([]);
+  const [subFetchTarget, setSubFetchTarget] = useState<ScannedFileItem | null>(null);
+  const [subFetchResult, setSubFetchResult] = useState<SubtitleFetchSearchResponse | null>(null);
+  const [isSearchingSubs, setIsSearchingSubs] = useState(false);
+  const [subFetchError, setSubFetchError] = useState<string | null>(null);
+  const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
   const works = useWorksStore((s) => s.works);
   const fetchWorks = useWorksStore((s) => s.fetchWorks);
 
   // Sync studio settings & project list when modal opens
   useEffect(() => {
-    if (!isModalOpen) return;
+    if (!isModalOpen) {
+      setSubFetchTarget(null);
+      setSubFetchResult(null);
+      setSubFetchError(null);
+      return;
+    }
     syncOverridesFromConfig(settingsConfig);
     if (currentProject?.id && glossaryProjectId === null) {
       setGlossaryProjectId(currentProject.id);
@@ -239,6 +253,49 @@ export const BatchQueueModal: React.FC = () => {
         addToast('warning', t('batchCancelledToast'));
       },
     });
+  };
+
+  const handleOpenSubFetch = async (item: ScannedFileItem) => {
+    setSubFetchTarget(item);
+    setSubFetchResult(null);
+    setSubFetchError(null);
+    setIsSearchingSubs(true);
+    try {
+      const res = await api.searchSourceSubtitles({ media_path: item.file_path });
+      setSubFetchResult(res);
+    } catch (e: any) {
+      setSubFetchError(formatUserError(e));
+    } finally {
+      setIsSearchingSubs(false);
+    }
+  };
+
+  const handleDownloadSourceSub = async (fileId: string) => {
+    if (downloadingFileId) return;
+    setDownloadingFileId(fileId);
+    try {
+      const res = await api.downloadSourceSubtitle({
+        file_id: fileId,
+        save_dir: outputDir || undefined,
+      });
+      addToast(
+        'success',
+        res.saved_path ? `${t('subFetchDownloadedToast')}: ${res.saved_path}` : t('subFetchDownloadedToast'),
+        res.saved_path
+          ? {
+              actionLabel: t('shellOpenFolder'),
+              onAction: () => {
+                api.openInExplorer(res.saved_path!).catch(() => {});
+              },
+              durationMs: 6000,
+            }
+          : undefined
+      );
+    } catch (e: any) {
+      addToast('error', formatUserError(e));
+    } finally {
+      setDownloadingFileId(null);
+    }
   };
 
   const totalSelected = selectedFilenames.size;
@@ -635,48 +692,210 @@ export const BatchQueueModal: React.FC = () => {
                   <div className="flex flex-col gap-1.5 max-h-64 overflow-y-auto pe-1">
                     {queueItems.map((item, idx) => {
                       const epStatus = (activeJob?.episodes || []).find((e) => e.file_path === item.file_path);
+                      const isVideoItem = item.file_type === 'video';
+                      const isActiveFetch = subFetchTarget?.file_path === item.file_path;
                       return (
-                        <BatchEpisodeRow
-                          key={item.file_path}
-                          item={item}
-                          index={idx}
-                          total={queueItems.length}
-                          isSelected={selectedFilenames.has(item.filename)}
-                          selectedTrack={selectedTracks[item.filename]}
-                          episodeStatus={epStatus}
-                          onToggleSelect={() => toggleSelectFile(item.filename)}
-                          onTrackChange={(trackIdx) => setTrackForFile(item.filename, trackIdx)}
-                          onMoveUp={() => moveQueueItem(idx, -1)}
-                          onMoveDown={() => moveQueueItem(idx, 1)}
-                          onRemove={() => removeQueueItem(item.filename)}
-                          onRetryRemaining={epStatus ? () => retrySingleEpisode(epStatus.id) : undefined}
-                          onOpenInEditor={
-                            epStatus && (epStatus.project_id || epStatus.output_sub_path)
-                              ? async () => {
-                                  try {
-                                    if (epStatus.project_id) {
-                                      const proj = await api.getProject(epStatus.project_id);
-                                      useProjectStore.getState().setProject(proj);
-                                    } else if (epStatus.output_sub_path) {
-                                      await openLocalPathFlow({
-                                        filePath: epStatus.output_sub_path,
-                                        ingestMode: 'file_dialog',
-                                        onOpenExtractor: () => {},
-                                      });
+                        <div key={item.file_path} className="flex items-center gap-1.5">
+                          <div className="flex-1 min-w-0">
+                            <BatchEpisodeRow
+                              item={item}
+                              index={idx}
+                              total={queueItems.length}
+                              isSelected={selectedFilenames.has(item.filename)}
+                              selectedTrack={selectedTracks[item.filename]}
+                              episodeStatus={epStatus}
+                              onToggleSelect={() => toggleSelectFile(item.filename)}
+                              onTrackChange={(trackIdx) => setTrackForFile(item.filename, trackIdx)}
+                              onMoveUp={() => moveQueueItem(idx, -1)}
+                              onMoveDown={() => moveQueueItem(idx, 1)}
+                              onRemove={() => removeQueueItem(item.filename)}
+                              onRetryRemaining={epStatus ? () => retrySingleEpisode(epStatus.id) : undefined}
+                              onOpenInEditor={
+                                epStatus && (epStatus.project_id || epStatus.output_sub_path)
+                                  ? async () => {
+                                      try {
+                                        if (epStatus.project_id) {
+                                          const proj = await api.getProject(epStatus.project_id);
+                                          useProjectStore.getState().setProject(proj);
+                                        } else if (epStatus.output_sub_path) {
+                                          await openLocalPathFlow({
+                                            filePath: epStatus.output_sub_path,
+                                            ingestMode: 'file_dialog',
+                                            onOpenExtractor: () => {},
+                                          });
+                                        }
+                                        closeModal();
+                                        window.dispatchEvent(new CustomEvent('subnova-focus-qa-panel'));
+                                      } catch (e: any) {
+                                        addToast('error', e?.message || t('batchOpenEpisodeFailed'));
+                                      }
                                     }
-                                    closeModal();
-                                    window.dispatchEvent(new CustomEvent('subnova-focus-qa-panel'));
-                                  } catch (e: any) {
-                                    addToast('error', e?.message || t('batchOpenEpisodeFailed'));
-                                  }
-                                }
-                              : undefined
-                          }
-                          disabled={isRunning || isPaused}
-                          retryDisabled={isRunning}
-                        />
+                                  : undefined
+                              }
+                              disabled={isRunning || isPaused}
+                              retryDisabled={isRunning}
+                            />
+                          </div>
+                          {isVideoItem && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenSubFetch(item)}
+                              title={t('subFetchBtn')}
+                              className={`px-2.5 py-2 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 shrink-0 transition-colors ${
+                                isActiveFetch
+                                  ? 'bg-indigo-950/80 border-indigo-500/60 text-indigo-200'
+                                  : 'bg-obsidian-card hover:bg-obsidian-hover border-obsidian-border text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              <Subtitles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                              <span className="hidden sm:inline">{t('subFetchBtn')}</span>
+                            </button>
+                          )}
+                        </div>
                       );
                     })}
+                  </div>
+                )}
+
+                {/* Inline Source Subtitle Fetcher Drawer */}
+                {subFetchTarget && (
+                  <div className="mt-2 p-3.5 rounded-xl bg-obsidian-card border border-indigo-500/40 flex flex-col gap-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2 border-b border-obsidian-border pb-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Subtitles className="w-4 h-4 text-indigo-400 shrink-0" />
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-semibold text-slate-100">{t('subFetchModalTitle')}</span>
+                          <span className="text-[10px] text-slate-400 font-mono truncate ltr-isolated text-start">
+                            {subFetchTarget.filename}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {subFetchResult?.movie_hash && (
+                          <span
+                            title="OpenSubtitles 64-bit hash"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-obsidian-canvas border border-obsidian-border text-indigo-300 font-mono text-[10px] ltr-isolated"
+                          >
+                            <Hash className="w-3 h-3 text-indigo-400" />
+                            <span>{subFetchResult.movie_hash}</span>
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSubFetch(subFetchTarget)}
+                          disabled={isSearchingSubs}
+                          aria-label="Retry search"
+                          className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-white disabled:opacity-40"
+                        >
+                          <RotateCcw className={`w-3.5 h-3.5 ${isSearchingSubs ? 'animate-spin' : ''}`} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSubFetchTarget(null);
+                            setSubFetchResult(null);
+                            setSubFetchError(null);
+                          }}
+                          aria-label="Close"
+                          className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-white"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isSearchingSubs ? (
+                      <div className="flex items-center justify-center gap-2 py-4 text-slate-400">
+                        <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                        <span>{t('subFetchSearching')}</span>
+                      </div>
+                    ) : subFetchError ? (
+                      <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-800/50 text-rose-200 flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                          <span className="truncate">{subFetchError}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSubFetch(subFetchTarget)}
+                          className="px-2 py-0.5 rounded bg-rose-900/80 hover:bg-rose-800 text-white shrink-0"
+                        >
+                          {t('altRetry')}
+                        </button>
+                      </div>
+                    ) : subFetchResult ? (
+                      <div className="flex flex-col gap-2">
+                        {subFetchResult.api_key_configured === false && (
+                          <div className="p-2.5 rounded-lg bg-amber-950/50 border border-amber-700/50 text-amber-200 text-[11px] flex items-start gap-2">
+                            <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                            <span>{t('subFetchNoApiKeyHint')}</span>
+                          </div>
+                        )}
+                        {subFetchResult.offline_fallback === true && (
+                          <div className="p-2.5 rounded-lg bg-amber-950/50 border border-amber-700/50 text-amber-200 text-[11px] flex items-start gap-2">
+                            <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                            <span>{t('subFetchOfflineHint')}</span>
+                          </div>
+                        )}
+
+                        {subFetchResult.candidates.length === 0 ? (
+                          <div className="py-3 text-center text-[11px] text-slate-400">
+                            {t('subFetchNoResults')}
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-1.5 max-h-44 overflow-y-auto pe-1">
+                            {subFetchResult.candidates.map((cand) => {
+                              const isDownloading = downloadingFileId === cand.file_id;
+                              return (
+                                <div
+                                  key={cand.file_id}
+                                  className="px-3 py-2 rounded-lg bg-obsidian-canvas border border-obsidian-border flex items-center justify-between gap-3"
+                                >
+                                  <div className="flex flex-col gap-0.5 min-w-0">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="font-medium text-slate-100 truncate ltr-isolated text-start">
+                                        {cand.title}
+                                      </span>
+                                      {cand.matched_by_hash && (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/50 text-emerald-300 text-[10px] font-semibold shrink-0">
+                                          {t('subFetchHashMatched')}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono ltr-isolated">
+                                      <span>{cand.language.toUpperCase()}</span>
+                                      <span>•</span>
+                                      <span>{cand.format.toUpperCase()}</span>
+                                      {cand.fps ? (
+                                        <>
+                                          <span>•</span>
+                                          <span>{cand.fps} FPS</span>
+                                        </>
+                                      ) : null}
+                                      <span>•</span>
+                                      <span>{cand.download_count.toLocaleString()} ↓</span>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadSourceSub(cand.file_id)}
+                                    disabled={downloadingFileId !== null}
+                                    className="px-2.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] font-semibold flex items-center gap-1.5 shrink-0 transition-colors"
+                                  >
+                                    {isDownloading ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Download className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>{t('subFetchDownloadBtn')}</span>
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
                   </div>
                 )}
               </div>

@@ -63,6 +63,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Threading",
 ] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+allsorts = "0.15"
 
 [profile.release]
 lto = true

@@ -118,6 +118,7 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::phase4_media::transcribe_with_whisper),
         )
         .route("/media/mux", post(routes::media::mux_video))
+        .route("/media/encoders", get(routes::media::get_gpu_encoders))
         .route("/media/browse-folder", post(routes::media::browse_folder))
         .route("/media/browse-file", post(routes::media::browse_file))
         .route(
@@ -231,6 +232,18 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/qa-sync/snap-scenes",
             post(routes::qa_sync::snap_project_to_scenes),
+        )
+        .route(
+            "/qa-sync/audio-auto-sync",
+            post(routes::qa_sync::audio_auto_sync_project),
+        )
+        .route(
+            "/research/subtitles/search",
+            post(routes::research_subs::search_subtitles),
+        )
+        .route(
+            "/research/subtitles/download",
+            post(routes::research_subs::download_subtitle),
         )
         .route("/media/recognize", post(routes::media::recognize_media))
         .route(

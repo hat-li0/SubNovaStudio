@@ -2,7 +2,7 @@
  * Typed API and WebSocket client for SubNova Studio.
  */
 
-import { Project, SubtitleCue, MediaTrack, TranslationConfig, TranslationJob, QAWarning, SystemHealth, DesktopPerformancePrefs, TranslationPresetId, TranslationPresetSpec, WorkArchiveItem, WorkSummary, WorkCharacter, WorkTerm, MediaWorkType, ProviderModelInfo, HardwareProfile, ConnectionTestResult, SupportBundleReport, SeriesBible, CharacterCard, QcIssue, QcAutoFixSummary, SeasonQueueStatus, ImportFromWorkRequest, ImportFromWorkSummary, WaveformPeaksResponse, LiveAssPreviewResponse, CueTimingPatchRequest, WhisperStatusResponse, WhisperDownloadRequest, WhisperDownloadResponse, WhisperTranscribeRequest, WhisperTranscribeResponse, SceneDetectRequest, SceneDetectResponse, SnapToScenesRequest, SnapToScenesResponse, SubnovaPackImportSummary } from '../core/types';
+import { Project, SubtitleCue, MediaTrack, TranslationConfig, TranslationJob, QAWarning, SystemHealth, DesktopPerformancePrefs, TranslationPresetId, TranslationPresetSpec, WorkArchiveItem, WorkSummary, WorkCharacter, WorkTerm, MediaWorkType, ProviderModelInfo, HardwareProfile, ConnectionTestResult, SupportBundleReport, SeriesBible, CharacterCard, QcIssue, QcAutoFixSummary, SeasonQueueStatus, ImportFromWorkRequest, ImportFromWorkSummary, WaveformPeaksResponse, LiveAssPreviewResponse, CueTimingPatchRequest, WhisperStatusResponse, WhisperDownloadRequest, WhisperDownloadResponse, WhisperTranscribeRequest, WhisperTranscribeResponse, SceneDetectRequest, SceneDetectResponse, SnapToScenesRequest, SnapToScenesResponse, SubnovaPackImportSummary, AudioAutoSyncRequest, AudioAutoSyncResponse, GpuEncoderCapabilities, SubtitleFetchSearchRequest, SubtitleFetchSearchResponse, SubtitleFetchDownloadRequest, SubtitleFetchDownloadResponse } from '../core/types';
 
 import { formatUserError } from '../core/errorFormatter';
 import { translate } from '../store/i18nStore';
@@ -606,9 +606,19 @@ export const api = {
     taskId?: string,
     fontName?: string,
     fontSize?: number,
-    preserveSourceStyle?: boolean
+    preserveSourceStyle?: boolean,
+    gpuEncoder?: string,
+    embedSubsetFonts?: boolean
   ) =>
-    fetchJson<{ status: string; output_path: string; filename: string; directory: string; source_dir?: string | null }>('/api/media/mux', {
+    fetchJson<{
+      status: string;
+      output_path: string;
+      filename: string;
+      directory: string;
+      source_dir?: string | null;
+      encoder_used?: string;
+      embedded_fonts?: number;
+    }>('/api/media/mux', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -623,6 +633,8 @@ export const api = {
         ...(fontName !== undefined ? { font_name: fontName } : {}),
         ...(fontSize !== undefined ? { font_size: fontSize } : {}),
         ...(preserveSourceStyle !== undefined ? { preserve_source_style: preserveSourceStyle } : {}),
+        ...(gpuEncoder !== undefined ? { gpu_encoder: gpuEncoder } : {}),
+        ...(embedSubsetFonts !== undefined ? { embed_subset_fonts: embedSubsetFonts } : {}),
       }),
     }),
 
@@ -1274,4 +1286,30 @@ export const api = {
     }
     return res.json();
   },
+
+  // Wave 2: Audio Auto-Sync, GPU Encoders & Source Subtitle Fetcher
+  audioAutoSync: (req: AudioAutoSyncRequest) =>
+    fetchJson<AudioAutoSyncResponse>('/api/qa-sync/audio-auto-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+      timeoutMs: 0,
+    }),
+
+  getGpuEncoders: () =>
+    fetchJson<GpuEncoderCapabilities>('/api/media/encoders'),
+
+  searchSourceSubtitles: (req: SubtitleFetchSearchRequest) =>
+    fetchJson<SubtitleFetchSearchResponse>('/api/research/subtitles/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    }),
+
+  downloadSourceSubtitle: (req: SubtitleFetchDownloadRequest) =>
+    fetchJson<SubtitleFetchDownloadResponse>('/api/research/subtitles/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    }),
 };

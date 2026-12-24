@@ -187,6 +187,46 @@ pub fn snap_to_scene_cuts(
     changed
 }
 
+pub fn apply_audio_sync_alignment(
+    cues: &mut [SubtitleCue],
+    offset_ms: i64,
+    drift_scale: f64,
+    respect_locked: bool,
+) -> usize {
+    if cues.is_empty() || !drift_scale.is_finite() || drift_scale <= 0.0 {
+        return 0;
+    }
+
+    let mut changed = 0usize;
+    for cue in cues.iter_mut() {
+        if respect_locked
+            && matches!(
+                cue.review_status,
+                CueReviewStatus::Locked | CueReviewStatus::Reviewed
+            )
+        {
+            continue;
+        }
+
+        let orig_start = cue.start_ms;
+        let orig_end = cue.end_ms;
+        let new_start = ((orig_start as f64 * drift_scale).round() as i64)
+            .saturating_add(offset_ms)
+            .max(0);
+        let new_end = ((orig_end as f64 * drift_scale).round() as i64)
+            .saturating_add(offset_ms)
+            .max(new_start.saturating_add(MIN_CUE_DURATION_MS));
+
+        if new_start != orig_start || new_end != orig_end {
+            cue.start_ms = new_start;
+            cue.end_ms = new_end;
+            changed += 1;
+        }
+    }
+
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,5 +302,52 @@ mod tests {
         assert_eq!(changed, 0);
         assert_eq!(cues[0].start_ms, 50);
         assert_eq!(cues[0].end_ms, 120);
+    }
+
+    #[test]
+    fn apply_audio_sync_alignment_applies_offset_and_drift_scale() {
+        let mut cues = vec![
+            cue(1, 1000, 2000, 0, CueReviewStatus::Draft),
+            cue(2, 10_000, 12_000, 0, CueReviewStatus::Draft),
+        ];
+        let changed = apply_audio_sync_alignment(&mut cues, 500, 1.05, true);
+        assert_eq!(changed, 2);
+        assert_eq!((cues[0].start_ms, cues[0].end_ms), (1550, 2600));
+        assert_eq!((cues[1].start_ms, cues[1].end_ms), (11_000, 13_100));
+    }
+
+    #[test]
+    fn apply_audio_sync_alignment_clamps_non_negative_and_min_duration() {
+        let mut cues = vec![cue(1, 200, 250, 0, CueReviewStatus::Draft)];
+        let changed = apply_audio_sync_alignment(&mut cues, -1000, 1.0, false);
+        assert_eq!(changed, 1);
+        assert_eq!(cues[0].start_ms, 0);
+        assert_eq!(cues[0].end_ms, MIN_CUE_DURATION_MS);
+    }
+
+    #[test]
+    fn apply_audio_sync_alignment_respects_locked_and_reviewed() {
+        let mut cues = vec![
+            cue(1, 1000, 2000, 0, CueReviewStatus::Locked),
+            cue(2, 3000, 4000, 0, CueReviewStatus::Reviewed),
+            cue(3, 5000, 6000, 0, CueReviewStatus::Draft),
+        ];
+        let changed = apply_audio_sync_alignment(&mut cues, 400, 1.0, true);
+        assert_eq!(changed, 1);
+        assert_eq!((cues[0].start_ms, cues[0].end_ms), (1000, 2000));
+        assert_eq!((cues[1].start_ms, cues[1].end_ms), (3000, 4000));
+        assert_eq!((cues[2].start_ms, cues[2].end_ms), (5400, 6400));
+
+        let changed_all = apply_audio_sync_alignment(&mut cues, 100, 1.0, false);
+        assert_eq!(changed_all, 3);
+    }
+
+    #[test]
+    fn apply_audio_sync_alignment_rejects_invalid_drift_scale() {
+        let mut cues = vec![cue(1, 1000, 2000, 0, CueReviewStatus::Draft)];
+        assert_eq!(apply_audio_sync_alignment(&mut cues, 500, 0.0, true), 0);
+        assert_eq!(apply_audio_sync_alignment(&mut cues, 500, -1.0, true), 0);
+        assert_eq!(apply_audio_sync_alignment(&mut cues, 500, f64::NAN, true), 0);
+        assert_eq!((cues[0].start_ms, cues[0].end_ms), (1000, 2000));
     }
 }

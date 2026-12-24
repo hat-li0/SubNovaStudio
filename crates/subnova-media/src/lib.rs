@@ -1,9 +1,11 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+pub mod audio_sync;
 pub mod binary;
 pub mod extractor;
 pub mod ffprobe;
 pub mod folder_scanner;
+pub mod font_subsetter;
 pub mod muxer;
 pub mod process;
 pub mod scene_detect;

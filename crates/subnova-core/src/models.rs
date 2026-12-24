@@ -962,3 +962,102 @@ pub struct SubnovaPackImportSummary {
     pub work_imported: bool,
     pub bound_project_id: Option<String>,
 }
+
+fn default_max_offset_ms() -> i64 {
+    15_000
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioAutoSyncRequest {
+    pub project_id: String,
+    #[serde(default)]
+    pub media_path: Option<String>,
+    #[serde(default = "default_max_offset_ms_opt")]
+    pub max_offset_ms: Option<i64>,
+    #[serde(default = "default_true_flag")]
+    pub allow_drift: bool,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub task_id: Option<String>,
+}
+
+fn default_max_offset_ms_opt() -> Option<i64> {
+    Some(default_max_offset_ms())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioAutoSyncResponse {
+    pub offset_ms: i64,
+    pub drift_scale: f64,
+    pub confidence: f64,
+    pub applied: bool,
+    pub updated_cues: usize,
+    #[serde(default)]
+    pub cues: Vec<SubtitleCue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GpuEncoderCapabilities {
+    pub available: Vec<String>,
+    pub recommended: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubtitleFetchSearchRequest {
+    #[serde(default)]
+    pub media_path: Option<String>,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SubtitleFetchCandidate {
+    pub file_id: String,
+    pub title: String,
+    pub language: String,
+    pub format: String,
+    pub matched_by_hash: bool,
+    pub download_count: u64,
+    #[serde(default)]
+    pub fps: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SubtitleFetchSearchResponse {
+    #[serde(default)]
+    pub movie_hash: Option<String>,
+    #[serde(default)]
+    pub file_size: Option<u64>,
+    pub candidates: Vec<SubtitleFetchCandidate>,
+    pub api_key_configured: bool,
+    pub offline_fallback: bool,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubtitleFetchDownloadRequest {
+    #[serde(default)]
+    pub project_id: Option<String>,
+    pub file_id: String,
+    #[serde(default)]
+    pub save_dir: Option<String>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SubtitleFetchDownloadResponse {
+    #[serde(default)]
+    pub saved_path: Option<String>,
+    pub imported_cues: usize,
+    #[serde(default)]
+    pub format: String,
+}

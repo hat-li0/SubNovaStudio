@@ -4,9 +4,10 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
 use subnova_core::{
-    now_unix_secs, CueDeltaPatch, SceneDetectRequest, SceneDetectResponse, SnapToScenesRequest,
-    SnapToScenesResponse, TranslationConfig,
+    now_unix_secs, AudioAutoSyncRequest, AudioAutoSyncResponse, CueDeltaPatch, SceneDetectRequest,
+    SceneDetectResponse, SnapToScenesRequest, SnapToScenesResponse, TranslationConfig,
 };
+use subnova_media::audio_sync::estimate_audio_sync;
 use subnova_media::scene_detect::{
     detect_scene_cuts as run_detect_scene_cuts, DEFAULT_SCENE_THRESHOLD,
 };
@@ -16,7 +17,8 @@ use subnova_subtitles::qa_linter::{
     QcScanOptions,
 };
 use subnova_subtitles::sync_engine::{
-    convert_framerate, enforce_minimum_gap, linear_drift_sync, shift_time, snap_to_scene_cuts,
+    apply_audio_sync_alignment, convert_framerate, enforce_minimum_gap, linear_drift_sync,
+    shift_time, snap_to_scene_cuts,
 };
 
 #[derive(Debug, Deserialize)]
@@ -517,6 +519,181 @@ pub async fn snap_project_to_scenes(
     Ok(Json(SnapToScenesResponse {
         status: "snapped".to_string(),
         snapped_cues,
+        cues,
+    }))
+}
+
+pub async fn audio_auto_sync_project(
+    State(state): State<AppState>,
+    Json(req): Json<AudioAutoSyncRequest>,
+) -> Result<Json<AudioAutoSyncResponse>, ApiError> {
+    let pid = req.project_id.clone();
+    let proj = state
+        .db
+        .run_blocking(move |db| db.get_project(&pid))
+        .await?
+        .ok_or_else(|| ApiError::not_found("Project not found"))?;
+
+    let raw_path = req
+        .media_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            proj.media_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .ok_or_else(|| ApiError::bad_request("media_path is required for audio auto-sync"))?
+        .to_string();
+
+    if raw_path.starts_with("\\\\") || raw_path.starts_with("//") {
+        return Err(ApiError::bad_request("UNC network paths are not allowed"));
+    }
+
+    let media_path = std::path::PathBuf::from(&raw_path);
+    let meta = std::fs::metadata(&media_path)
+        .map_err(|_| ApiError::bad_request(format!("Media file does not exist: {raw_path}")))?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(ApiError::bad_request(format!(
+            "Media file must be a non-empty file: {raw_path}"
+        )));
+    }
+
+    let task_id = req
+        .task_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let token = if let Some(ref tid) = task_id {
+        Some(state.task_registry.register(tid).await)
+    } else {
+        None
+    };
+
+    let max_offset_ms = req.max_offset_ms.unwrap_or(15_000).max(0);
+    let ws_mgr = state.ws_manager.clone();
+    let progress_task_id = task_id.clone();
+    let progress_project_id = req.project_id.clone();
+    let progress_media_path = raw_path.clone();
+
+    let alignment_res = estimate_audio_sync(
+        &media_path,
+        &proj.cues,
+        max_offset_ms,
+        req.allow_drift,
+        token,
+        |pct| {
+            ws_mgr.broadcast(
+                "audio_sync_progress",
+                &serde_json::json!({
+                    "task_id": progress_task_id,
+                    "project_id": progress_project_id,
+                    "media_path": progress_media_path,
+                    "progress": pct,
+                }),
+            );
+        },
+    )
+    .await;
+
+    if let Some(ref tid) = task_id {
+        state.task_registry.remove(tid).await;
+    }
+
+    let alignment = alignment_res.map_err(|err| match err {
+        MediaError::Cancelled => ApiError::cancelled("Audio auto-sync cancelled"),
+        MediaError::InvalidInput(m) => ApiError::bad_request(m),
+        MediaError::BitmapSubtitleUnsupported(c) => {
+            ApiError::bad_request(format!("Bitmap subtitle codec is not supported: {c}"))
+        }
+        MediaError::BinaryNotFound(b) => {
+            ApiError::internal(format!("Required binary not found on PATH: {b}"))
+        }
+        MediaError::Timeout(s) => ApiError::internal(format!("Audio auto-sync timed out ({s}s)")),
+        MediaError::ProcessFailed(m) | MediaError::ParseError(m) => ApiError::internal(m),
+        MediaError::Io(e) => ApiError::internal(e.to_string()),
+    })?;
+
+    if req.dry_run {
+        return Ok(Json(AudioAutoSyncResponse {
+            offset_ms: alignment.offset_ms,
+            drift_scale: alignment.drift_scale,
+            confidence: alignment.confidence,
+            applied: false,
+            updated_cues: 0,
+            cues: proj.cues,
+        }));
+    }
+
+    let apply_pid = req.project_id.clone();
+    let offset_ms = alignment.offset_ms;
+    let drift_scale = alignment.drift_scale;
+    let (updated_cues, cues, patches) = state
+        .db
+        .run_blocking(move |db| {
+            let Some(mut proj) = db.get_project(&apply_pid)? else {
+                return Ok(None);
+            };
+            let _ = db.create_project_snapshot(
+                &apply_pid,
+                "Before audio auto-sync",
+                "audio_auto_sync",
+                "",
+            );
+
+            let before: std::collections::HashMap<i64, (i64, i64)> = proj
+                .cues
+                .iter()
+                .map(|c| (c.id, (c.start_ms, c.end_ms)))
+                .collect();
+
+            let updated_count =
+                apply_audio_sync_alignment(&mut proj.cues, offset_ms, drift_scale, true);
+
+            let modified: Vec<subnova_core::SubtitleCue> = proj
+                .cues
+                .iter()
+                .filter(|c| before.get(&c.id) != Some(&(c.start_ms, c.end_ms)))
+                .cloned()
+                .collect();
+
+            if !modified.is_empty() {
+                db.update_cues_immediate(&apply_pid, &modified)?;
+            }
+
+            let patches: Vec<CueDeltaPatch> = modified
+                .into_iter()
+                .map(|c| CueDeltaPatch {
+                    cue_id: c.id,
+                    start_ms: Some(c.start_ms),
+                    end_ms: Some(c.end_ms),
+                    text: None,
+                    translated_text: None,
+                    speaker: None,
+                    review_status: None,
+                })
+                .collect();
+
+            Ok(Some((updated_count, proj.cues, patches)))
+        })
+        .await?
+        .ok_or_else(|| ApiError::not_found("Project not found"))?;
+
+    if !patches.is_empty() {
+        state
+            .ws_manager
+            .broadcast_cue_delta(&req.project_id, "audio_auto_sync", patches);
+    }
+
+    Ok(Json(AudioAutoSyncResponse {
+        offset_ms: alignment.offset_ms,
+        drift_scale: alignment.drift_scale,
+        confidence: alignment.confidence,
+        applied: true,
+        updated_cues,
         cues,
     }))
 }

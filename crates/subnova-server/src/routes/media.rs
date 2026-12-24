@@ -15,7 +15,8 @@ use subnova_core::{
     MediaWorkType, TranslationConfig,
 };
 use subnova_media::extractor::{extract_subtitle_track, extract_waveform_audio};
-use subnova_media::muxer::{hard_burn, soft_mux};
+use subnova_media::font_subsetter::prepare_font_attachments;
+use subnova_media::muxer::{hard_burn_with_encoder, probe_gpu_encoders, soft_mux_with_fonts};
 use subnova_media::MediaError;
 use subnova_subtitles::{
     decode_subtitle_bytes, parse_subtitles, serialize_subtitles, ExportMode, SerializeOptions,
@@ -97,6 +98,10 @@ pub struct MuxVideoRequest {
     pub font_size: u32,
     #[serde(default = "default_true")]
     pub preserve_source_style: bool,
+    #[serde(default)]
+    pub gpu_encoder: Option<String>,
+    #[serde(default)]
+    pub embed_subset_fonts: bool,
 }
 
 fn default_mux_font() -> String {
@@ -735,13 +740,17 @@ pub async fn mux_video(
     let ws_mgr = state.ws_manager.clone();
     let pid = req.project_id.clone();
 
+    let mut encoder_used: Option<String> = None;
+    let mut embedded_fonts: usize = 0;
+
     let mux_res = if req.mux_type.eq_ignore_ascii_case("hard") {
-        hard_burn(
+        let res = hard_burn_with_encoder(
             &video_path,
             &tmp_sub_path,
             &final_output_path,
             "medium",
             20,
+            req.gpu_encoder.as_deref(),
             duration_sec,
             Some(combined),
             |pct| {
@@ -756,15 +765,46 @@ pub async fn mux_video(
                 );
             },
         )
-        .await
+        .await;
+        res.map(|(path, enc)| {
+            encoder_used = Some(enc);
+            path
+        })
     } else {
-        soft_mux(
+        let (prepared_fonts, _font_guard) = if target_format == "mkv" && req.embed_subset_fonts {
+            let extra_dirs = vec![
+                state.config.base_dir.join("frontend").join("public").join("fonts"),
+                state.config.frontend_dist_dir.join("fonts"),
+                state.config.data_dir.join("fonts"),
+            ];
+            let sub_text_owned = sub_text.clone();
+            let tmp_dir_owned = tmp_sub_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                prepare_font_attachments(&sub_text_owned, &extra_dirs, &tmp_dir_owned)
+            })
+            .await
+            .unwrap_or_else(|_| (Vec::new(), subnova_media::font_subsetter::FontTempGuard::default()))
+        } else {
+            (
+                Vec::new(),
+                subnova_media::font_subsetter::FontTempGuard::default(),
+            )
+        };
+
+        let font_refs: Vec<(&Path, &str, &str)> = prepared_fonts
+            .iter()
+            .map(|f| (f.temp_path.as_path(), f.mime_type.as_str(), f.filename.as_str()))
+            .collect();
+        embedded_fonts = font_refs.len();
+
+        soft_mux_with_fonts(
             &video_path,
             &tmp_sub_path,
             &final_output_path,
             target_format,
             &req.language,
             &req.track_title,
+            &font_refs,
             duration_sec,
             Some(combined),
             |pct| {
@@ -812,13 +852,20 @@ pub async fn mux_video(
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
 
-    Ok(Json(serde_json::json!({
+    let mut payload = serde_json::json!({
         "status": "success",
         "output_path": out_path.to_string_lossy(),
         "filename": filename,
         "directory": directory,
         "source_dir": proj.source_dir,
-    })))
+        "embedded_fonts": embedded_fonts,
+    });
+    if let Some(enc) = encoder_used {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("encoder_used".to_string(), serde_json::Value::String(enc));
+        }
+    }
+    Ok(Json(payload))
 }
 
 pub async fn browse_folder(
@@ -1109,4 +1156,10 @@ pub async fn recognize_media(
         "saved_count": saved_count,
         "source": source_label,
     })))
+}
+
+pub async fn get_gpu_encoders(
+    State(_state): State<AppState>,
+) -> Result<Json<subnova_core::GpuEncoderCapabilities>, ApiError> {
+    Ok(Json(probe_gpu_encoders().await))
 }
