@@ -79,21 +79,6 @@ jobs:
       - name: Run frontend production build
         run: npm --prefix frontend run build
 
-      - name: Prepare Tauri CI config override
-        id: tauri_config
-        shell: pwsh
-        run: |
-          $overridePath = Join-Path $env:RUNNER_TEMP 'tauri.ci.conf.json'
-          $override = @{
-            build = @{
-              beforeBuildCommand = 'npm --prefix frontend run build'
-            }
-          } | ConvertTo-Json -Depth 4
-          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-          [System.IO.File]::WriteAllText($overridePath, $override, $utf8NoBom)
-          $normalizedPath = $overridePath -replace '\\', '/'
-          "config_path=$normalizedPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
       - name: Build NSIS installer and publish GitHub Release with updater JSON
         uses: tauri-apps/tauri-action@v0
         env:
@@ -103,7 +88,7 @@ jobs:
         with:
           projectPath: '.'
           tauriScript: 'node frontend/node_modules/@tauri-apps/cli/tauri.js'
-          args: '--bundles nsis --config "${{ steps.tauri_config.outputs.config_path }}"'
+          args: '--bundles nsis'
           tagName: v__VERSION__
           releaseName: 'SubNova Studio v__VERSION__'
           releaseBody: 'راجع ملاحظات الإصدار والتغييرات أدناه لتثبيت أحدث إصدار من SubNova Studio.'
