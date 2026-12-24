@@ -2,31 +2,16 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DesktopPerformancePrefs {
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub disable_webview_gpu: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub lower_backend_priority: bool,
     #[serde(default)]
     pub active_webview_gpu_disabled: Option<bool>,
     #[serde(default)]
     pub restart_required: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-impl Default for DesktopPerformancePrefs {
-    fn default() -> Self {
-        Self {
-            disable_webview_gpu: true,
-            lower_backend_priority: true,
-            active_webview_gpu_disabled: None,
-            restart_required: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

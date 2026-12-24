@@ -23,22 +23,13 @@ import {
 import { DEFAULT_PROVIDER_ENDPOINTS, useSettingsStore } from '../../store/settingsStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { useToastStore } from '../../store/toastStore';
+import {
+  ONBOARDING_STORAGE_KEY,
+  isOnboardingCompleted,
+  markOnboardingCompleted,
+} from '../../core/onboarding';
 
-export const ONBOARDING_STORAGE_KEY = 'subnova_onboarding_completed_v1';
-
-export function isOnboardingCompleted(): boolean {
-  try {
-    return localStorage.getItem(ONBOARDING_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-export function markOnboardingCompleted(): void {
-  try {
-    localStorage.setItem(ONBOARDING_STORAGE_KEY, 'true');
-  } catch {}
-}
+export { ONBOARDING_STORAGE_KEY, isOnboardingCompleted, markOnboardingCompleted };
 
 interface Props {
   isOpen: boolean;

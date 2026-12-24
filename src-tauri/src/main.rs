@@ -40,7 +40,7 @@ fn wait_for_health_ready(port: u16) {
     for _ in 0..50 {
         if let Ok(mut stream) = TcpStream::connect(&addr) {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
-            let req = format!("GET /api/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+            let req = "GET /api/ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
             if stream.write_all(req.as_bytes()).is_ok() {
                 let mut buf = [0u8; 64];
                 if let Ok(n) = stream.read(&mut buf) {
@@ -50,7 +50,7 @@ fn wait_for_health_ready(port: u16) {
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

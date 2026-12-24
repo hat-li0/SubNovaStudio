@@ -103,7 +103,7 @@ pub async fn session_token_middleware(
     }
 
     let path = request.uri().path();
-    if path == "/api/health" {
+    if path == "/api/health" || path == "/api/ready" {
         return next.run(request).await;
     }
     if !path.starts_with("/api/") && path != "/media/stream" {

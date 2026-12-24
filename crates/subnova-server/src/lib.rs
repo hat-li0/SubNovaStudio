@@ -16,6 +16,7 @@ use tower_http::trace::TraceLayer;
 
 pub fn build_router(state: AppState) -> Router {
     let api_router = Router::new()
+        .route("/ready", get(routes::health::get_ready))
         .route("/health", get(routes::health::get_health))
         .route("/health/hardware", get(routes::health::get_hardware_profile))
         .route(

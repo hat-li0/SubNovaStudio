@@ -41,6 +41,11 @@ pub struct LocalAiHealth {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ReadyResponse {
+    pub status: &'static str,
+}
+
+#[derive(Debug, Serialize)]
 pub struct HealthResponse {
     pub status: String,
     pub app_name: String,
@@ -167,6 +172,10 @@ async fn probe_local_ai() -> LocalAiHealth {
     let mut guard = cache.write().await;
     *guard = Some((Instant::now(), result.clone()));
     result
+}
+
+pub async fn get_ready() -> Json<ReadyResponse> {
+    Json(ReadyResponse { status: "ready" })
 }
 
 pub async fn get_health(State(state): State<AppState>) -> Json<HealthResponse> {
@@ -322,6 +331,18 @@ mod tests {
     use super::*;
     use subnova_core::AppConfig;
     use subnova_db::Database;
+
+    #[tokio::test]
+    async fn get_ready_returns_ready_immediately() {
+        let start = Instant::now();
+        let resp = get_ready().await;
+        let elapsed = start.elapsed();
+        assert_eq!(resp.status, "ready");
+        assert!(
+            elapsed < Duration::from_millis(5),
+            "expected get_ready() to complete in < 5ms, took {elapsed:?}"
+        );
+    }
 
     #[tokio::test]
     async fn repeated_get_health_after_warmup_is_fast() {

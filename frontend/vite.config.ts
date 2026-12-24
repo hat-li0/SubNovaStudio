@@ -32,9 +32,6 @@ export default defineConfig(({ mode }) => {
             ) {
               return 'vendor-react';
             }
-            if (p.includes('/node_modules/wavesurfer.js/')) {
-              return 'vendor-wavesurfer';
-            }
             if (p.includes('/node_modules/lucide-react/')) {
               return 'vendor-icons';
             }
@@ -45,9 +42,6 @@ export default defineConfig(({ mode }) => {
               p.includes('/node_modules/tailwind-merge/')
             ) {
               return 'vendor-ui';
-            }
-            if (p.includes('/src/components/modals/')) {
-              return 'studio-modals';
             }
           },
         },

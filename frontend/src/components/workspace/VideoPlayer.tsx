@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
+import React, { Suspense, useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import {
   usePlayerStore,
   isSandboxStyleCustomized,
@@ -38,9 +38,14 @@ import {
   getArabicFontLabel,
   isSourceDefaultFont,
 } from '../../core/arabicFonts';
-import { FontBrowserModal } from '../modals/FontBrowserModal';
 import { SubtitleStyleSandboxPopover } from './SubtitleStyleSandboxPopover';
-import { AssCanvasOverlay } from './AssCanvasOverlay';
+
+const FontBrowserModal = React.lazy(() =>
+  import('../modals/FontBrowserModal').then((m) => ({ default: m.FontBrowserModal }))
+);
+const AssCanvasOverlay = React.lazy(() =>
+  import('./AssCanvasOverlay').then((m) => ({ default: m.AssCanvasOverlay }))
+);
 
 const VECTOR_DRAWING_TAG_RE =
   /\{[^}]*(?:\\p[1-9]|\\fn(?:Webdings|Wingdings\s*\d*|Marlett|Symbol)\b)[^}]*\}/i;
@@ -387,6 +392,12 @@ export const VideoPlayer: React.FC = () => {
     Boolean(videoSrc) &&
     Boolean(currentProject?.id);
 
+  useEffect(() => {
+    if (!useLiveAss) {
+      setLiveAssReady(false);
+    }
+  }, [useLiveAss]);
+
   const isCustomized = isSandboxStyleCustomized(sandboxStyle);
   const previewScale = Math.max(0.28, Math.min(1.5, containerHeight / 1080));
 
@@ -569,24 +580,28 @@ export const VideoPlayer: React.FC = () => {
         )}
 
         {/* True Live libass WASM Overlay (with Arabic Cairo.ttf fallback font) */}
-        <AssCanvasOverlay
-          videoRef={videoRef}
-          projectId={currentProject?.id ?? null}
-          overlayMode={overlayMode}
-          arabicFont={arabicFont}
-          exportFontSize={sandboxStyle.exportFontSize}
-          cues={cues}
-          enabled={useLiveAss}
-          onReadyChange={setLiveAssReady}
-          onFallback={() => {
-            setLiveAssFallback(true);
-            setLiveAssReady(false);
-          }}
-          visualEditMode={visualAssEditMode}
-          rawAssHeader={currentProject?.raw_ass_header}
-          activeCue={visualActiveCue}
-          onCommitCueText={handleCommitVisualAssText}
-        />
+        {useLiveAss && (
+          <Suspense fallback={null}>
+            <AssCanvasOverlay
+              videoRef={videoRef}
+              projectId={currentProject?.id ?? null}
+              overlayMode={overlayMode}
+              arabicFont={arabicFont}
+              exportFontSize={sandboxStyle.exportFontSize}
+              cues={cues}
+              enabled={useLiveAss}
+              onReadyChange={setLiveAssReady}
+              onFallback={() => {
+                setLiveAssFallback(true);
+                setLiveAssReady(false);
+              }}
+              visualEditMode={visualAssEditMode}
+              rawAssHeader={currentProject?.raw_ass_header}
+              activeCue={visualActiveCue}
+              onCommitCueText={handleCommitVisualAssText}
+            />
+          </Suspense>
+        )}
 
         {/* Real-Time Rendered Subtitle Overlay (Fallback + Active Cue Sync) */}
         <SubtitleOverlayLayer
@@ -821,17 +836,21 @@ export const VideoPlayer: React.FC = () => {
         </div>
       </div>
 
-      <FontBrowserModal
-        isOpen={isFontBrowserOpen}
-        onClose={() => setIsFontBrowserOpen(false)}
-        currentFont={arabicFont}
-        onApply={(fontId) => {
-          setArabicFont(fontId);
-          useSettingsStore.getState().setArabicFontName(fontId);
-        }}
-        previewText={fontBrowserPreviewText}
-        sourceHeaderFonts={sourceHeaderFonts}
-      />
+      {isFontBrowserOpen && (
+        <Suspense fallback={null}>
+          <FontBrowserModal
+            isOpen={isFontBrowserOpen}
+            onClose={() => setIsFontBrowserOpen(false)}
+            currentFont={arabicFont}
+            onApply={(fontId) => {
+              setArabicFont(fontId);
+              useSettingsStore.getState().setArabicFontName(fontId);
+            }}
+            previewText={fontBrowserPreviewText}
+            sourceHeaderFonts={sourceHeaderFonts}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

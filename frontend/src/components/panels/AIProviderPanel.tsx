@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { Suspense, useState, useEffect, useMemo } from 'react';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useProjectStore } from '../../store/projectStore';
 import { useToastStore } from '../../store/toastStore';
@@ -13,8 +13,11 @@ import { useWorksStore } from '../../store/worksStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { ARABIC_FONTS, DEFAULT_ARABIC_FONT, SOURCE_DEFAULT_FONT } from '../../core/arabicFonts';
 import { listAssHeaderFonts } from '../../core/subtitleLayout';
-import { FontBrowserModal } from '../modals/FontBrowserModal';
 import { RotateCcw, Calculator, Zap, ChevronDown, ChevronRight, Sliders, Sparkles, BookMarked, Filter, Type, Eye } from 'lucide-react';
+
+const FontBrowserModal = React.lazy(() =>
+  import('../modals/FontBrowserModal').then((m) => ({ default: m.FontBrowserModal }))
+);
 
 export const AIProviderPanel: React.FC = () => {
   const config = useSettingsStore((s) => s.config);
@@ -389,16 +392,20 @@ export const AIProviderPanel: React.FC = () => {
             </button>
           </div>
         </div>
-        <FontBrowserModal
-          isOpen={isFontBrowserOpen}
-          onClose={() => setIsFontBrowserOpen(false)}
-          currentFont={config.arabic_font_name || DEFAULT_ARABIC_FONT}
-          onApply={(fontId) => {
-            setArabicFontName(fontId);
-            usePlayerStore.getState().setArabicFont(fontId);
-          }}
-          sourceHeaderFonts={listAssHeaderFonts(currentProject?.raw_ass_header)}
-        />
+        {isFontBrowserOpen && (
+          <Suspense fallback={null}>
+            <FontBrowserModal
+              isOpen={isFontBrowserOpen}
+              onClose={() => setIsFontBrowserOpen(false)}
+              currentFont={config.arabic_font_name || DEFAULT_ARABIC_FONT}
+              onApply={(fontId) => {
+                setArabicFontName(fontId);
+                usePlayerStore.getState().setArabicFont(fontId);
+              }}
+              sourceHeaderFonts={listAssHeaderFonts(currentProject?.raw_ass_header)}
+            />
+          </Suspense>
+        )}
       </div>
 
       {/* Visual Frame Context (VLM) */}

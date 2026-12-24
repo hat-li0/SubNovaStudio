@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useRef } from 'react';
 import { useProjectStore } from '../../store/projectStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { useHistoryStore } from '../../store/historyStore';
@@ -8,8 +8,6 @@ import { useToastStore } from '../../store/toastStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { TopBar } from './TopBar';
 import { Sidebar, ActiveTab } from './Sidebar';
-import { CommandPalette } from './CommandPalette';
-import { ProjectsHub } from './ProjectsHub';
 import { VideoPlayer } from '../workspace/VideoPlayer';
 import { WaveformTimeline } from '../workspace/WaveformTimeline';
 import { BilingualSubtitleGrid } from '../workspace/BilingualSubtitleGrid';
@@ -18,21 +16,11 @@ import { WorksArchivePanel } from '../panels/WorksArchivePanel';
 import { GlossaryManager } from '../panels/GlossaryManager';
 import { QAInspector } from '../panels/QAInspector';
 import { SyncToolsPanel } from '../panels/SyncToolsPanel';
-import { TrackExtractorModal } from '../modals/TrackExtractorModal';
-import { ExportMuxModal } from '../modals/ExportMuxModal';
-import { ProviderSettingsModal } from '../modals/ProviderSettingsModal';
-import { OnboardingWizardModal, isOnboardingCompleted } from '../modals/OnboardingWizardModal';
 import ErrorBoundary from '../common/ErrorBoundary';
-import { BatchQueueModal } from '../modals/BatchQueueModal';
-import { SeriesBibleModal } from '../modals/SeriesBibleModal';
-import { WorkStudioModal } from '../modals/WorkStudioModal';
-import { DeepResearchModal } from '../modals/DeepResearchModal';
-import { SnapshotDiffModal } from '../modals/SnapshotDiffModal';
-import { WhisperModal } from '../modals/WhisperModal';
-import { UpdateBannerModal } from '../modals/UpdateBannerModal';
-import { SupportProjectModal } from '../modals/SupportProjectModal';
 import { useSupportStore } from '../../store/supportStore';
 import { useWorksStore } from '../../store/worksStore';
+import { useUpdaterStore } from '../../services/updater';
+import { isOnboardingCompleted } from '../../core/onboarding';
 import { ToastContainer } from '../common/ToastContainer';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { TaskProgressCenter } from '../common/TaskProgressCenter';
@@ -41,6 +29,49 @@ import { MediaTrack } from '../../core/types';
 import { api, bootstrapTauriSession, getWebSocketUrl } from '../../services/api';
 import { useTaskStore } from '../../store/taskStore';
 import { ingestFileFlow, isDesktopRuntime, openLocalPathFlow, runBackgroundWaveformExtraction } from '../../services/mediaTasks';
+
+const CommandPalette = React.lazy(() =>
+  import('./CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const ProjectsHub = React.lazy(() =>
+  import('./ProjectsHub').then((m) => ({ default: m.ProjectsHub }))
+);
+const TrackExtractorModal = React.lazy(() =>
+  import('../modals/TrackExtractorModal').then((m) => ({ default: m.TrackExtractorModal }))
+);
+const ExportMuxModal = React.lazy(() =>
+  import('../modals/ExportMuxModal').then((m) => ({ default: m.ExportMuxModal }))
+);
+const ProviderSettingsModal = React.lazy(() =>
+  import('../modals/ProviderSettingsModal').then((m) => ({ default: m.ProviderSettingsModal }))
+);
+const OnboardingWizardModal = React.lazy(() =>
+  import('../modals/OnboardingWizardModal').then((m) => ({ default: m.OnboardingWizardModal }))
+);
+const BatchQueueModal = React.lazy(() =>
+  import('../modals/BatchQueueModal').then((m) => ({ default: m.BatchQueueModal }))
+);
+const SeriesBibleModal = React.lazy(() =>
+  import('../modals/SeriesBibleModal').then((m) => ({ default: m.SeriesBibleModal }))
+);
+const WorkStudioModal = React.lazy(() =>
+  import('../modals/WorkStudioModal').then((m) => ({ default: m.WorkStudioModal }))
+);
+const DeepResearchModal = React.lazy(() =>
+  import('../modals/DeepResearchModal').then((m) => ({ default: m.DeepResearchModal }))
+);
+const SnapshotDiffModal = React.lazy(() =>
+  import('../modals/SnapshotDiffModal').then((m) => ({ default: m.SnapshotDiffModal }))
+);
+const WhisperModal = React.lazy(() =>
+  import('../modals/WhisperModal').then((m) => ({ default: m.WhisperModal }))
+);
+const UpdateBannerModal = React.lazy(() =>
+  import('../modals/UpdateBannerModal').then((m) => ({ default: m.UpdateBannerModal }))
+);
+const SupportProjectModal = React.lazy(() =>
+  import('../modals/SupportProjectModal').then((m) => ({ default: m.SupportProjectModal }))
+);
 
 export const AppShell: React.FC = () => {
   const setProject = useProjectStore((s) => s.setProject);
@@ -66,6 +97,16 @@ export const AppShell: React.FC = () => {
   const supportDismissedForever = useSupportStore((s) => s.dismissedForever);
   const supportSupported = useSupportStore((s) => s.supported);
   const isSupportModalOpen = useSupportStore((s) => s.isModalOpen);
+  const isUpdateModalOpen = useUpdaterStore((s) => s.isModalOpen && Boolean(s.availableVersion));
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      import('../../services/updater')
+        .then(({ checkForAppUpdate }) => checkForAppUpdate(true))
+        .catch(() => {});
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     useWorksStore.getState().syncLinkedWorkForProject(currentProjectWorkId);
@@ -706,68 +747,134 @@ export const AppShell: React.FC = () => {
       </div>
 
       {/* Modals & Overlays */}
-      <CommandPalette
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        onOpenExportModal={() => setIsExportModalOpen(true)}
-      />
+      {isCommandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            onOpenExportModal={() => setIsExportModalOpen(true)}
+          />
+        </Suspense>
+      )}
 
-      <ProjectsHub
-        isOpen={isProjectsHubOpen}
-        onClose={() => setIsProjectsHubOpen(false)}
-        onOpenExtractor={(mediaPath, tracks) => {
-          setExtractorState({ isOpen: true, mediaPath, tracks });
-        }}
-        pendingDrop={pendingDrop}
-        onConsumePendingDrop={() => setPendingDrop(null)}
-      />
+      {isProjectsHubOpen && (
+        <Suspense fallback={null}>
+          <ProjectsHub
+            isOpen={isProjectsHubOpen}
+            onClose={() => setIsProjectsHubOpen(false)}
+            onOpenExtractor={(mediaPath, tracks) => {
+              setExtractorState({ isOpen: true, mediaPath, tracks });
+            }}
+            pendingDrop={pendingDrop}
+            onConsumePendingDrop={() => setPendingDrop(null)}
+          />
+        </Suspense>
+      )}
 
-      <TrackExtractorModal
-        isOpen={extractorState.isOpen}
-        onClose={() => setExtractorState({ isOpen: false, mediaPath: '', tracks: [] })}
-        mediaPath={extractorState.mediaPath}
-        tracks={extractorState.tracks}
-      />
+      {extractorState.isOpen && (
+        <Suspense fallback={null}>
+          <TrackExtractorModal
+            isOpen={extractorState.isOpen}
+            onClose={() => setExtractorState({ isOpen: false, mediaPath: '', tracks: [] })}
+            mediaPath={extractorState.mediaPath}
+            tracks={extractorState.tracks}
+          />
+        </Suspense>
+      )}
 
-      <ExportMuxModal isOpen={isExportModalOpen} onClose={() => setIsExportModalOpen(false)} />
-      <ProviderSettingsModal
-        isOpen={isSettingsModalOpen}
-        onClose={() => setIsSettingsModalOpen(false)}
-        onOpenOnboarding={() => setIsOnboardingOpen(true)}
-        onOpenSupportModal={() => useSupportStore.getState().openModal('manual')}
-      />
-      <ErrorBoundary>
-        <SupportProjectModal />
-      </ErrorBoundary>
-      <ErrorBoundary>
-        <OnboardingWizardModal
-          isOpen={isOnboardingOpen}
-          onClose={() => setIsOnboardingOpen(false)}
-        />
-      </ErrorBoundary>
-      <ErrorBoundary>
-        <SeriesBibleModal
-          isOpen={isSeriesBibleModalOpen}
-          onClose={() => setIsSeriesBibleModalOpen(false)}
-        />
-      </ErrorBoundary>
-      <ErrorBoundary>
-        <WhisperModal
-          isOpen={isWhisperModalOpen}
-          onClose={() => setIsWhisperModalOpen(false)}
-        />
-      </ErrorBoundary>
-      <ErrorBoundary>
-        <UpdateBannerModal />
-      </ErrorBoundary>
-      <SnapshotDiffModal isOpen={isSnapshotsModalOpen} onClose={() => setIsSnapshotsModalOpen(false)} />
-      <BatchQueueModal />
-      <WorkStudioModal />
-      <DeepResearchModal
-        isOpen={isResearchOpen}
-        onClose={closeResearch}
-        targetWorkId={researchInitialWorkId}
-      />
+      {isExportModalOpen && (
+        <Suspense fallback={null}>
+          <ExportMuxModal isOpen={isExportModalOpen} onClose={() => setIsExportModalOpen(false)} />
+        </Suspense>
+      )}
+
+      {isSettingsModalOpen && (
+        <Suspense fallback={null}>
+          <ProviderSettingsModal
+            isOpen={isSettingsModalOpen}
+            onClose={() => setIsSettingsModalOpen(false)}
+            onOpenOnboarding={() => setIsOnboardingOpen(true)}
+            onOpenSupportModal={() => useSupportStore.getState().openModal('manual')}
+          />
+        </Suspense>
+      )}
+
+      {isSupportModalOpen && (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <SupportProjectModal />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {isOnboardingOpen && (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <OnboardingWizardModal
+              isOpen={isOnboardingOpen}
+              onClose={() => setIsOnboardingOpen(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {isSeriesBibleModalOpen && (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <SeriesBibleModal
+              isOpen={isSeriesBibleModalOpen}
+              onClose={() => setIsSeriesBibleModalOpen(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {isWhisperModalOpen && (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <WhisperModal
+              isOpen={isWhisperModalOpen}
+              onClose={() => setIsWhisperModalOpen(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {isUpdateModalOpen && (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <UpdateBannerModal />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {isSnapshotsModalOpen && (
+        <Suspense fallback={null}>
+          <SnapshotDiffModal isOpen={isSnapshotsModalOpen} onClose={() => setIsSnapshotsModalOpen(false)} />
+        </Suspense>
+      )}
+
+      {isBatchModalOpen && (
+        <Suspense fallback={null}>
+          <BatchQueueModal />
+        </Suspense>
+      )}
+
+      {isWorkStudioOpen && (
+        <Suspense fallback={null}>
+          <WorkStudioModal />
+        </Suspense>
+      )}
+
+      {isResearchOpen && (
+        <Suspense fallback={null}>
+          <DeepResearchModal
+            isOpen={isResearchOpen}
+            onClose={closeResearch}
+            targetWorkId={researchInitialWorkId}
+          />
+        </Suspense>
+      )}
       <TaskProgressCenter />
       <ToastContainer />
       <ConfirmDialog />

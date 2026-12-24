@@ -116,6 +116,10 @@ impl Database {
     pub fn init_schema(&self) -> DbResult<()> {
         let conn = self.conn()?;
 
+        if get_user_version(&conn)? == CURRENT_SCHEMA_VERSION && table_exists(&conn, "projects")? {
+            return Ok(());
+        }
+
         let needs_projects_migration = table_exists(&conn, "projects")? && {
             let cols = table_columns(&conn, "projects")?;
             !cols.contains("source_dir")
