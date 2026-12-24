@@ -3,6 +3,7 @@
 pub mod ass;
 pub mod factory;
 pub mod formatting;
+pub mod karaoke_ass;
 pub mod live_preview;
 pub mod qa_linter;
 pub mod sbv;

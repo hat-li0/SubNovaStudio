@@ -1,6 +1,8 @@
 use crate::error::ApiError;
 use crate::state::AppState;
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::Json;
 use serde::Deserialize;
 use std::path::Path as StdPath;
@@ -11,6 +13,7 @@ use subnova_core::{
 };
 use subnova_media::waveform_peaks::{extract_waveform_peaks, DEFAULT_PEAKS_PER_SECOND};
 use subnova_media::MediaError;
+use subnova_subtitles::karaoke_ass::{export_shorts_karaoke_ass, ShortsKaraokePreset};
 use subnova_subtitles::live_preview::build_live_ass_preview;
 use subnova_subtitles::ExportMode;
 
@@ -31,6 +34,45 @@ pub struct PreviewAssQuery {
     pub font_name: Option<String>,
     #[serde(default)]
     pub font_size: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExportShortsAssQuery {
+    #[serde(default)]
+    pub preset: Option<String>,
+    #[serde(default)]
+    pub font_name: Option<String>,
+    #[serde(default)]
+    pub font_size: Option<u32>,
+}
+
+fn sanitize_filename_stem(raw: &str) -> String {
+    let base = StdPath::new(raw)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(raw);
+    let cleaned: String = base
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii()
+                && !matches!(
+                    c,
+                    '"' | '\\' | '/' | ':' | '*' | '?' | '<' | '>' | '|' | '\r' | '\n'
+                )
+            {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(|c: char| c == ' ' || c == '.');
+    if trimmed.is_empty() {
+        "project".to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn map_media_error(err: MediaError) -> ApiError {
@@ -371,4 +413,43 @@ pub async fn transcribe_with_whisper(
     );
 
     Ok(Json(response))
+}
+
+pub async fn export_shorts_ass(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Query(q): Query<ExportShortsAssQuery>,
+) -> Result<axum::response::Response, ApiError> {
+    let pid = project_id.clone();
+    let project = state
+        .db
+        .run_blocking(move |db| db.get_project(&pid))
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("Project not found: {project_id}")))?;
+
+    let preset = ShortsKaraokePreset::parse(q.preset.as_deref().unwrap_or("highlight"));
+    let font_name = q.font_name.as_deref().unwrap_or("Cairo");
+    let font_size = q.font_size.unwrap_or(72);
+
+    let ass = export_shorts_karaoke_ass(&project.cues, preset, font_name, font_size);
+
+    let raw_name = project
+        .original_filename
+        .as_deref()
+        .or(project.media_filename.as_deref())
+        .unwrap_or(&project.name);
+    let stem = sanitize_filename_stem(raw_name);
+    let content_disposition = format!("attachment; filename=\"{stem}_shorts.ass\"");
+
+    let mut resp = axum::response::Response::new(Body::from(ass.into_bytes()));
+    *resp.status_mut() = StatusCode::OK;
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    if let Ok(cd_val) = HeaderValue::from_str(&content_disposition) {
+        resp.headers_mut()
+            .insert(header::CONTENT_DISPOSITION, cd_val);
+    }
+    Ok(resp)
 }

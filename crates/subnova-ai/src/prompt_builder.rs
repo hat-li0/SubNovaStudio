@@ -490,6 +490,54 @@ fn build_glossary_block(
     out
 }
 
+/// Enriches cue speaker tags using `speaker_map` and a `SeriesBible` for prompt rendering
+/// (e.g., `SPEAKER_01` -> `Mikasa [female|أنتِ|stoic]`).
+/// Strict no-op when `speaker_map` is empty or `bible` is `None`.
+pub fn enrich_cues_with_speaker_metadata(
+    cues: &[SubtitleCue],
+    speaker_map: &std::collections::HashMap<String, String>,
+    bible: Option<&subnova_core::SeriesBible>,
+) -> Vec<SubtitleCue> {
+    let Some(bible) = bible else {
+        return cues.to_vec();
+    };
+    if speaker_map.is_empty() {
+        return cues.to_vec();
+    }
+
+    cues.iter()
+        .map(|cue| {
+            let mut enriched = cue.clone();
+            if let Some(ref raw_speaker) = cue.speaker {
+                if let Some(ch) =
+                    crate::continuity::resolve_speaker_character(raw_speaker, speaker_map, bible)
+                {
+                    let mut meta = Vec::with_capacity(3);
+                    let gender = ch.gender.trim();
+                    if !gender.is_empty() {
+                        meta.push(gender);
+                    }
+                    let pronoun = ch.pronoun_lock.trim();
+                    if !pronoun.is_empty() {
+                        meta.push(pronoun);
+                    }
+                    let register = ch.speech_register.trim();
+                    if !register.is_empty() {
+                        meta.push(register);
+                    }
+                    let label = if meta.is_empty() {
+                        ch.name.trim().to_string()
+                    } else {
+                        format!("{} [{}]", ch.name.trim(), meta.join("|"))
+                    };
+                    enriched.speaker = Some(label);
+                }
+            }
+            enriched
+        })
+        .collect()
+}
+
 /// Builds a system prompt with an optional compact, token-bounded `SeriesBible`
 /// gender/pronoun lock block appended when active.
 pub fn build_system_prompt_with_bible(

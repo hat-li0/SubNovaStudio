@@ -113,6 +113,18 @@ impl AppConfig {
         self.whisper_dir().join("tmp")
     }
 
+    pub fn models_dir(&self) -> PathBuf {
+        self.data_dir.join("models")
+    }
+
+    pub fn vocal_isolation_models_dir(&self) -> PathBuf {
+        self.models_dir().join("vocal_isolation")
+    }
+
+    pub fn diarization_models_dir(&self) -> PathBuf {
+        self.models_dir().join("diarization")
+    }
+
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
         fs::create_dir_all(&self.data_dir)?;
         fs::create_dir_all(self.backups_dir())?;

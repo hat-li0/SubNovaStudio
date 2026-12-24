@@ -1,4 +1,5 @@
 pub mod batch;
+pub mod diarization;
 pub mod health;
 pub mod media;
 pub mod phase4_media;

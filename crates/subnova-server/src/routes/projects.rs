@@ -189,6 +189,7 @@ pub async fn create_project(
         updated_at: now,
         cues: Vec::new(),
         glossary: Vec::new(),
+        speaker_map: Default::default(),
     };
 
     let created = state

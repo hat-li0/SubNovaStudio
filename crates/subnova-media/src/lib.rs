@@ -2,10 +2,12 @@
 
 pub mod audio_sync;
 pub mod binary;
+pub mod diarization;
 pub mod extractor;
 pub mod ffprobe;
 pub mod folder_scanner;
 pub mod font_subsetter;
+pub mod frame_extract;
 pub mod muxer;
 pub mod process;
 pub mod scene_detect;

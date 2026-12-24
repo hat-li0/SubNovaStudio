@@ -91,6 +91,7 @@ async fn test_oracle_41_43_translation_job_isolated_retry_and_session_cache_rout
             },
         ],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     state.db.create_project(&proj).unwrap();
 
@@ -282,6 +283,7 @@ async fn test_oracle_41_43_translation_job_isolated_retry_and_session_cache_rout
             ..Default::default()
         }],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     state.db.create_project(&locked_proj).unwrap();
 

@@ -14,7 +14,7 @@ use std::time::Instant;
 use subnova_core::{
     atomic_replace_file, atomic_write_bytes, AppConfig, GpuInfo, HardwareProfile, SubtitleCue,
     WhisperDownloadResponse, WhisperModelInfo, WhisperStatusResponse, WhisperTranscribeRequest,
-    WhisperTranscribeResponse,
+    WhisperTranscribeResponse, WordTiming,
 };
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
@@ -626,6 +626,198 @@ pub fn parse_whisper_output_cues(output: &str) -> Vec<SubtitleCue> {
     cues
 }
 
+fn is_special_whisper_token(trimmed: &str) -> bool {
+    trimmed.is_empty()
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+        || (trimmed.starts_with("<_") && trimmed.ends_with('>'))
+}
+
+pub fn parse_whisper_json_full_cues(json_str: &str) -> MediaResult<Vec<SubtitleCue>> {
+    let root: serde_json::Value = serde_json::from_str(json_str)
+        .map_err(|e| MediaError::ParseError(format!("Invalid Whisper JSON output: {e}")))?;
+    let segments = root
+        .get("transcription")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            MediaError::ParseError("Whisper JSON missing 'transcription' array".to_string())
+        })?;
+
+    let mut cues = Vec::new();
+    let mut next_id: i64 = 1;
+
+    for seg in segments {
+        let text = seg
+            .get("text")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("");
+        if text.is_empty() {
+            continue;
+        }
+        let Some(offsets) = seg.get("offsets") else {
+            continue;
+        };
+        let (Some(raw_from), Some(raw_to)) = (
+            offsets.get("from").and_then(|v| v.as_i64()),
+            offsets.get("to").and_then(|v| v.as_i64()),
+        ) else {
+            continue;
+        };
+        let start_ms = raw_from.max(0);
+        let end_ms = raw_to.max(start_ms + 50);
+
+        let word_timings = seg.get("tokens").and_then(|v| v.as_array()).and_then(|tokens| {
+            let mut words: Vec<WordTiming> = Vec::new();
+            let mut cur_word = String::new();
+            let mut cur_start: i64 = 0;
+            let mut cur_end: i64 = 0;
+            let mut prob_sum: f32 = 0.0;
+            let mut prob_count: u32 = 0;
+
+            let flush = |words: &mut Vec<WordTiming>,
+                         cur_word: &mut String,
+                         cur_start: i64,
+                         cur_end: i64,
+                         prob_sum: &mut f32,
+                         prob_count: &mut u32| {
+                let w = cur_word.trim();
+                if !w.is_empty() {
+                    let probability = (*prob_count > 0).then(|| *prob_sum / (*prob_count as f32));
+                    words.push(WordTiming {
+                        word: w.to_string(),
+                        start_ms: cur_start.max(0),
+                        end_ms: cur_end.max(cur_start.max(0)),
+                        probability,
+                    });
+                }
+                cur_word.clear();
+                *prob_sum = 0.0;
+                *prob_count = 0;
+            };
+
+            for tok in tokens {
+                let Some(raw_tok_text) = tok.get("text").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let trimmed = raw_tok_text.trim();
+                if is_special_whisper_token(trimmed) {
+                    continue;
+                }
+                let tok_offsets = tok.get("offsets");
+                let tok_from = tok_offsets
+                    .and_then(|o| o.get("from"))
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(start_ms)
+                    .max(0);
+                let tok_to = tok_offsets
+                    .and_then(|o| o.get("to"))
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(tok_from)
+                    .max(tok_from);
+                let tok_prob = tok.get("p").and_then(|v| v.as_f64()).map(|p| p as f32);
+
+                let starts_new_word = raw_tok_text
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_whitespace);
+
+                if !cur_word.is_empty() && starts_new_word {
+                    flush(
+                        &mut words,
+                        &mut cur_word,
+                        cur_start,
+                        cur_end,
+                        &mut prob_sum,
+                        &mut prob_count,
+                    );
+                }
+
+                if cur_word.is_empty() {
+                    cur_start = tok_from;
+                    cur_end = tok_to;
+                    cur_word.push_str(trimmed);
+                } else {
+                    cur_end = cur_end.max(tok_to);
+                    cur_word.push_str(trimmed);
+                }
+
+                if let Some(p) = tok_prob {
+                    prob_sum += p;
+                    prob_count += 1;
+                }
+            }
+
+            if !cur_word.is_empty() {
+                flush(
+                    &mut words,
+                    &mut cur_word,
+                    cur_start,
+                    cur_end,
+                    &mut prob_sum,
+                    &mut prob_count,
+                );
+            }
+
+            (!words.is_empty()).then_some(words)
+        });
+
+        cues.push(SubtitleCue {
+            id: next_id,
+            start_ms,
+            end_ms,
+            text: text.to_string(),
+            word_timings,
+            ..SubtitleCue::default()
+        });
+        next_id += 1;
+    }
+
+    Ok(cues)
+}
+
+pub fn discover_vocal_isolation_onnx_model(models_dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(models_dir).ok()?;
+    let mut candidates: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("onnx"))
+        })
+        .collect();
+    candidates.sort();
+    candidates.into_iter().next()
+}
+
+pub fn build_whisper_audio_extract_args(
+    media_path: &Path,
+    wav_path: &Path,
+    vocal_isolation: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "-y".to_string(),
+        "-v".to_string(),
+        "error".to_string(),
+        "-i".to_string(),
+        media_path.to_string_lossy().into_owned(),
+        "-vn".to_string(),
+        "-ac".to_string(),
+        "1".to_string(),
+        "-ar".to_string(),
+        "16000".to_string(),
+    ];
+    if vocal_isolation {
+        args.push("-af".to_string());
+        args.push("highpass=f=120,lowpass=f=7500,afftdn=nf=-25".to_string());
+    }
+    args.push("-c:a".to_string());
+    args.push("pcm_s16le".to_string());
+    args.push(wav_path.to_string_lossy().into_owned());
+    args
+}
+
 pub fn build_ascii_temp_wav_path(tmp_dir: &Path) -> PathBuf {
     tmp_dir.join(format!("whisper_{}.wav", uuid::Uuid::new_v4().simple()))
 }
@@ -703,6 +895,7 @@ fn build_whisper_cmd(
     wav_path: &Path,
     language: Option<&str>,
     use_gpu: bool,
+    json_output_prefix: Option<&Path>,
 ) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(bin_path);
     cmd.arg("-m").arg(model_path);
@@ -715,6 +908,9 @@ fn build_whisper_cmd(
     }
     if !use_gpu {
         cmd.arg("--no-gpu");
+    }
+    if let Some(prefix) = json_output_prefix {
+        cmd.arg("-ojf").arg("-of").arg(prefix);
     }
     cmd.arg("-np");
     cmd
@@ -764,14 +960,26 @@ pub async fn transcribe_media(
     let ascii_wav = build_ascii_temp_wav_path(&tmp_dir);
     let _wav_guard = TempFileGuard(ascii_wav.clone());
 
+    if req.vocal_isolation {
+        if let Some(onnx_path) =
+            discover_vocal_isolation_onnx_model(&config.vocal_isolation_models_dir())
+        {
+            tracing::info!(
+                model = %onnx_path.display(),
+                "Discovered optional vocal isolation ONNX model; falling back to FFmpeg filter chain"
+            );
+        } else {
+            tracing::info!(
+                "No vocal isolation ONNX model found; using FFmpeg vocal isolation filter chain"
+            );
+        }
+    }
+
     on_progress(10, "Extracting 16 kHz mono audio...");
     let ffmpeg_bin = find_binary("ffmpeg");
+    let ff_args = build_whisper_audio_extract_args(&media_path, &ascii_wav, req.vocal_isolation);
     let mut ff_cmd = tokio::process::Command::new(&ffmpeg_bin);
-    ff_cmd
-        .args(["-y", "-v", "error", "-i"])
-        .arg(&media_path)
-        .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
-        .arg(&ascii_wav);
+    ff_cmd.args(&ff_args);
 
     let (ff_status, _ff_out, ff_err) = run_command_with_cancel(ff_cmd, cancel.as_ref()).await?;
     if !ff_status.success() {
@@ -791,6 +999,16 @@ pub async fn transcribe_media(
         .use_gpu
         .unwrap_or_else(|| primary_gpu.is_some() && gpu_vram_gb >= model_spec.min_vram_gb);
 
+    let (json_output_prefix, _json_guard) = if req.word_timestamps {
+        let prefix = tmp_dir.join(format!("whisper_{}", uuid::Uuid::new_v4().simple()));
+        let mut json_os = prefix.as_os_str().to_os_string();
+        json_os.push(".json");
+        let json_path = PathBuf::from(json_os);
+        (Some(prefix), Some(TempFileGuard(json_path)))
+    } else {
+        (None, None)
+    };
+
     on_progress(
         35,
         if want_gpu {
@@ -801,7 +1019,14 @@ pub async fn transcribe_media(
     );
 
     let (status, stdout, stderr) = run_command_with_cancel(
-        build_whisper_cmd(&bin_path, &model_path, &ascii_wav, req.language.as_deref(), want_gpu),
+        build_whisper_cmd(
+            &bin_path,
+            &model_path,
+            &ascii_wav,
+            req.language.as_deref(),
+            want_gpu,
+            json_output_prefix.as_deref(),
+        ),
         cancel.as_ref(),
     )
     .await?;
@@ -818,7 +1043,14 @@ pub async fn transcribe_media(
         on_progress(55, "GPU failed; retrying transcription on CPU...");
 
         let (cpu_status, cpu_stdout, cpu_stderr) = run_command_with_cancel(
-            build_whisper_cmd(&bin_path, &model_path, &ascii_wav, req.language.as_deref(), false),
+            build_whisper_cmd(
+                &bin_path,
+                &model_path,
+                &ascii_wav,
+                req.language.as_deref(),
+                false,
+                json_output_prefix.as_deref(),
+            ),
             cancel.as_ref(),
         )
         .await?;
@@ -840,7 +1072,34 @@ pub async fn transcribe_media(
     };
 
     on_progress(90, "Parsing Whisper timestamps...");
-    let cues = parse_whisper_output_cues(&final_stdout);
+    let cues = if let Some(ref prefix) = json_output_prefix {
+        let mut json_os = prefix.as_os_str().to_os_string();
+        json_os.push(".json");
+        let json_path = PathBuf::from(json_os);
+        match std::fs::read_to_string(&json_path) {
+            Ok(raw_json) => match parse_whisper_json_full_cues(&raw_json) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        path = %json_path.display(),
+                        "Failed to parse Whisper -ojf JSON; falling back to stdout timestamps"
+                    );
+                    parse_whisper_output_cues(&final_stdout)
+                }
+            },
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    path = %json_path.display(),
+                    "Whisper -ojf JSON file missing or unreadable; falling back to stdout timestamps"
+                );
+                parse_whisper_output_cues(&final_stdout)
+            }
+        }
+    } else {
+        parse_whisper_output_cues(&final_stdout)
+    };
     let duration_ms = started.elapsed().as_millis() as u64;
 
     on_progress(100, "Transcription complete.");
@@ -1232,5 +1491,96 @@ whisper_init_from_file: loading model
         );
         // Binary may or may not exist in system PATH; assert consistent fields.
         assert_eq!(status.binary_installed, status.binary_path.is_some());
+    }
+
+    #[test]
+    fn parse_whisper_json_full_cues_merges_subwords_and_skips_special_tokens() {
+        let json = r#"{
+            "transcription": [
+                {
+                    "offsets": { "from": 1000, "to": 2800 },
+                    "text": " Playing together",
+                    "tokens": [
+                        { "text": "[_BEG_]", "offsets": { "from": 1000, "to": 1000 }, "p": 0.99 },
+                        { "text": " Play", "offsets": { "from": 1000, "to": 1400 }, "p": 0.90 },
+                        { "text": "ing", "offsets": { "from": 1400, "to": 1700 }, "p": 0.80 },
+                        { "text": " together", "offsets": { "from": 1750, "to": 2700 }, "p": 0.95 },
+                        { "text": "<_TT_140>", "offsets": { "from": 2700, "to": 2800 }, "p": 1.0 }
+                    ]
+                },
+                {
+                    "offsets": { "from": 3000, "to": 4200 },
+                    "text": "مرحباً بالعالم",
+                    "tokens": [
+                        { "text": "مرحباً", "offsets": { "from": 3000, "to": 3500 }, "p": 0.92 },
+                        { "text": " بالعالم", "offsets": { "from": 3550, "to": 4200 }, "p": 0.88 }
+                    ]
+                },
+                {
+                    "offsets": { "from": 5000, "to": 5500 },
+                    "text": "   "
+                }
+            ]
+        }"#;
+
+        let cues = parse_whisper_json_full_cues(json).expect("valid whisper json");
+        assert_eq!(cues.len(), 2);
+
+        assert_eq!(cues[0].id, 1);
+        assert_eq!(cues[0].start_ms, 1000);
+        assert_eq!(cues[0].end_ms, 2800);
+        assert_eq!(cues[0].text, "Playing together");
+        let w0 = cues[0].word_timings.as_ref().expect("word_timings present");
+        assert_eq!(w0.len(), 2);
+        assert_eq!(w0[0].word, "Playing");
+        assert_eq!(w0[0].start_ms, 1000);
+        assert_eq!(w0[0].end_ms, 1700);
+        assert!(w0[0].probability.expect("prob") > 0.84 && w0[0].probability.expect("prob") < 0.86);
+        assert_eq!(w0[1].word, "together");
+        assert_eq!(w0[1].start_ms, 1750);
+        assert_eq!(w0[1].end_ms, 2700);
+
+        assert_eq!(cues[1].id, 2);
+        let w1 = cues[1].word_timings.as_ref().expect("arabic word_timings");
+        assert_eq!(w1.len(), 2);
+        assert_eq!(w1[0].word, "مرحباً");
+        assert_eq!(w1[1].word, "بالعالم");
+    }
+
+    #[test]
+    fn parse_whisper_json_full_cues_rejects_invalid_json() {
+        assert!(parse_whisper_json_full_cues("{not-json").is_err());
+        assert!(parse_whisper_json_full_cues(r#"{"other": []}"#).is_err());
+    }
+
+    #[test]
+    fn discover_vocal_isolation_onnx_model_finds_onnx_or_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(discover_vocal_isolation_onnx_model(&dir.path().join("missing")).is_none());
+        assert!(discover_vocal_isolation_onnx_model(dir.path()).is_none());
+
+        std::fs::write(dir.path().join("readme.txt"), b"info").expect("write txt");
+        assert!(discover_vocal_isolation_onnx_model(dir.path()).is_none());
+
+        let onnx = dir.path().join("uvr_mdx.onnx");
+        std::fs::write(&onnx, b"onnx-stub").expect("write onnx");
+        assert_eq!(discover_vocal_isolation_onnx_model(dir.path()), Some(onnx));
+    }
+
+    #[test]
+    fn build_whisper_audio_extract_args_toggles_vocal_isolation_filter() {
+        let media = Path::new("input.mkv");
+        let wav = Path::new("out.wav");
+
+        let plain = build_whisper_audio_extract_args(media, wav, false);
+        assert!(!plain.iter().any(|a| a == "-af"));
+        assert_eq!(plain.last().map(String::as_str), Some("out.wav"));
+
+        let isolated = build_whisper_audio_extract_args(media, wav, true);
+        let af_idx = isolated.iter().position(|a| a == "-af").expect("-af present");
+        assert_eq!(
+            isolated.get(af_idx + 1).map(String::as_str),
+            Some("highpass=f=120,lowpass=f=7500,afftdn=nf=-25")
+        );
     }
 }

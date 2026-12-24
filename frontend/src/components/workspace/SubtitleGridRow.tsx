@@ -2,7 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { SubtitleCue, QAWarning, WorkCharacter, CueReviewStatus } from '../../core/types';
 import { getArabicFontCssFamily } from '../../core/arabicFonts';
 import { useI18nStore } from '../../store/i18nStore';
-import { AlertCircle, AlertTriangle, Check, Info, User, Sparkles, Move, Compass, Lock, Flag, CheckCircle2, Circle } from 'lucide-react';
+import { useProjectStore } from '../../store/projectStore';
+import { api } from '../../services/api';
+import { AlertCircle, AlertTriangle, Check, Info, User, Sparkles, Move, Compass, Lock, Flag, CheckCircle2, Circle, Camera, Loader2, X } from 'lucide-react';
 
 const REVIEW_STATUS_ORDER: CueReviewStatus[] = ['draft', 'reviewed', 'flagged', 'locked'];
 const EMPTY_CHARACTERS: WorkCharacter[] = [];
@@ -86,10 +88,16 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
 }) => {
   const t = useI18nStore((s) => s.t);
   useI18nStore((s) => s.locale);
+  const speakerMap = useProjectStore((s) => s.currentProject?.speaker_map);
+  const mediaPath = useProjectStore((s) => s.currentProject?.media_path);
   const [isEditing, setIsEditing] = useState(false);
   const [localText, setLocalText] = useState(cue.translated_text);
   const [isEditingSource, setIsEditingSource] = useState(false);
   const [localSourceText, setLocalSourceText] = useState(cue.text);
+  const [framePopoverOpen, setFramePopoverOpen] = useState(false);
+  const [frameLoading, setFrameLoading] = useState(false);
+  const [frameDataUrl, setFrameDataUrl] = useState<string | null>(null);
+  const [frameError, setFrameError] = useState<string | null>(null);
 
   useEffect(() => {
     setLocalText(cue.translated_text);
@@ -98,6 +106,38 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
   useEffect(() => {
     setLocalSourceText(cue.text);
   }, [cue.text]);
+
+  useEffect(() => {
+    setFramePopoverOpen(false);
+    setFrameDataUrl(null);
+    setFrameError(null);
+  }, [cue.id, mediaPath]);
+
+  const handleToggleFramePreview = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!mediaPath) return;
+    if (framePopoverOpen) {
+      setFramePopoverOpen(false);
+      return;
+    }
+    setFramePopoverOpen(true);
+    if (frameDataUrl || frameLoading) return;
+    setFrameLoading(true);
+    setFrameError(null);
+    try {
+      const midMs = Math.round((cue.start_ms + cue.end_ms) / 2);
+      const res = await api.previewVideoFrame(mediaPath, midMs, cue.id);
+      setFrameDataUrl(`data:${res.mime_type || 'image/jpeg'};base64,${res.base64_jpeg}`);
+    } catch {
+      setFrameError(t('vlmFramePreviewFailed'));
+    } finally {
+      setFrameLoading(false);
+    }
+  };
+
+  const rawSpeaker = cue.speaker?.trim() || '';
+  const mappedSpeaker = rawSpeaker && speakerMap?.[rawSpeaker] ? speakerMap[rawSpeaker] : rawSpeaker;
+  const speakerInWorkChars = Boolean(rawSpeaker && workCharacters.some((ch) => ch.source_name === rawSpeaker));
 
   useEffect(() => {
     if (shouldStartEditing && !isTranslating) {
@@ -208,6 +248,8 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
         contain: 'layout style',
       }}
       className={`grid grid-cols-[44px_52px_115px_115px_64px_1fr_1fr_68px_142px] items-center px-3 py-2 border-b border-obsidian-border/60 text-xs cursor-pointer select-none ${
+        framePopoverOpen ? 'z-30 ' : ''
+      }${
         isTranslating
           ? 'bg-cyan-950/40 border-signal-cyan/60'
           : isActive
@@ -256,29 +298,43 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
         }}
       >
         {workCharacters.length > 0 ? (
-          <select
-            value={cue.speaker || ''}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => onUpdateCue(cue.id, { speaker: e.target.value || null })}
-            title={t('rowAssignSpeakerTitle')}
-            className={`text-[10px] px-1 py-0.5 rounded border outline-none shrink-0 max-w-[95px] cursor-pointer ${
-              cue.speaker
-                ? 'bg-brand-primary/15 border-brand-primary/40 text-brand-primary font-semibold'
-                : 'bg-obsidian-hover border-obsidian-border text-slate-400'
-            }`}
-          >
-            <option value="">{t('rowSpeakerPlaceholder')}</option>
-            {workCharacters.map((ch) => (
-              <option key={ch.id} value={ch.source_name}>
-                {ch.arabic_name || ch.source_name}
-              </option>
-            ))}
-          </select>
+          <>
+            <select
+              value={speakerInWorkChars ? rawSpeaker : ''}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => onUpdateCue(cue.id, { speaker: e.target.value || null })}
+              title={t('rowAssignSpeakerTitle')}
+              className={`text-[10px] px-1 py-0.5 rounded border outline-none shrink-0 max-w-[95px] cursor-pointer ${
+                speakerInWorkChars
+                  ? 'bg-brand-primary/15 border-brand-primary/40 text-brand-primary font-semibold'
+                  : 'bg-obsidian-hover border-obsidian-border text-slate-400'
+              }`}
+            >
+              <option value="">{t('rowSpeakerPlaceholder')}</option>
+              {workCharacters.map((ch) => (
+                <option key={ch.id} value={ch.source_name}>
+                  {ch.arabic_name || ch.source_name}
+                </option>
+              ))}
+            </select>
+            {rawSpeaker && !speakerInWorkChars && (
+              <span
+                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 font-medium shrink-0 max-w-[110px] truncate"
+                title={rawSpeaker !== mappedSpeaker ? `${mappedSpeaker} (${rawSpeaker})` : rawSpeaker}
+              >
+                <User className="w-2.5 h-2.5 shrink-0" />
+                <span className="truncate">{mappedSpeaker}</span>
+              </span>
+            )}
+          </>
         ) : (
-          cue.speaker && (
-            <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-obsidian-hover text-brand-primary font-medium shrink-0">
-              <User className="w-2.5 h-2.5" />
-              {cue.speaker}
+          rawSpeaker && (
+            <span
+              className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 font-medium shrink-0 max-w-[110px] truncate"
+              title={rawSpeaker !== mappedSpeaker ? `${mappedSpeaker} (${rawSpeaker})` : rawSpeaker}
+            >
+              <User className="w-2.5 h-2.5 shrink-0" />
+              <span className="truncate">{mappedSpeaker}</span>
             </span>
           )
         )}
@@ -397,6 +453,59 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
             <Circle className="w-3 h-3" />
           )}
         </button>
+        {mediaPath && (
+          <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={handleToggleFramePreview}
+              title={t('vlmFramePreviewBtn')}
+              aria-label={t('vlmFramePreviewBtn')}
+              aria-expanded={framePopoverOpen}
+              className={`p-1 rounded border transition-colors shrink-0 ${
+                framePopoverOpen
+                  ? 'bg-indigo-950/80 text-indigo-300 border-indigo-500/70'
+                  : 'border-obsidian-border bg-obsidian-canvas text-slate-400 hover:text-indigo-300 hover:border-indigo-500/50'
+              }`}
+            >
+              <Camera className="w-3 h-3" />
+            </button>
+            {framePopoverOpen && (
+              <div className="absolute top-full end-0 mt-1.5 z-40 w-60 rounded-lg bg-obsidian-elevated border border-obsidian-border shadow-2xl p-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-300">
+                  <span className="font-semibold truncate">{t('vlmFramePreviewTitle')}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="font-mono text-slate-400 tabular-nums ltr-isolated">
+                      {formatTimestamp(Math.round((cue.start_ms + cue.end_ms) / 2))}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFramePopoverOpen(false)}
+                      aria-label={t('closeBtn')}
+                      className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-obsidian-hover"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                {frameLoading ? (
+                  <div className="h-28 rounded bg-obsidian-canvas border border-obsidian-border flex items-center justify-center text-indigo-400">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  </div>
+                ) : frameError ? (
+                  <div className="p-2 rounded bg-rose-950/40 border border-rose-800/50 text-[10px] text-rose-300 text-center">
+                    {frameError}
+                  </div>
+                ) : frameDataUrl ? (
+                  <img
+                    src={frameDataUrl}
+                    alt={t('vlmFramePreviewTitle')}
+                    className="w-full rounded border border-obsidian-border object-cover aspect-video bg-black"
+                  />
+                ) : null}
+              </div>
+            )}
+          </div>
+        )}
         {onOpenAlternatives && (
           <button
             type="button"

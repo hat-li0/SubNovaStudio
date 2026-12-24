@@ -707,6 +707,7 @@ impl TranslationQueueManager {
                 }
             }
         }
+        let mut loaded_series_bible: Option<subnova_core::SeriesBible> = None;
         if let Some(ref bid) = project.series_bible_id {
             let bid_clone = bid.clone();
             if let Ok(Some(bible)) = self
@@ -714,9 +715,10 @@ impl TranslationQueueManager {
                 .run_blocking(move |db| db.get_series_bible(&bid_clone))
                 .await
             {
-                let sb_block = crate::continuity::build_compact_series_bible_context(
+                let sb_block = crate::continuity::build_compact_series_bible_context_with_speakers(
                     &bible,
                     &project.cues,
+                    &project.speaker_map,
                     900,
                 );
                 if !sb_block.is_empty() {
@@ -730,8 +732,15 @@ impl TranslationQueueManager {
                     };
                     cfg.custom_instruction = Some(combined);
                 }
+                loaded_series_bible = Some(bible);
             }
         }
+        let project_media_path = project
+            .media_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from);
         let local_adapter = if is_local_provider(&cfg.provider) {
             match LocalAIAdapter::new(
                 cfg.provider.clone(),
@@ -901,6 +910,9 @@ impl TranslationQueueManager {
                         &to_translate,
                         &prev_ctx,
                         &next_ctx,
+                        loaded_series_bible.as_ref(),
+                        &project.speaker_map,
+                        project_media_path.as_deref(),
                     )
                     .await
                 {
@@ -1161,6 +1173,9 @@ impl TranslationQueueManager {
                     &item,
                     &[],
                     &[],
+                    loaded_series_bible.as_ref(),
+                    &project.speaker_map,
+                    project_media_path.as_deref(),
                 )
                 .await
             {
@@ -1341,6 +1356,7 @@ impl TranslationQueueManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn translate_with_bisection<'a>(
         &'a self,
         cfg: &'a TranslationConfig,
@@ -1349,10 +1365,23 @@ impl TranslationQueueManager {
         items: &'a [(SubtitleCue, String, FormatMetadata)],
         prev_ctx: &'a [SubtitleCue],
         next_ctx: &'a [SubtitleCue],
+        series_bible: Option<&'a subnova_core::SeriesBible>,
+        speaker_map: &'a HashMap<String, String>,
+        media_path: Option<&'a std::path::Path>,
     ) -> BoxedTranslateFuture<'a> {
         Box::pin(async move {
             match self
-                .translate_chunk(cfg, local_adapter, glossary, items, prev_ctx, next_ctx)
+                .translate_chunk(
+                    cfg,
+                    local_adapter,
+                    glossary,
+                    items,
+                    prev_ctx,
+                    next_ctx,
+                    series_bible,
+                    speaker_map,
+                    media_path,
+                )
                 .await
             {
                 Ok(m) => Ok(m),
@@ -1366,6 +1395,9 @@ impl TranslationQueueManager {
                             &items[..mid],
                             prev_ctx,
                             next_ctx,
+                            series_bible,
+                            speaker_map,
+                            media_path,
                         )
                         .await?;
                     let right = self
@@ -1376,6 +1408,9 @@ impl TranslationQueueManager {
                             &items[mid..],
                             prev_ctx,
                             next_ctx,
+                            series_bible,
+                            speaker_map,
+                            media_path,
                         )
                         .await?;
                     let mut merged = left;
@@ -1387,6 +1422,7 @@ impl TranslationQueueManager {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn translate_chunk(
         &self,
         cfg: &TranslationConfig,
@@ -1395,9 +1431,12 @@ impl TranslationQueueManager {
         items: &[(SubtitleCue, String, FormatMetadata)],
         prev_ctx: &[SubtitleCue],
         next_ctx: &[SubtitleCue],
+        series_bible: Option<&subnova_core::SeriesBible>,
+        speaker_map: &HashMap<String, String>,
+        media_path: Option<&std::path::Path>,
     ) -> AiResult<HashMap<i64, String>> {
         let glossary_terms: Vec<String> = glossary.iter().map(|g| g.term.clone()).collect();
-        let cues_for_prompt: Vec<SubtitleCue> = items
+        let raw_cues_for_prompt: Vec<SubtitleCue> = items
             .iter()
             .map(|(c, clean, _)| {
                 let mut cloned = c.clone();
@@ -1405,6 +1444,11 @@ impl TranslationQueueManager {
                 cloned
             })
             .collect();
+        let cues_for_prompt = crate::prompt_builder::enrich_cues_with_speaker_metadata(
+            &raw_cues_for_prompt,
+            speaker_map,
+            series_bible,
+        );
         let expected_ids: Vec<i64> = cues_for_prompt.iter().map(|c| c.id).collect();
 
         let use_tg = should_use_translategemma_fast_profile(&cfg.model, &cfg.translategemma_fast_profile);
@@ -1414,7 +1458,7 @@ impl TranslationQueueManager {
         let batch_glossary =
             match_batch_glossary(active_glossary, &cues_for_prompt, prev_ctx, next_ctx);
 
-        let (sys_prompt, user_prompt, expect_json) = if use_tg && !cfg.isolated_retry {
+        let (sys_prompt, mut user_prompt, expect_json) = if use_tg && !cfg.isolated_retry {
             let up = build_translategemma_user_prompt(
                 &cfg.source_lang,
                 &cfg.target_lang,
@@ -1446,25 +1490,78 @@ impl TranslationQueueManager {
             (Some(sp), up, true)
         };
 
+        // Best-effort VLM frame extraction; preserves byte-identical text-only payloads when off or empty
+        let mut vlm_frames = Vec::new();
+        if cfg.enable_vlm_context && !cfg.isolated_retry {
+            if let Some(mp) = media_path.filter(|p| p.is_file()) {
+                let target_ids = subnova_media::frame_extract::select_ambiguous_vlm_cue_ids(
+                    &raw_cues_for_prompt,
+                    cfg.vlm_max_cue_chars.unwrap_or(32),
+                    subnova_media::frame_extract::MAX_VLM_FRAMES_PER_BATCH,
+                );
+                for cid in target_ids {
+                    if let Some(cue) = raw_cues_for_prompt.iter().find(|c| c.id == cid) {
+                        let mid = cue.start_ms.saturating_add(cue.end_ms) / 2;
+                        if let Ok(frame) = subnova_media::frame_extract::extract_frame_jpeg_base64(
+                            mp,
+                            mid.max(0),
+                            cue.id,
+                            None,
+                        )
+                        .await
+                        {
+                            vlm_frames.push(frame);
+                        }
+                    }
+                }
+            }
+        }
+
+        let images_base64: Vec<String> = vlm_frames.iter().map(|f| f.base64_jpeg.clone()).collect();
+        if !vlm_frames.is_empty() {
+            user_prompt = crate::gemma4_profile::append_vlm_frame_note(&user_prompt, &vlm_frames);
+        }
+
         let raw_content = if let Some(adapter) = local_adapter {
             let yield_ms = cfg.gpu_yield_ms.unwrap_or(0);
-            let res = adapter
-                .chat(
-                    &cfg.model,
-                    sys_prompt.as_deref(),
-                    &user_prompt,
-                    cfg.temperature,
-                    cfg.repeat_penalty,
-                    cfg.top_p,
-                    cfg.min_p,
-                    2048,
-                    cfg.local_num_batch,
-                    cfg.local_num_ctx,
-                    yield_ms,
-                    expected_ids.len(),
-                    expect_json,
-                )
-                .await?;
+            let res = if images_base64.is_empty() {
+                adapter
+                    .chat(
+                        &cfg.model,
+                        sys_prompt.as_deref(),
+                        &user_prompt,
+                        cfg.temperature,
+                        cfg.repeat_penalty,
+                        cfg.top_p,
+                        cfg.min_p,
+                        2048,
+                        cfg.local_num_batch,
+                        cfg.local_num_ctx,
+                        yield_ms,
+                        expected_ids.len(),
+                        expect_json,
+                    )
+                    .await?
+            } else {
+                adapter
+                    .chat_with_images(
+                        &cfg.model,
+                        sys_prompt.as_deref(),
+                        &user_prompt,
+                        cfg.temperature,
+                        cfg.repeat_penalty,
+                        cfg.top_p,
+                        cfg.min_p,
+                        2048,
+                        cfg.local_num_batch,
+                        cfg.local_num_ctx,
+                        yield_ms,
+                        expected_ids.len(),
+                        expect_json,
+                        &images_base64,
+                    )
+                    .await?
+            };
             res.content
         } else {
             let key = resolve_api_key(&cfg.provider, cfg.api_key.as_deref(), &self.vault);
@@ -1472,17 +1569,43 @@ impl TranslationQueueManager {
             match cfg.provider {
                 ProviderId::Claude => {
                     let adapter = ClaudeAdapter::new(cfg.endpoint_url.as_deref(), key)?;
-                    adapter
-                        .chat(&cfg.model, &sys, &user_prompt, cfg.temperature)
-                        .await?
-                        .content
+                    if images_base64.is_empty() {
+                        adapter
+                            .chat(&cfg.model, &sys, &user_prompt, cfg.temperature)
+                            .await?
+                            .content
+                    } else {
+                        adapter
+                            .chat_with_images(
+                                &cfg.model,
+                                &sys,
+                                &user_prompt,
+                                cfg.temperature,
+                                &images_base64,
+                            )
+                            .await?
+                            .content
+                    }
                 }
                 ProviderId::Gemini => {
                     let adapter = GeminiAdapter::new(cfg.endpoint_url.as_deref(), key)?;
-                    adapter
-                        .chat(&cfg.model, &sys, &user_prompt, cfg.temperature)
-                        .await?
-                        .content
+                    if images_base64.is_empty() {
+                        adapter
+                            .chat(&cfg.model, &sys, &user_prompt, cfg.temperature)
+                            .await?
+                            .content
+                    } else {
+                        adapter
+                            .chat_with_images(
+                                &cfg.model,
+                                &sys,
+                                &user_prompt,
+                                cfg.temperature,
+                                &images_base64,
+                            )
+                            .await?
+                            .content
+                    }
                 }
                 _ => {
                     let adapter = CloudOpenAIAdapter::new(
@@ -1490,10 +1613,23 @@ impl TranslationQueueManager {
                         cfg.endpoint_url.as_deref(),
                         key,
                     )?;
-                    adapter
-                        .chat(&cfg.model, &sys, &user_prompt, cfg.temperature)
-                        .await?
-                        .content
+                    if images_base64.is_empty() {
+                        adapter
+                            .chat(&cfg.model, &sys, &user_prompt, cfg.temperature)
+                            .await?
+                            .content
+                    } else {
+                        adapter
+                            .chat_with_images(
+                                &cfg.model,
+                                &sys,
+                                &user_prompt,
+                                cfg.temperature,
+                                &images_base64,
+                            )
+                            .await?
+                            .content
+                    }
                 }
             }
         };
@@ -1637,6 +1773,7 @@ mod tests {
             updated_at: 1.0,
             cues,
             glossary: vec![],
+            speaker_map: Default::default(),
         }
     }
 

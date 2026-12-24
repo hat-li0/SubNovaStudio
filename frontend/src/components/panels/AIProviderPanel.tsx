@@ -14,7 +14,7 @@ import { usePlayerStore } from '../../store/playerStore';
 import { ARABIC_FONTS, DEFAULT_ARABIC_FONT, SOURCE_DEFAULT_FONT } from '../../core/arabicFonts';
 import { listAssHeaderFonts } from '../../core/subtitleLayout';
 import { FontBrowserModal } from '../modals/FontBrowserModal';
-import { RotateCcw, Calculator, Zap, ChevronDown, ChevronRight, Sliders, Sparkles, BookMarked, Filter, Type } from 'lucide-react';
+import { RotateCcw, Calculator, Zap, ChevronDown, ChevronRight, Sliders, Sparkles, BookMarked, Filter, Type, Eye } from 'lucide-react';
 
 export const AIProviderPanel: React.FC = () => {
   const config = useSettingsStore((s) => s.config);
@@ -399,6 +399,61 @@ export const AIProviderPanel: React.FC = () => {
           }}
           sourceHeaderFonts={listAssHeaderFonts(currentProject?.raw_ass_header)}
         />
+      </div>
+
+      {/* Visual Frame Context (VLM) */}
+      <div className="flex flex-col gap-2 bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border">
+        <label className="flex items-center justify-between gap-2 cursor-pointer">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Eye className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span className="text-[11px] font-semibold text-slate-200 truncate">
+              {t('vlmContextToggle')}
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            disabled={isTranslating}
+            checked={Boolean(config.enable_vlm_context)}
+            onChange={(e) =>
+              useSettingsStore.setState((s) => ({
+                config: {
+                  ...s.config,
+                  enable_vlm_context: e.target.checked,
+                  vlm_max_cue_chars: s.config.vlm_max_cue_chars ?? 32,
+                },
+              }))
+            }
+            className="rounded border-obsidian-border bg-obsidian-hover accent-cyan-500 cursor-pointer w-4 h-4 shrink-0 disabled:opacity-50"
+          />
+        </label>
+        <p className="text-[10px] text-slate-400 leading-relaxed">
+          {t('vlmContextHint')}
+        </p>
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-obsidian-border/50">
+          <label
+            htmlFor="vlm-max-cue-chars"
+            className="text-[10px] text-slate-300"
+          >
+            {t('vlmMaxCueCharsLabel')}
+          </label>
+          <input
+            id="vlm-max-cue-chars"
+            type="number"
+            min={4}
+            max={120}
+            step={1}
+            disabled={isTranslating || !config.enable_vlm_context}
+            value={config.vlm_max_cue_chars ?? 32}
+            onChange={(e) => {
+              const parsed = parseInt(e.target.value, 10);
+              const clamped = Number.isFinite(parsed) ? Math.max(4, Math.min(120, parsed)) : 32;
+              useSettingsStore.setState((s) => ({
+                config: { ...s.config, vlm_max_cue_chars: clamped },
+              }));
+            }}
+            className="w-16 bg-obsidian-hover border border-obsidian-border rounded px-1.5 py-0.5 text-center font-mono text-xs text-cyan-300 outline-none focus:border-cyan-500 ltr-isolated disabled:opacity-45"
+          />
+        </div>
       </div>
 
       {/* Manual Batch Size & Hardware Tuning Controls */}

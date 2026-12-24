@@ -18,6 +18,7 @@ fn make_cue(id: i64, text: &str, translated_text: &str) -> SubtitleCue {
         effect: String::new(),
         raw_tags: String::new(),
         review_status: CueReviewStatus::Draft,
+        word_timings: None,
     }
 }
 
@@ -219,6 +220,7 @@ fn abrupt_drop_without_checkpoint_preserves_wal_and_resumes_at_cue_6() {
             updated_at: 1.0,
             cues,
             glossary: Vec::new(),
+            speaker_map: Default::default(),
         };
         db.save_project(&project).expect("save_project");
 

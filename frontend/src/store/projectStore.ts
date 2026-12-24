@@ -55,6 +55,7 @@ interface ProjectState {
   mergeProjectGlossary: (projectId: string, entries: GlossaryEntry[]) => void;
   setIsDirty: (isDirty: boolean) => void;
   updateGlossary: (glossary: GlossaryEntry[]) => void;
+  setSpeakerMap: (speakerMap: Record<string, string>) => void;
 }
 
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -607,5 +608,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     pendingCuePatches.clear();
     set({ currentProject: { ...currentProject, glossary }, isDirty: true });
     scheduleAutoSave(get);
+  },
+
+  setSpeakerMap: (speakerMap) => {
+    const { currentProject } = get();
+    if (!currentProject) return;
+    set({ currentProject: { ...currentProject, speaker_map: speakerMap } });
   },
 }));

@@ -77,7 +77,8 @@ impl Database {
                 "
                 SELECT id, name, work_id, series_bible_id, media_path, media_duration_sec,
                        source_dir, original_filename, raw_ass_header,
-                       source_lang, target_lang, style_preset, created_at, updated_at
+                       source_lang, target_lang, style_preset, created_at, updated_at,
+                       speaker_map_json
                 FROM projects
                 WHERE id = ?1
                 ",
@@ -85,6 +86,10 @@ impl Database {
                 |row| {
                     let media_path: Option<String> = row.get(4)?;
                     let media_filename = Project::derive_media_filename(media_path.as_deref());
+                    let speaker_map: std::collections::HashMap<String, String> = row
+                        .get::<_, Option<String>>(14)?
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default();
                     Ok(Project {
                         id: row.get(0)?,
                         name: row.get(1)?,
@@ -109,6 +114,7 @@ impl Database {
                         updated_at: row.get::<_, Option<f64>>(13)?.unwrap_or(0.0),
                         cues: Vec::new(),
                         glossary: Vec::new(),
+                        speaker_map,
                     })
                 },
             )
@@ -121,13 +127,17 @@ impl Database {
         let mut cue_stmt = conn.prepare(
             "
             SELECT id, start_ms, end_ms, text, translated_text, speaker, style,
-                   layer, margin_l, margin_r, margin_v, effect, raw_tags, review_status
+                   layer, margin_l, margin_r, margin_v, effect, raw_tags, review_status,
+                   word_timings_json
             FROM cues
             WHERE project_id = ?1
             ORDER BY start_ms ASC, id ASC
             ",
         )?;
         let cue_rows = cue_stmt.query_map([project_id], |row| {
+            let word_timings = row
+                .get::<_, Option<String>>(14)?
+                .and_then(|s| serde_json::from_str(&s).ok());
             Ok(SubtitleCue {
                 id: row.get(0)?,
                 start_ms: row.get(1)?,
@@ -145,6 +155,7 @@ impl Database {
                 review_status: CueReviewStatus::parse(
                     &row.get::<_, Option<String>>(13)?.unwrap_or_default(),
                 ),
+                word_timings,
             })
         })?;
         for c in cue_rows {
@@ -180,13 +191,20 @@ impl Database {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
+        let speaker_map_json = if project.speaker_map.is_empty() {
+            None
+        } else {
+            serde_json::to_string(&project.speaker_map).ok()
+        };
+
         tx.execute(
             "
             INSERT INTO projects (
                 id, name, work_id, series_bible_id, media_path, media_duration_sec,
                 source_dir, original_filename, raw_ass_header,
-                source_lang, target_lang, style_preset, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                source_lang, target_lang, style_preset, created_at, updated_at,
+                speaker_map_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 work_id = excluded.work_id,
@@ -199,7 +217,8 @@ impl Database {
                 source_lang = excluded.source_lang,
                 target_lang = excluded.target_lang,
                 style_preset = excluded.style_preset,
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                speaker_map_json = excluded.speaker_map_json
             ",
             params![
                 project.id,
@@ -216,6 +235,7 @@ impl Database {
                 project.style_preset,
                 project.created_at,
                 project.updated_at,
+                speaker_map_json,
             ],
         )?;
 
@@ -226,12 +246,16 @@ impl Database {
                 INSERT INTO cues (
                     id, project_id, start_ms, end_ms, text, translated_text,
                     speaker, style, layer, margin_l, margin_r, margin_v, effect, raw_tags,
-                    review_status
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                    review_status, word_timings_json
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
                 ",
             )?;
             for cue in &project.cues {
                 let norm = cue.clone().normalized();
+                let word_timings_json = norm
+                    .word_timings
+                    .as_ref()
+                    .and_then(|wt| serde_json::to_string(wt).ok());
                 stmt.execute(params![
                     norm.id,
                     project.id,
@@ -248,6 +272,7 @@ impl Database {
                     norm.effect,
                     norm.raw_tags,
                     norm.review_status.as_str(),
+                    word_timings_json,
                 ])?;
             }
         }
@@ -333,6 +358,7 @@ impl Database {
                         review_status: CueReviewStatus::parse(
                             &row.get::<_, Option<String>>(13)?.unwrap_or_default(),
                         ),
+                        word_timings: None,
                     })
                 },
             )
@@ -389,6 +415,24 @@ impl Database {
         Ok(Some(cue))
     }
 
+    pub fn update_project_speaker_map(
+        &self,
+        project_id: &str,
+        speaker_map: &std::collections::HashMap<String, String>,
+    ) -> DbResult<bool> {
+        let json = if speaker_map.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(speaker_map)?)
+        };
+        let conn = self.conn()?;
+        let updated = conn.execute(
+            "UPDATE projects SET speaker_map_json = ?2, updated_at = ?3 WHERE id = ?1",
+            params![project_id, json, now_unix_secs()],
+        )?;
+        Ok(updated > 0)
+    }
+
     pub fn update_cue_timing(
         &self,
         project_id: &str,
@@ -427,6 +471,7 @@ impl Database {
                         review_status: CueReviewStatus::parse(
                             &row.get::<_, Option<String>>(13)?.unwrap_or_default(),
                         ),
+                        word_timings: None,
                     })
                 },
             )
@@ -1470,6 +1515,7 @@ mod tests {
                 },
             ],
             glossary: vec![],
+            speaker_map: Default::default(),
         };
         db.save_project(&project).unwrap();
         project_id

@@ -53,6 +53,8 @@ fn make_test_config(endpoint: &str) -> TranslationConfig {
         translategemma_fast_profile: Default::default(),
         gemma4_fast_profile: Default::default(),
         isolated_retry: false,
+        enable_vlm_context: false,
+        vlm_max_cue_chars: None,
     }
 }
 

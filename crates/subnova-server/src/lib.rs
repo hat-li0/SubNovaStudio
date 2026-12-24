@@ -49,6 +49,14 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::phase4_media::get_live_ass_preview),
         )
         .route(
+            "/projects/:project_id/export-shorts-ass",
+            get(routes::phase4_media::export_shorts_ass),
+        )
+        .route(
+            "/projects/:project_id/speaker-map",
+            axum::routing::put(routes::diarization::update_speaker_map),
+        )
+        .route(
             "/projects/:project_id/import",
             post(routes::projects::import_subtitles_multipart)
                 .layer(DefaultBodyLimit::max(25 * 1024 * 1024)),
@@ -119,6 +127,14 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/media/mux", post(routes::media::mux_video))
         .route("/media/encoders", get(routes::media::get_gpu_encoders))
+        .route(
+            "/media/frame-preview",
+            post(routes::media::preview_video_frame),
+        )
+        .route(
+            "/media/diarize/:project_id",
+            post(routes::diarization::diarize_project),
+        )
         .route("/media/browse-folder", post(routes::media::browse_folder))
         .route("/media/browse-file", post(routes::media::browse_file))
         .route(

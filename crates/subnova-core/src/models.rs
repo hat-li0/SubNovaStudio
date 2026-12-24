@@ -146,7 +146,16 @@ impl CueReviewStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WordTiming {
+    pub word: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    #[serde(default)]
+    pub probability: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct SubtitleCue {
     pub id: i64,
     pub start_ms: i64,
@@ -172,6 +181,8 @@ pub struct SubtitleCue {
     pub raw_tags: String,
     #[serde(default)]
     pub review_status: CueReviewStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_timings: Option<Vec<WordTiming>>,
 }
 
 fn default_style() -> Option<String> {
@@ -344,6 +355,10 @@ pub struct TranslationConfig {
     pub gemma4_fast_profile: ProfileToggle,
     #[serde(default)]
     pub isolated_retry: bool,
+    #[serde(default)]
+    pub enable_vlm_context: bool,
+    #[serde(default)]
+    pub vlm_max_cue_chars: Option<usize>,
 }
 
 fn default_model() -> String {
@@ -448,6 +463,8 @@ pub struct Project {
     pub cues: Vec<SubtitleCue>,
     #[serde(default)]
     pub glossary: Vec<GlossaryEntry>,
+    #[serde(default)]
+    pub speaker_map: HashMap<String, String>,
 }
 
 fn default_style_preset_str() -> String {
@@ -865,6 +882,10 @@ pub struct WhisperTranscribeRequest {
     pub replace_existing: bool,
     #[serde(default)]
     pub task_id: Option<String>,
+    #[serde(default)]
+    pub word_timestamps: bool,
+    #[serde(default)]
+    pub vocal_isolation: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1060,4 +1081,53 @@ pub struct SubtitleFetchDownloadResponse {
     pub imported_cues: usize,
     #[serde(default)]
     pub format: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FramePreviewRequest {
+    pub media_path: String,
+    pub timestamp_ms: i64,
+    #[serde(default)]
+    pub cue_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VisualFrameAttachment {
+    pub cue_id: i64,
+    pub timestamp_ms: i64,
+    pub mime_type: String,
+    pub base64_jpeg: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DiarizationRequest {
+    #[serde(default)]
+    pub media_path: Option<String>,
+    #[serde(default)]
+    pub max_speakers: Option<usize>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DiarizationClusterSummary {
+    pub speaker_tag: String,
+    pub cue_count: usize,
+    pub total_duration_ms: i64,
+    pub sample_cue_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiarizationResponse {
+    pub project_id: String,
+    pub backend: String,
+    pub clusters: Vec<DiarizationClusterSummary>,
+    pub assigned_cues: usize,
+    #[serde(default)]
+    pub cues: Vec<SubtitleCue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeakerMapUpdateRequest {
+    pub speaker_map: HashMap<String, String>,
 }

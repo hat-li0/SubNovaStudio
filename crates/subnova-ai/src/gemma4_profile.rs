@@ -2,7 +2,7 @@ use crate::translategemma_profile::is_translategemma_model;
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use subnova_core::{static_regex, GlossaryEntry, ProfileToggle, SubtitleCue};
+use subnova_core::{static_regex, GlossaryEntry, ProfileToggle, SubtitleCue, VisualFrameAttachment};
 use subnova_subtitles::formatting::extract_clean_dialogue;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,6 +235,19 @@ pub fn build_gemma4_user_prompt(
     sections.push(format!("[Translate]\n{}", cue_lines.join("\n")));
 
     sections.join("\n\n")
+}
+
+/// Appends a compact `[Visual Context]` note listing attached cue IDs and timestamps.
+/// Returns `user_prompt` byte-identically when `frames` is empty so prompt caching stays intact.
+pub fn append_vlm_frame_note(user_prompt: &str, frames: &[VisualFrameAttachment]) -> String {
+    if frames.is_empty() {
+        return user_prompt.to_string();
+    }
+    let lines: Vec<String> = frames
+        .iter()
+        .map(|f| format!("- cue {} @ {}ms", f.cue_id, f.timestamp_ms))
+        .collect();
+    format!("{user_prompt}\n\n[Visual Context]\n{}", lines.join("\n"))
 }
 
 /// Strips Gemma 4 `<|channel>thought...<channel|>` and `<think>...</think>` blocks.

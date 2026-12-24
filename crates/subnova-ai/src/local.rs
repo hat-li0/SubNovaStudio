@@ -172,6 +172,24 @@ fn is_context_overflow_msg(msg: &str) -> bool {
         || lower.contains("exceeds the available context")
 }
 
+fn is_multimodal_unsupported_msg(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    let mentions_media = lower.contains("image")
+        || lower.contains("multimodal")
+        || lower.contains("vision")
+        || lower.contains("mmproj");
+    let mentions_rejection = lower.contains("not support")
+        || lower.contains("unsupported")
+        || lower.contains("does not support")
+        || lower.contains("unknown field")
+        || lower.contains("invalid")
+        || lower.contains("expected string")
+        || lower.contains("missing")
+        || lower.contains("unable to");
+    (mentions_media && mentions_rejection)
+        || (lower.contains("content") && lower.contains("expected string"))
+}
+
 impl LocalAIAdapter {
     pub fn new(
         provider: ProviderId,
@@ -464,6 +482,100 @@ impl LocalAIAdapter {
         expected_count: usize,
         expect_json: bool,
     ) -> AiResult<LlmChatResult> {
+        self.chat_inner(
+            model,
+            system_prompt,
+            user_prompt,
+            temperature,
+            repeat_penalty,
+            top_p,
+            min_p,
+            max_tokens,
+            num_batch,
+            num_ctx,
+            gpu_yield_ms,
+            expected_count,
+            expect_json,
+            &[],
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn chat_with_images(
+        &self,
+        model: &str,
+        system_prompt: Option<&str>,
+        user_prompt: &str,
+        temperature: f64,
+        repeat_penalty: f64,
+        top_p: f64,
+        min_p: f64,
+        max_tokens: u32,
+        num_batch: Option<u32>,
+        num_ctx: Option<u32>,
+        gpu_yield_ms: u64,
+        expected_count: usize,
+        expect_json: bool,
+        images_base64: &[String],
+    ) -> AiResult<LlmChatResult> {
+        // KV Cache Invariant: empty images delegates directly to text-only chat
+        if images_base64.is_empty() {
+            return self
+                .chat(
+                    model,
+                    system_prompt,
+                    user_prompt,
+                    temperature,
+                    repeat_penalty,
+                    top_p,
+                    min_p,
+                    max_tokens,
+                    num_batch,
+                    num_ctx,
+                    gpu_yield_ms,
+                    expected_count,
+                    expect_json,
+                )
+                .await;
+        }
+        self.chat_inner(
+            model,
+            system_prompt,
+            user_prompt,
+            temperature,
+            repeat_penalty,
+            top_p,
+            min_p,
+            max_tokens,
+            num_batch,
+            num_ctx,
+            gpu_yield_ms,
+            expected_count,
+            expect_json,
+            images_base64,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn chat_inner(
+        &self,
+        model: &str,
+        system_prompt: Option<&str>,
+        user_prompt: &str,
+        temperature: f64,
+        repeat_penalty: f64,
+        top_p: f64,
+        min_p: f64,
+        max_tokens: u32,
+        num_batch: Option<u32>,
+        num_ctx: Option<u32>,
+        gpu_yield_ms: u64,
+        expected_count: usize,
+        expect_json: bool,
+        images_base64: &[String],
+    ) -> AiResult<LlmChatResult> {
         let mut current_max_tokens = max_tokens;
         let mut current_repeat_penalty = repeat_penalty;
 
@@ -481,6 +593,7 @@ impl LocalAIAdapter {
                     num_batch,
                     num_ctx,
                     false,
+                    images_base64,
                 )
                 .await?;
 
@@ -540,6 +653,7 @@ impl LocalAIAdapter {
             num_batch,
             num_ctx,
             true,
+            &[],
         )
         .await
     }
@@ -558,6 +672,7 @@ impl LocalAIAdapter {
         num_batch: Option<u32>,
         num_ctx: Option<u32>,
         force_no_think: bool,
+        images_base64: &[String],
     ) -> AiResult<LlmChatResult> {
         if self.provider == ProviderId::Ollama {
             return self
@@ -573,18 +688,32 @@ impl LocalAIAdapter {
                     num_batch,
                     num_ctx,
                     force_no_think,
+                    images_base64,
                 )
                 .await;
         }
 
         let mut tried_flags: HashSet<&'static str> = HashSet::new();
+        let mut active_images = images_base64;
         loop {
             let caps = self.capabilities.lock().await.clone();
             let mut messages = Vec::new();
             if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
                 messages.push(serde_json::json!({ "role": "system", "content": sys }));
             }
-            messages.push(serde_json::json!({ "role": "user", "content": user_prompt }));
+            if active_images.is_empty() {
+                messages.push(serde_json::json!({ "role": "user", "content": user_prompt }));
+            } else {
+                let mut content_parts = Vec::with_capacity(1 + active_images.len());
+                content_parts.push(serde_json::json!({ "type": "text", "text": user_prompt }));
+                for b64 in active_images {
+                    content_parts.push(serde_json::json!({
+                        "type": "image_url",
+                        "image_url": { "url": format!("data:image/jpeg;base64,{b64}") }
+                    }));
+                }
+                messages.push(serde_json::json!({ "role": "user", "content": content_parts }));
+            }
 
             let mut body = serde_json::Map::new();
             body.insert("model".to_string(), serde_json::json!(model));
@@ -649,6 +778,15 @@ impl LocalAIAdapter {
                 if is_context_overflow_msg(&err_text) {
                     return Err(AiError::ContextOverflow(err_text));
                 }
+                if !active_images.is_empty() && is_multimodal_unsupported_msg(&err_text) {
+                    tracing::warn!(
+                        provider = ?self.provider,
+                        model,
+                        "Local server rejected multimodal payload; falling back to text-only chat"
+                    );
+                    active_images = &[];
+                    continue;
+                }
                 let lower = err_text.to_ascii_lowercase();
                 let mut caps_guard = self.capabilities.lock().await;
                 if (lower.contains("chat_template_kwargs") || lower.contains("enable_thinking"))
@@ -697,9 +835,11 @@ impl LocalAIAdapter {
         num_batch: Option<u32>,
         num_ctx: Option<u32>,
         force_no_think: bool,
+        images_base64: &[String],
     ) -> AiResult<LlmChatResult> {
         let mut tried_think = false;
         let mut tried_batch = false;
+        let mut active_images = images_base64;
 
         loop {
             let caps = self.capabilities.lock().await.clone();
@@ -707,7 +847,15 @@ impl LocalAIAdapter {
             if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
                 messages.push(serde_json::json!({ "role": "system", "content": sys }));
             }
-            messages.push(serde_json::json!({ "role": "user", "content": user_prompt }));
+            if active_images.is_empty() {
+                messages.push(serde_json::json!({ "role": "user", "content": user_prompt }));
+            } else {
+                messages.push(serde_json::json!({
+                    "role": "user",
+                    "content": user_prompt,
+                    "images": active_images,
+                }));
+            }
 
             let mut options = serde_json::Map::new();
             options.insert("temperature".to_string(), serde_json::json!(temperature));
@@ -764,6 +912,14 @@ impl LocalAIAdapter {
             if status.as_u16() == 400 {
                 if is_context_overflow_msg(&err_text) {
                     return Err(AiError::ContextOverflow(err_text));
+                }
+                if !active_images.is_empty() && is_multimodal_unsupported_msg(&err_text) {
+                    tracing::warn!(
+                        model,
+                        "Ollama rejected multimodal payload; falling back to text-only chat"
+                    );
+                    active_images = &[];
+                    continue;
                 }
                 let lower = err_text.to_ascii_lowercase();
                 let mut caps_guard = self.capabilities.lock().await;

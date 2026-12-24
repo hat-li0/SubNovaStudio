@@ -32,6 +32,8 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
   const [selectedModelId, setSelectedModelId] = useState<string>('small');
   const [language, setLanguage] = useState<string>('auto');
   const [replaceExisting, setReplaceExisting] = useState<boolean>(true);
+  const [wordTimestamps, setWordTimestamps] = useState<boolean>(false);
+  const [vocalIsolation, setVocalIsolation] = useState<boolean>(false);
 
   const [activeDownloadTarget, setActiveDownloadTarget] = useState<string | null>(null);
   const [downloadPercent, setDownloadPercent] = useState<number>(0);
@@ -160,6 +162,8 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
         model_id: selectedModelId,
         language: language === 'auto' ? undefined : language,
         replace_existing: replaceExisting,
+        word_timestamps: wordTimestamps,
+        vocal_isolation: vocalIsolation,
         task_id: taskId,
       });
       setLastResult(res);
@@ -443,6 +447,41 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
                 className="accent-indigo-500"
               />
               <span>{t('whisperReplaceExisting')}</span>
+            </label>
+          </div>
+
+          {/* Wave 3: Word-Level Timestamps & Vocal Isolation Pre-Pass */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-obsidian-border bg-obsidian-canvas/45 p-3">
+            <label className="flex items-start gap-2 text-xs text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={wordTimestamps}
+                onChange={(e) => setWordTimestamps(e.target.checked)}
+                disabled={isTranscribing}
+                className="accent-indigo-500 mt-0.5 shrink-0"
+              />
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium">{t('whisperWordTimestamps')}</span>
+                <span className="text-[11px] text-slate-400 leading-snug">
+                  {t('whisperWordTimestampsHint')}
+                </span>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-2 text-xs text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={vocalIsolation}
+                onChange={(e) => setVocalIsolation(e.target.checked)}
+                disabled={isTranscribing}
+                className="accent-indigo-500 mt-0.5 shrink-0"
+              />
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium">{t('whisperVocalIsolation')}</span>
+                <span className="text-[11px] text-slate-400 leading-snug">
+                  {t('whisperVocalIsolationHint')}
+                </span>
+              </div>
             </label>
           </div>
 

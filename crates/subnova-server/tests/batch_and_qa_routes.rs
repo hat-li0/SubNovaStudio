@@ -53,6 +53,7 @@ async fn test_carryover_delete_project_clears_session_cache_and_batch_qa_routes(
             ..Default::default()
         }],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     state.db.create_project(&proj).unwrap();
     state
@@ -241,6 +242,7 @@ async fn test_carryover_delete_project_clears_session_cache_and_batch_qa_routes(
             ..Default::default()
         }],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     state.db.create_project(&condense_proj).unwrap();
 
@@ -406,6 +408,7 @@ async fn test_carryover_delete_project_clears_session_cache_and_batch_qa_routes(
             },
         ],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     state.db.save_project(&tm_proj).unwrap();
 
@@ -566,6 +569,7 @@ async fn test_phase3_series_bible_auto_qc_and_season_status_routes() {
             },
         ],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     state.db.save_project(&proj).unwrap();
 
@@ -866,6 +870,7 @@ async fn test_scene_cuts_invalid_path_and_snap_scenes_route() {
             },
         ],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     state.db.save_project(&proj).unwrap();
 

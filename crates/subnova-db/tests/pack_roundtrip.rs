@@ -38,6 +38,7 @@ fn subnova_pack_full_db_zip_db_roundtrip() {
             keep_original: false,
             ..Default::default()
         }],
+        speaker_map: Default::default(),
     };
     src_db.save_project(&src_project).unwrap();
 
@@ -175,6 +176,7 @@ fn subnova_pack_full_db_zip_db_roundtrip() {
         updated_at: 200.0,
         cues: vec![],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     dst_db.save_project(&dst_project).unwrap();
 

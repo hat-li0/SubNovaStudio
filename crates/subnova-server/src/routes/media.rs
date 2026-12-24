@@ -1163,3 +1163,26 @@ pub async fn get_gpu_encoders(
 ) -> Result<Json<subnova_core::GpuEncoderCapabilities>, ApiError> {
     Ok(Json(probe_gpu_encoders().await))
 }
+
+pub async fn preview_video_frame(
+    State(_state): State<AppState>,
+    Json(req): Json<subnova_core::FramePreviewRequest>,
+) -> Result<Json<subnova_core::VisualFrameAttachment>, ApiError> {
+    let trimmed = req.media_path.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::bad_request("media_path must not be empty"));
+    }
+    if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+        return Err(ApiError::bad_request("UNC network paths are not allowed"));
+    }
+    let path = std::path::Path::new(trimmed);
+    if !path.is_file() {
+        return Err(ApiError::bad_request("Video file not found"));
+    }
+    let ts = req.timestamp_ms.max(0);
+    let cue_id = req.cue_id.unwrap_or(0);
+    let frame = subnova_media::frame_extract::extract_frame_jpeg_base64(path, ts, cue_id, None)
+        .await
+        .map_err(map_media_error)?;
+    Ok(Json(frame))
+}

@@ -99,6 +99,40 @@ impl CloudOpenAIAdapter {
         user_prompt: &str,
         temperature: f64,
     ) -> AiResult<LlmChatResult> {
+        self.chat_with_user_content(model, system_prompt, serde_json::json!(user_prompt), temperature)
+            .await
+    }
+
+    pub async fn chat_with_images(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+        images_base64: &[String],
+    ) -> AiResult<LlmChatResult> {
+        if images_base64.is_empty() {
+            return self.chat(model, system_prompt, user_prompt, temperature).await;
+        }
+        let mut content_parts = Vec::with_capacity(1 + images_base64.len());
+        content_parts.push(serde_json::json!({ "type": "text", "text": user_prompt }));
+        for b64 in images_base64 {
+            content_parts.push(serde_json::json!({
+                "type": "image_url",
+                "image_url": { "url": format!("data:image/jpeg;base64,{b64}") }
+            }));
+        }
+        self.chat_with_user_content(model, system_prompt, serde_json::Value::Array(content_parts), temperature)
+            .await
+    }
+
+    async fn chat_with_user_content(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_content: serde_json::Value,
+        temperature: f64,
+    ) -> AiResult<LlmChatResult> {
         let sys_with_contract = format!(
             "{system_prompt}\n\nOUTPUT CONTRACT: You MUST return a valid JSON object with a 'translations' key: {{\"translations\": [{{\"id\": 1, \"translation\": \"...\"}}]}}"
         );
@@ -107,7 +141,7 @@ impl CloudOpenAIAdapter {
             "model": model,
             "messages": [
                 { "role": "system", "content": sys_with_contract },
-                { "role": "user", "content": user_prompt },
+                { "role": "user", "content": user_content },
             ],
             "temperature": temperature,
             "response_format": { "type": "json_object" },
@@ -235,6 +269,44 @@ impl ClaudeAdapter {
         user_prompt: &str,
         temperature: f64,
     ) -> AiResult<LlmChatResult> {
+        self.chat_with_user_content(model, system_prompt, serde_json::json!(user_prompt), temperature)
+            .await
+    }
+
+    pub async fn chat_with_images(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+        images_base64: &[String],
+    ) -> AiResult<LlmChatResult> {
+        if images_base64.is_empty() {
+            return self.chat(model, system_prompt, user_prompt, temperature).await;
+        }
+        let mut blocks = Vec::with_capacity(1 + images_base64.len());
+        for b64 in images_base64 {
+            blocks.push(serde_json::json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/jpeg",
+                    "data": b64,
+                }
+            }));
+        }
+        blocks.push(serde_json::json!({ "type": "text", "text": user_prompt }));
+        self.chat_with_user_content(model, system_prompt, serde_json::Value::Array(blocks), temperature)
+            .await
+    }
+
+    async fn chat_with_user_content(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_content: serde_json::Value,
+        temperature: f64,
+    ) -> AiResult<LlmChatResult> {
         let url = format!("{}/messages", self.base_url);
         let clamped_temp = temperature.clamp(0.0, 1.0);
         let body = serde_json::json!({
@@ -243,7 +315,7 @@ impl ClaudeAdapter {
             "temperature": clamped_temp,
             "system": system_prompt,
             "messages": [
-                { "role": "user", "content": user_prompt }
+                { "role": "user", "content": user_content }
             ],
         });
 
@@ -318,6 +390,47 @@ impl GeminiAdapter {
         user_prompt: &str,
         temperature: f64,
     ) -> AiResult<LlmChatResult> {
+        self.chat_with_parts(
+            model,
+            system_prompt,
+            vec![serde_json::json!({ "text": user_prompt })],
+            temperature,
+        )
+        .await
+    }
+
+    pub async fn chat_with_images(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+        images_base64: &[String],
+    ) -> AiResult<LlmChatResult> {
+        if images_base64.is_empty() {
+            return self.chat(model, system_prompt, user_prompt, temperature).await;
+        }
+        let mut parts = Vec::with_capacity(1 + images_base64.len());
+        parts.push(serde_json::json!({ "text": user_prompt }));
+        for b64 in images_base64 {
+            parts.push(serde_json::json!({
+                "inlineData": {
+                    "mimeType": "image/jpeg",
+                    "data": b64,
+                }
+            }));
+        }
+        self.chat_with_parts(model, system_prompt, parts, temperature)
+            .await
+    }
+
+    async fn chat_with_parts(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        parts: Vec<serde_json::Value>,
+        temperature: f64,
+    ) -> AiResult<LlmChatResult> {
         let url = format!(
             "{}/models/{}:generateContent?key={}",
             self.base_url, model, self.api_key
@@ -328,7 +441,7 @@ impl GeminiAdapter {
             },
             "contents": [{
                 "role": "user",
-                "parts": [{ "text": user_prompt }]
+                "parts": parts
             }],
             "safetySettings": [
                 { "category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_NONE" },

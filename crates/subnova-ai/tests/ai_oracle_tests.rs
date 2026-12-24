@@ -202,6 +202,8 @@ async fn test_oracle_29_30_length_truncation_repetition_and_smooth_pc_mode() {
         translategemma_fast_profile: ProfileToggle::Auto,
         gemma4_fast_profile: ProfileToggle::Auto,
         isolated_retry: false,
+        enable_vlm_context: false,
+        vlm_max_cue_chars: None,
     };
     let applied = apply_preset_and_model_defaults(&cfg);
     assert_eq!(applied.concurrency, 1);
@@ -493,6 +495,7 @@ async fn test_prev_ctx_hydrates_arabic_translations_across_batches() {
         updated_at: 1.0,
         cues: cues.clone(),
         glossary: Vec::new(),
+        speaker_map: Default::default(),
     };
     db.save_project(&project).unwrap();
 
@@ -544,6 +547,8 @@ async fn test_prev_ctx_hydrates_arabic_translations_across_batches() {
         translategemma_fast_profile: Default::default(),
         gemma4_fast_profile: Default::default(),
         isolated_retry: false,
+        enable_vlm_context: false,
+        vlm_max_cue_chars: None,
     };
 
     let broadcast = std::sync::Arc::new(|_ev: &str, _val: serde_json::Value| {});
@@ -648,6 +653,7 @@ async fn test_duplicate_clean_text_in_same_batch_does_not_deadlock() {
         updated_at: 1.0,
         cues,
         glossary: Vec::new(),
+        speaker_map: Default::default(),
     };
     db.save_project(&project).unwrap();
 
@@ -689,6 +695,8 @@ async fn test_duplicate_clean_text_in_same_batch_does_not_deadlock() {
         translategemma_fast_profile: Default::default(),
         gemma4_fast_profile: Default::default(),
         isolated_retry: false,
+        enable_vlm_context: false,
+        vlm_max_cue_chars: None,
     };
 
     let broadcast = Arc::new(|_ev: &str, _val: serde_json::Value| {});
@@ -850,6 +858,8 @@ fn test_glossary_matching_hashing_and_prompt_rules() {
         translategemma_fast_profile: ProfileToggle::Auto,
         gemma4_fast_profile: ProfileToggle::Auto,
         isolated_retry: false,
+        enable_vlm_context: false,
+        vlm_max_cue_chars: None,
     };
     let sys = build_system_prompt(&cfg, &glossary, false);
     assert!(sys.contains("ANTI-LITERAL"));
@@ -952,6 +962,8 @@ async fn test_auto_save_defaults_to_ass_file() {
         translategemma_fast_profile: Default::default(),
         gemma4_fast_profile: Default::default(),
         isolated_retry: false,
+        enable_vlm_context: false,
+        vlm_max_cue_chars: None,
     };
 
     // Case 1: .srt source project still auto-saves as .ara.ass
@@ -979,6 +991,7 @@ async fn test_auto_save_defaults_to_ass_file() {
             ..Default::default()
         }],
         glossary: Vec::new(),
+        speaker_map: Default::default(),
     };
     db.save_project(&proj_srt).unwrap();
     let broadcast = std::sync::Arc::new(|_ev: &str, _val: serde_json::Value| {});
@@ -1020,6 +1033,7 @@ async fn test_auto_save_defaults_to_ass_file() {
             ..Default::default()
         }],
         glossary: Vec::new(),
+        speaker_map: Default::default(),
     };
     db.save_project(&proj_ass).unwrap();
     let _ = mgr.start_job(proj_ass, cfg, broadcast).await;
@@ -1138,6 +1152,8 @@ fn test_rolling_continuity_and_tightened_prompt_rules() {
         translategemma_fast_profile: Default::default(),
         gemma4_fast_profile: Default::default(),
         isolated_retry: false,
+        enable_vlm_context: false,
+        vlm_max_cue_chars: None,
     };
     let std_up = build_user_prompt(&cfg, &next_batch, &prev_ctx, &[], &matched, true);
     assert!(std_up.contains("#7 Line 7") && std_up.contains("#9 Line 9"));

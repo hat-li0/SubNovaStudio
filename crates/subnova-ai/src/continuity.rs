@@ -327,20 +327,77 @@ pub struct HarvestedTermCandidate {
     pub category: String,
 }
 
+/// Resolves a cue speaker tag (such as `SPEAKER_01` or a character name) to a
+/// `CharacterCard` in the given `SeriesBible` using `speaker_map` first, then
+/// direct matching against character name, Arabic name, or aliases.
+pub fn resolve_speaker_character<'a>(
+    speaker: &str,
+    speaker_map: &HashMap<String, String>,
+    bible: &'a subnova_core::SeriesBible,
+) -> Option<&'a subnova_core::CharacterCard> {
+    let raw = speaker.trim();
+    if raw.is_empty() || bible.characters.is_empty() {
+        return None;
+    }
+
+    let match_card = |needle: &str| -> Option<&'a subnova_core::CharacterCard> {
+        let n = needle.trim();
+        if n.is_empty() {
+            return None;
+        }
+        let n_lower = n.to_ascii_lowercase();
+        bible.characters.iter().find(|ch| {
+            ch.id.trim().eq_ignore_ascii_case(n)
+                || ch.name.trim().to_ascii_lowercase() == n_lower
+                || (!ch.arabic_name.trim().is_empty()
+                    && ch.arabic_name.trim().to_ascii_lowercase() == n_lower)
+                || ch
+                    .aliases
+                    .iter()
+                    .any(|a| !a.trim().is_empty() && a.trim().to_ascii_lowercase() == n_lower)
+        })
+    };
+
+    if let Some(mapped) = speaker_map.get(raw).or_else(|| {
+        speaker_map
+            .iter()
+            .find(|(k, _)| k.trim().eq_ignore_ascii_case(raw))
+            .map(|(_, v)| v)
+    }) {
+        if let Some(card) = match_card(mapped) {
+            return Some(card);
+        }
+    }
+
+    match_card(raw)
+}
+
 /// Builds a compact, strictly token-bounded Series Bible & Arabic Gender/Pronoun Lock block
-/// for local and cloud LLM system prompts.
+/// for local and cloud LLM system prompts, prioritizing active mapped speakers first.
 ///
 /// Prioritizes:
-/// 1. Locked characters matched by name, Arabic name, or alias in `active_cues`
-/// 2. Unlocked characters matched in `active_cues`
+/// 1. Active mapped speakers from `speaker_map` (locked first, then unlocked)
+/// 2. Characters matched by name, Arabic name, or alias in `active_cues` (locked first)
 /// 3. Remaining locked characters up to `max_chars`
-pub fn build_compact_series_bible_context(
+pub fn build_compact_series_bible_context_with_speakers(
     bible: &subnova_core::SeriesBible,
     active_cues: &[subnova_core::SubtitleCue],
+    speaker_map: &HashMap<String, String>,
     max_chars: usize,
 ) -> String {
     if max_chars == 0 || (bible.characters.is_empty() && bible.world_notes.trim().is_empty()) {
         return String::new();
+    }
+
+    let mut mapped_active_ids: HashSet<&str> = HashSet::new();
+    if !speaker_map.is_empty() {
+        for cue in active_cues {
+            if let Some(sp) = cue.speaker.as_deref() {
+                if let Some(ch) = resolve_speaker_character(sp, speaker_map, bible) {
+                    mapped_active_ids.insert(ch.id.as_str());
+                }
+            }
+        }
     }
 
     let mut haystack = String::new();
@@ -375,12 +432,15 @@ pub fn build_compact_series_bible_context(
         .characters
         .iter()
         .map(|ch| {
+            let mapped_active = mapped_active_ids.contains(ch.id.as_str());
             let matched = matches_cue(ch);
-            let tier = match (matched, ch.is_locked) {
-                (true, true) => 0,
-                (true, false) => 1,
-                (false, true) => 2,
-                (false, false) => 3,
+            let tier = match (mapped_active, matched, ch.is_locked) {
+                (true, _, true) => 0,
+                (true, _, false) => 1,
+                (false, true, true) => 2,
+                (false, true, false) => 3,
+                (false, false, true) => 4,
+                (false, false, false) => 5,
             };
             (tier, ch)
         })
@@ -422,6 +482,21 @@ pub fn build_compact_series_bible_context(
     }
 
     out.trim_end().to_string()
+}
+
+/// Builds a compact, strictly token-bounded Series Bible & Arabic Gender/Pronoun Lock block
+/// for local and cloud LLM system prompts.
+///
+/// Prioritizes:
+/// 1. Locked characters matched by name, Arabic name, or alias in `active_cues`
+/// 2. Unlocked characters matched in `active_cues`
+/// 3. Remaining locked characters up to `max_chars`
+pub fn build_compact_series_bible_context(
+    bible: &subnova_core::SeriesBible,
+    active_cues: &[subnova_core::SubtitleCue],
+    max_chars: usize,
+) -> String {
+    build_compact_series_bible_context_with_speakers(bible, active_cues, &HashMap::new(), max_chars)
 }
 
 #[cfg(test)]

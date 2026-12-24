@@ -2,7 +2,7 @@
  * Typed API and WebSocket client for SubNova Studio.
  */
 
-import { Project, SubtitleCue, MediaTrack, TranslationConfig, TranslationJob, QAWarning, SystemHealth, DesktopPerformancePrefs, TranslationPresetId, TranslationPresetSpec, WorkArchiveItem, WorkSummary, WorkCharacter, WorkTerm, MediaWorkType, ProviderModelInfo, HardwareProfile, ConnectionTestResult, SupportBundleReport, SeriesBible, CharacterCard, QcIssue, QcAutoFixSummary, SeasonQueueStatus, ImportFromWorkRequest, ImportFromWorkSummary, WaveformPeaksResponse, LiveAssPreviewResponse, CueTimingPatchRequest, WhisperStatusResponse, WhisperDownloadRequest, WhisperDownloadResponse, WhisperTranscribeRequest, WhisperTranscribeResponse, SceneDetectRequest, SceneDetectResponse, SnapToScenesRequest, SnapToScenesResponse, SubnovaPackImportSummary, AudioAutoSyncRequest, AudioAutoSyncResponse, GpuEncoderCapabilities, SubtitleFetchSearchRequest, SubtitleFetchSearchResponse, SubtitleFetchDownloadRequest, SubtitleFetchDownloadResponse } from '../core/types';
+import { Project, SubtitleCue, MediaTrack, TranslationConfig, TranslationJob, QAWarning, SystemHealth, DesktopPerformancePrefs, TranslationPresetId, TranslationPresetSpec, WorkArchiveItem, WorkSummary, WorkCharacter, WorkTerm, MediaWorkType, ProviderModelInfo, HardwareProfile, ConnectionTestResult, SupportBundleReport, SeriesBible, CharacterCard, QcIssue, QcAutoFixSummary, SeasonQueueStatus, ImportFromWorkRequest, ImportFromWorkSummary, WaveformPeaksResponse, LiveAssPreviewResponse, CueTimingPatchRequest, WhisperStatusResponse, WhisperDownloadRequest, WhisperDownloadResponse, WhisperTranscribeRequest, WhisperTranscribeResponse, SceneDetectRequest, SceneDetectResponse, SnapToScenesRequest, SnapToScenesResponse, SubnovaPackImportSummary, AudioAutoSyncRequest, AudioAutoSyncResponse, GpuEncoderCapabilities, SubtitleFetchSearchRequest, SubtitleFetchSearchResponse, SubtitleFetchDownloadRequest, SubtitleFetchDownloadResponse, VisualFrameAttachment, DiarizationRequest, DiarizationResponse } from '../core/types';
 
 import { formatUserError } from '../core/errorFormatter';
 import { translate } from '../store/i18nStore';
@@ -1312,4 +1312,56 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
     }),
+
+  // Wave 3: VLM Frame Preview, Shorts Karaoke ASS, Speaker Diarization & Speaker Map
+  previewVideoFrame: (mediaPath: string, timestampMs: number, cueId?: number) =>
+    fetchJson<VisualFrameAttachment>('/api/media/frame-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        media_path: mediaPath,
+        timestamp_ms: timestampMs,
+        cue_id: cueId,
+      }),
+    }),
+
+  exportShortsAssBlob: async (
+    projectId: string,
+    preset: 'highlight' | 'pop' | 'karaoke' = 'highlight',
+    fontName?: string,
+    fontSize?: number
+  ): Promise<Blob> => {
+    await bootstrapTauriSession();
+    const params = new URLSearchParams({ preset });
+    if (fontName) params.set('font_name', fontName);
+    if (fontSize) params.set('font_size', String(fontSize));
+    const res = await fetch(
+      `${BASE_URL}/api/projects/${encodeURIComponent(projectId)}/export-shorts-ass?${params.toString()}`,
+      { headers: getAuthHeaders() }
+    );
+    if (!res.ok) {
+      throw new ApiError(formatUserError({ message: `HTTP error ${res.status}`, status: res.status }), {
+        status: res.status,
+      });
+    }
+    return res.blob();
+  },
+
+  diarizeProject: (projectId: string, req: DiarizationRequest = {}) =>
+    fetchJson<DiarizationResponse>(`/api/media/diarize/${encodeURIComponent(projectId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+      timeoutMs: 0,
+    }),
+
+  updateProjectSpeakerMap: (projectId: string, speakerMap: Record<string, string>) =>
+    fetchJson<{ project_id: string; speaker_map: Record<string, string> }>(
+      `/api/projects/${encodeURIComponent(projectId)}/speaker-map`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ speaker_map: speakerMap }),
+      }
+    ),
 };

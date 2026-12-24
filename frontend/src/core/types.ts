@@ -46,6 +46,13 @@ export const STYLE_PRESET_OPTIONS: { id: StylePreset; label: string; description
 
 export type CueReviewStatus = 'draft' | 'reviewed' | 'flagged' | 'locked';
 
+export interface WordTiming {
+  word: string;
+  start_ms: number;
+  end_ms: number;
+  probability?: number | null;
+}
+
 export interface SubtitleCue {
   id: number;
   start_ms: number;
@@ -61,6 +68,7 @@ export interface SubtitleCue {
   effect?: string;
   raw_tags?: string;
   review_status?: CueReviewStatus;
+  word_timings?: WordTiming[] | null;
 }
 
 export interface MediaTrack {
@@ -139,6 +147,8 @@ export interface TranslationConfig {
   translategemma_fast_profile?: 'auto' | 'enabled' | 'disabled';
   gemma4_fast_profile?: 'auto' | 'enabled' | 'disabled';
   arabic_font_name?: string;
+  enable_vlm_context?: boolean;
+  vlm_max_cue_chars?: number;
 }
 
 export interface ProviderModelInfo {
@@ -190,6 +200,7 @@ export interface Project {
   updated_at: number;
   cues: SubtitleCue[];
   glossary: GlossaryEntry[];
+  speaker_map?: Record<string, string>;
 }
 
 export type MediaWorkType = 'anime' | 'series' | 'movie' | 'game' | 'manga' | 'documentary' | 'other';
@@ -601,6 +612,8 @@ export interface WhisperTranscribeRequest {
   use_gpu?: boolean;
   replace_existing?: boolean;
   task_id?: string;
+  word_timestamps?: boolean;
+  vocal_isolation?: boolean;
 }
 
 export interface WhisperTranscribeResponse {
@@ -711,4 +724,32 @@ export interface SubtitleFetchDownloadResponse {
   saved_path?: string | null;
   imported_cues: number;
   format: string;
+}
+
+export interface VisualFrameAttachment {
+  cue_id: number;
+  timestamp_ms: number;
+  mime_type: string;
+  base64_jpeg: string;
+}
+
+export interface DiarizationRequest {
+  media_path?: string | null;
+  max_speakers?: number;
+  task_id?: string;
+}
+
+export interface DiarizationClusterSummary {
+  speaker_tag: string;
+  cue_count: number;
+  total_duration_ms: number;
+  sample_cue_ids: number[];
+}
+
+export interface DiarizationResponse {
+  project_id: string;
+  backend: string;
+  clusters: DiarizationClusterSummary[];
+  assigned_cues: number;
+  cues: SubtitleCue[];
 }

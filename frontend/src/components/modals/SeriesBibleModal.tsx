@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   X,
@@ -13,6 +13,8 @@ import {
   CheckCircle2,
   Loader2,
   Download,
+  Users,
+  Mic,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { CharacterCard, SeriesBible, WorkSummary } from '../../core/types';
@@ -44,6 +46,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const addToast = useToastStore((s) => s.addToast);
   const requestConfirm = useToastStore((s) => s.requestConfirm);
   const currentProject = useProjectStore((s) => s.currentProject);
+  const cues = useProjectStore((s) => s.cues);
   const setProject = useProjectStore((s) => s.setProject);
 
   const [bibles, setBibles] = useState<SeriesBible[]>([]);
@@ -74,6 +77,33 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const [importWorkId, setImportWorkId] = useState('');
   const [bindOnImport, setBindOnImport] = useState(true);
   const [isImportingWork, setIsImportingWork] = useState(false);
+
+  // Speaker Diarization & Character Mapper
+  const [isDiarizing, setIsDiarizing] = useState(false);
+  const [isSavingSpeakerMap, setIsSavingSpeakerMap] = useState(false);
+  const [speakerMapDraft, setSpeakerMapDraft] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setSpeakerMapDraft({ ...(currentProject?.speaker_map || {}) });
+  }, [isOpen, currentProject?.id, currentProject?.speaker_map]);
+
+  const detectedSpeakers = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const cue of cues) {
+      const tag = cue.speaker?.trim();
+      if (tag) {
+        counts.set(tag, (counts.get(tag) || 0) + 1);
+      }
+    }
+    for (const tag of Object.keys(speakerMapDraft)) {
+      const trimmed = tag.trim();
+      if (trimmed && !counts.has(trimmed)) {
+        counts.set(trimmed, 0);
+      }
+    }
+    return Array.from(counts.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [cues, speakerMapDraft]);
 
   const activeBible = bibles.find((b) => b.id === selectedId) || null;
   const isBoundToCurrent = Boolean(
@@ -305,6 +335,65 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
       addToast('error', err?.message || t('taskFailed'));
     } finally {
       setIsImportingWork(false);
+    }
+  };
+
+  const handleRunDiarization = async () => {
+    if (!currentProject) return;
+    if (!currentProject.media_path) {
+      addToast('warning', t('diarizeNoMedia'));
+      return;
+    }
+    setIsDiarizing(true);
+    try {
+      const res = await api.diarizeProject(currentProject.id, {
+        media_path: currentProject.media_path,
+      });
+      if (Array.isArray(res.cues)) {
+        useProjectStore.setState((s) =>
+          s.currentProject?.id === currentProject.id
+            ? {
+                cues: res.cues,
+                currentProject: { ...s.currentProject, cues: res.cues },
+              }
+            : s
+        );
+      }
+      addToast(
+        'success',
+        t('diarizeSuccessToast', {
+          count: res.assigned_cues,
+          clusters: res.clusters.length,
+        })
+      );
+    } catch (err: any) {
+      addToast('error', err?.message || t('taskFailed'));
+    } finally {
+      setIsDiarizing(false);
+    }
+  };
+
+  const handleSaveSpeakerMap = async () => {
+    if (!currentProject) return;
+    setIsSavingSpeakerMap(true);
+    const cleanedMap: Record<string, string> = {};
+    for (const [tag, charName] of Object.entries(speakerMapDraft)) {
+      const k = tag.trim();
+      const v = charName.trim();
+      if (k && v) {
+        cleanedMap[k] = v;
+      }
+    }
+    try {
+      const res = await api.updateProjectSpeakerMap(currentProject.id, cleanedMap);
+      const savedMap = res.speaker_map || cleanedMap;
+      useProjectStore.getState().setSpeakerMap(savedMap);
+      setSpeakerMapDraft(savedMap);
+      addToast('success', t('speakerMapSavedToast'));
+    } catch (err: any) {
+      addToast('error', err?.message || t('taskFailed'));
+    } finally {
+      setIsSavingSpeakerMap(false);
     }
   };
 
@@ -885,6 +974,104 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     </div>
                   )}
                 </div>
+
+                {/* Speaker Diarization & Character Mapper (Active Project) */}
+                {currentProject && (
+                  <div className="p-3.5 rounded-lg bg-obsidian-canvas border border-obsidian-border space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Users className="w-4 h-4 text-cyan-400 shrink-0" />
+                        <div className="min-w-0">
+                          <h3 className="text-xs font-semibold text-slate-100 truncate">
+                            {t('speakerMapTitle')}
+                          </h3>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {t('speakerMapAutoHint')}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isDiarizing || !currentProject.media_path}
+                        onClick={handleRunDiarization}
+                        title={!currentProject.media_path ? t('diarizeNoMedia') : undefined}
+                        className="px-2.5 py-1.5 rounded-md bg-cyan-600/20 hover:bg-cyan-600/30 disabled:opacity-40 disabled:cursor-not-allowed text-cyan-300 border border-cyan-500/40 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0"
+                      >
+                        {isDiarizing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Mic className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isDiarizing ? t('diarizeRunning') : t('diarizeBtn')}</span>
+                      </button>
+                    </div>
+
+                    {!currentProject.media_path && (
+                      <div className="text-[11px] text-amber-300/90 bg-amber-950/25 border border-amber-500/30 rounded px-2.5 py-1.5">
+                        {t('diarizeNoMedia')}
+                      </div>
+                    )}
+
+                    {detectedSpeakers.length === 0 ? (
+                      <div className="p-3 text-center text-xs text-slate-500 border border-dashed border-obsidian-border rounded-lg">
+                        {t('speakerMapEmpty')}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="divide-y divide-obsidian-border/70 rounded-md border border-obsidian-border bg-obsidian-elevated/50 overflow-hidden">
+                          {detectedSpeakers.map(([tag, count]) => (
+                            <div
+                              key={tag}
+                              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 font-mono text-[11px] ltr-isolated">
+                                  {tag}
+                                </span>
+                                <span className="text-[11px] text-slate-400 tabular-nums">
+                                  {count} {t('cuesUnit')}
+                                </span>
+                              </div>
+                              <select
+                                aria-label={tag}
+                                value={speakerMapDraft[tag] || ''}
+                                onChange={(e) =>
+                                  setSpeakerMapDraft((prev) => ({
+                                    ...prev,
+                                    [tag]: e.target.value,
+                                  }))
+                                }
+                                className="min-w-[180px] px-2.5 py-1 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100 outline-none focus:border-cyan-500"
+                              >
+                                <option value="">{t('speakerMapUnassigned')}</option>
+                                {activeBible.characters.map((card) => (
+                                  <option key={card.id} value={card.name}>
+                                    {card.arabic_name ? `${card.name} — ${card.arabic_name}` : card.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            disabled={isSavingSpeakerMap}
+                            onClick={handleSaveSpeakerMap}
+                            className="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                          >
+                            {isSavingSpeakerMap ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Save className="w-3.5 h-3.5" />
+                            )}
+                            <span>{t('save')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </div>

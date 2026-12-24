@@ -15,9 +15,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 pub const SQLITE_IN_CHUNK_SIZE: usize = 400;
-pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 const V1_BASELINE_NAME: &str = "baseline_v1";
 const V2_SERIES_BIBLE_NAME: &str = "series_bible_v2";
+const V3_STUDIO_MULTIMODAL_NAME: &str = "studio_v21_to_v23_v3";
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -149,6 +150,7 @@ impl Database {
         ensure_schema_migrations_table(conn)?;
         apply_v1_baseline(conn)?;
         apply_v2_series_bible(conn)?;
+        apply_v3_multimodal(conn)?;
         Ok(())
     }
 }
@@ -544,6 +546,29 @@ fn apply_v2_series_bible(conn: &Connection) -> DbResult<()> {
     conn.execute(
         "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
         rusqlite::params![2i64, V2_SERIES_BIBLE_NAME, unix_timestamp_secs()],
+    )?;
+
+    if get_user_version(conn)? < CURRENT_SCHEMA_VERSION {
+        conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+    }
+
+    Ok(())
+}
+
+fn apply_v3_multimodal(conn: &Connection) -> DbResult<()> {
+    let cue_cols = table_columns(conn, "cues")?;
+    if !cue_cols.contains("word_timings_json") {
+        conn.execute("ALTER TABLE cues ADD COLUMN word_timings_json TEXT", [])?;
+    }
+
+    let proj_cols = table_columns(conn, "projects")?;
+    if !proj_cols.contains("speaker_map_json") {
+        conn.execute("ALTER TABLE projects ADD COLUMN speaker_map_json TEXT", [])?;
+    }
+
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params![3i64, V3_STUDIO_MULTIMODAL_NAME, unix_timestamp_secs()],
     )?;
 
     if get_user_version(conn)? < CURRENT_SCHEMA_VERSION {

@@ -91,6 +91,7 @@ fn make_project(id: &str, original_filename: &str, raw_ass_header: Option<&str>,
         updated_at: 0.0,
         cues,
         glossary: Vec::new(),
+        speaker_map: Default::default(),
     }
 }
 

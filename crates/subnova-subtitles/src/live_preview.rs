@@ -86,6 +86,7 @@ mod tests {
             updated_at: 0.0,
             cues,
             glossary: Vec::new(),
+            speaker_map: Default::default(),
         }
     }
 

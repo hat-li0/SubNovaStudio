@@ -146,6 +146,7 @@ fn test_glossary_upsert_and_chunked_queries() {
         updated_at: 1.0,
         cues,
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     db.create_project(&proj).expect("create");
 
@@ -207,6 +208,7 @@ async fn test_concurrent_run_blocking_begin_immediate_writes() {
         updated_at: 100.0,
         cues,
         glossary: Vec::new(),
+        speaker_map: Default::default(),
     };
     db.save_project(&proj).expect("seed project");
 
@@ -352,6 +354,7 @@ fn test_review_status_persistence_and_locked_cue_guards() {
             },
         ],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     db.save_project(&proj).expect("save");
 
@@ -443,6 +446,7 @@ fn test_project_snapshots_cap_lock_safe_restore_and_cherry_pick() {
             },
         ],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     db.save_project(&proj).expect("save");
 
@@ -712,6 +716,7 @@ fn test_work_tm_search_and_promote_work_terms_dedup() {
         updated_at: 1.0,
         cues,
         glossary: vec![],
+        speaker_map: Default::default(),
     };
 
     db.save_project(&make_proj(
@@ -833,6 +838,7 @@ fn test_translation_checkpoints_and_batched_session_cache() {
         updated_at: 1.0,
         cues: vec![],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     db.create_project(&proj).expect("create project");
 
@@ -970,16 +976,16 @@ fn test_v1_to_v2_migration_preserves_data_and_creates_backup() {
     let user_version: i64 = conn
         .query_row("PRAGMA user_version;", [], |row| row.get(0))
         .expect("user_version");
-    assert_eq!(user_version, 2);
+    assert_eq!(user_version, subnova_db::CURRENT_SCHEMA_VERSION);
 
     let migration_count: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM schema_migrations WHERE version IN (1, 2);",
+            "SELECT COUNT(*) FROM schema_migrations WHERE version IN (1, 2, 3);",
             [],
             |row| row.get(0),
         )
         .expect("migration rows");
-    assert_eq!(migration_count, 2);
+    assert_eq!(migration_count, 3);
     drop(conn);
 
     // Pre-migration backup must exist in backups/.
@@ -1065,6 +1071,7 @@ fn test_series_bible_crud_clean_delete_and_tm() {
         updated_at: 1.0,
         cues: vec![],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     db.create_project(&proj).expect("create proj");
     assert!(db.bind_project_series_bible("proj-sb", Some("sb-1")).expect("bind"));
@@ -1243,6 +1250,7 @@ fn test_import_series_bible_from_work_idempotent_and_non_destructive() {
         updated_at: 1.0,
         cues: vec![],
         glossary: vec![],
+        speaker_map: Default::default(),
     };
     db.create_project(&proj).expect("create project");
 

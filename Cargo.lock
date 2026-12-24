@@ -4760,6 +4760,7 @@ version = "2.0.1"
 dependencies = [
  "allsorts",
  "anyhow",
+ "base64 0.22.1",
  "lru",
  "regex",
  "reqwest 0.12.28",

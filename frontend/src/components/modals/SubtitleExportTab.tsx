@@ -27,6 +27,7 @@ import {
   Check,
   ExternalLink,
   Type,
+  Clapperboard,
 } from 'lucide-react';
 
 const EXPORT_PREFS_KEY = 'subnova_export_prefs_v2';
@@ -84,6 +85,8 @@ export const SubtitleExportTab: React.FC<Props> = ({
   const [isSavingSub, setIsSavingSub] = useState(false);
   const [subSuccessPath, setSubSuccessPath] = useState<string | null>(null);
   const [isFontBrowserOpen, setIsFontBrowserOpen] = useState(false);
+  const [shortsPreset, setShortsPreset] = useState<'highlight' | 'pop' | 'karaoke'>('highlight');
+  const [isExportingShorts, setIsExportingShorts] = useState(false);
 
   const sourceHeaderFonts = useMemo(
     () => listAssHeaderFonts(currentProject?.raw_ass_header),
@@ -244,6 +247,38 @@ export const SubtitleExportTab: React.FC<Props> = ({
     try {
       await api.openInExplorer(path);
     } catch {}
+  };
+
+  const handleExportShortsAss = async () => {
+    setIsExportingShorts(true);
+    onBusyChange?.(true);
+    try {
+      await useProjectStore.getState().flushPendingSave();
+      const blob = await api.exportShortsAssBlob(
+        projectId,
+        shortsPreset,
+        isSourceDefaultFont(fontName) ? undefined : fontName,
+        fontSize
+      );
+      const baseName = outputFilename.replace(/\.[^/.]+$/, '') || 'subtitles';
+      const downloadName = `${baseName}.shorts.${shortsPreset}.ass`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = downloadName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      useToastStore.getState().addToast('success', `${t('shortsExportTitle')} (${downloadName})`);
+    } catch (e: any) {
+      useToastStore
+        .getState()
+        .addToast('error', t('exportSaveFailedToast', { error: e?.message || t('errUnexpected') }));
+    } finally {
+      setIsExportingShorts(false);
+      onBusyChange?.(false);
+    }
   };
 
   return (
@@ -513,6 +548,53 @@ export const SubtitleExportTab: React.FC<Props> = ({
         >
           <Download className="w-4 h-4" />
         </button>
+      </div>
+
+      {/* Wave 3: Shorts / Reels Dynamic Karaoke (.ass) Export Card */}
+      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-slate-200 text-xs flex items-center gap-1.5">
+            <Clapperboard className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span>{t('shortsExportTitle')}</span>
+          </span>
+          <span className="text-[10px] font-mono text-slate-400 ltr-isolated">9:16 .ass</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex-1 min-w-[160px]">
+            <label
+              htmlFor="shorts-karaoke-preset"
+              className="text-[10px] text-slate-400 mb-1 block"
+            >
+              {t('shortsExportPresetLabel')}
+            </label>
+            <select
+              id="shorts-karaoke-preset"
+              value={shortsPreset}
+              disabled={isExportingShorts}
+              onChange={(e) => setShortsPreset(e.target.value as 'highlight' | 'pop' | 'karaoke')}
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-slate-200 outline-none focus:border-cyan-500 text-xs disabled:opacity-50"
+            >
+              <option value="highlight">{t('shortsPresetHighlight')}</option>
+              <option value="pop">{t('shortsPresetPop')}</option>
+              <option value="karaoke">{t('shortsPresetKaraoke')}</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportShortsAss}
+            disabled={isExportingShorts || isSavingSub}
+            className="self-end px-3.5 py-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-slate-950 font-semibold flex items-center gap-1.5 transition-colors text-xs shrink-0"
+          >
+            {isExportingShorts ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span>{t('shortsExportBtn')}</span>
+          </button>
+        </div>
       </div>
 
       <FontBrowserModal
