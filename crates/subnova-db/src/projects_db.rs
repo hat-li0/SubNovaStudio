@@ -1359,10 +1359,7 @@ pub fn is_valid_cache_translation(source_text: &str, translated_text: &str) -> b
     }
     let src_has_latin_word = has_latin_word(src);
     let tgt_has_arabic = tgt.chars().any(is_arabic_char);
-    if src_has_latin_word && !tgt_has_arabic && has_latin_word(tgt) {
-        return false;
-    }
-    true
+    !(src_has_latin_word && !tgt_has_arabic && has_latin_word(tgt))
 }
 
 fn is_arabic_char(c: char) -> bool {
