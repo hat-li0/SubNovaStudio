@@ -54,3 +54,8 @@ Thumbs.db
 !tests/fixtures/**
 
 *.tsbuildinfo
+
+REBUILD_BLUEPRINT.md
+checkpoint.bat
+rebuild-app.bat
+rebuild.ps1
