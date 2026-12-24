@@ -2,10 +2,21 @@ import { create } from 'zustand';
 import type { Update } from '@tauri-apps/plugin-updater';
 import { translate } from '../store/i18nStore';
 
+export const UNKNOWN_APP_VERSION = 'unknown';
+
+export type UpdaterErrorCode =
+  | 'network'
+  | 'manifest_missing'
+  | 'signature'
+  | 'manifest_invalid'
+  | 'unknown';
+
 export type UpdateCheckResult = {
   status: 'available' | 'up_to_date' | 'unsupported' | 'error';
   version?: string;
   message?: string;
+  errorCode?: UpdaterErrorCode;
+  technicalDetail?: string;
 };
 
 interface UpdaterState {
@@ -21,6 +32,7 @@ interface UpdaterState {
   totalBytes: number;
   downloadFinished: boolean;
   installError: string | null;
+  installErrorDetail: string | null;
 }
 
 export const useUpdaterStore = create<UpdaterState>(() => ({
@@ -36,7 +48,54 @@ export const useUpdaterStore = create<UpdaterState>(() => ({
   totalBytes: 0,
   downloadFinished: false,
   installError: null,
+  installErrorDetail: null,
 }));
+
+function sanitizeUpdaterError(err: unknown): string {
+  let raw = '';
+  if (err instanceof Error) {
+    raw = err.message || err.name;
+  } else if (typeof err === 'string') {
+    raw = err;
+  } else {
+    try {
+      raw = JSON.stringify(err);
+    } catch {
+      raw = String(err);
+    }
+  }
+  const redacted = raw
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replace(/\b(token|sig|jwt)=([^&\s]+)/gi, '$1=[REDACTED]');
+  const collapsed = redacted.replace(/\s+/g, ' ').trim();
+  if (!collapsed) {
+    return 'Unknown updater error';
+  }
+  return collapsed.length > 400 ? `${collapsed.slice(0, 397)}...` : collapsed;
+}
+
+function classifyUpdaterError(
+  detail: string,
+  phase: 'check' | 'install'
+): { code: UpdaterErrorCode; message: string } {
+  const lower = detail.toLowerCase();
+  if (/\b404\b|not found|latest\.json/.test(lower)) {
+    return { code: 'manifest_missing', message: translate('updaterErrorManifestMissing') };
+  }
+  if (/signature|pubkey|public key|minisign|verify/.test(lower)) {
+    return { code: 'signature', message: translate('updaterErrorSignature') };
+  }
+  if (/json|parse|deserialize|platform|target|semver|missing field/.test(lower)) {
+    return { code: 'manifest_invalid', message: translate('updaterErrorManifestInvalid') };
+  }
+  if (/network|dns|timeout|timed out|connect|offline|enotfound|econnrefused|reqwest|failed to send request/.test(lower)) {
+    return { code: 'network', message: translate('updaterErrorNetwork') };
+  }
+  return {
+    code: 'unknown',
+    message: phase === 'install' ? translate('updaterInstallFailed') : translate('updaterCheckFailed'),
+  };
+}
 
 export function isDesktopTauri(): boolean {
   return typeof window !== 'undefined' && Boolean((window as any).__TAURI_INTERNALS__);
@@ -44,13 +103,14 @@ export function isDesktopTauri(): boolean {
 
 export async function getCurrentAppVersion(): Promise<string> {
   if (!isDesktopTauri()) {
-    return '2.0.0';
+    return UNKNOWN_APP_VERSION;
   }
   try {
     const { getVersion } = await import('@tauri-apps/api/app');
     return await getVersion();
-  } catch {
-    return '2.0.0';
+  } catch (err) {
+    console.warn('[SubNova Updater] Failed to read app version:', sanitizeUpdaterError(err));
+    return UNKNOWN_APP_VERSION;
   }
 }
 
@@ -62,7 +122,7 @@ export async function checkForAppUpdate(silent: boolean): Promise<UpdateCheckRes
     };
   }
 
-  useUpdaterStore.setState({ isChecking: true, installError: null });
+  useUpdaterStore.setState({ isChecking: true, installError: null, installErrorDetail: null });
   try {
     const { check } = await import('@tauri-apps/plugin-updater');
     const update = await check();
@@ -79,6 +139,7 @@ export async function checkForAppUpdate(silent: boolean): Promise<UpdateCheckRes
         totalBytes: 0,
         downloadFinished: false,
         installError: null,
+        installErrorDetail: null,
       });
       return { status: 'available', version: update.version };
     }
@@ -88,14 +149,19 @@ export async function checkForAppUpdate(silent: boolean): Promise<UpdateCheckRes
       status: 'up_to_date',
       message: translate('updaterUpToDate'),
     };
-  } catch {
+  } catch (err) {
+    const technicalDetail = sanitizeUpdaterError(err);
+    const { code, message } = classifyUpdaterError(technicalDetail, 'check');
+    console.warn('[SubNova Updater] Update check failed:', { code, detail: technicalDetail });
     useUpdaterStore.setState({ isChecking: false });
     if (silent) {
-      return { status: 'error' };
+      return { status: 'error', errorCode: code, technicalDetail };
     }
     return {
       status: 'error',
-      message: translate('updaterCheckFailed'),
+      errorCode: code,
+      message,
+      technicalDetail,
     };
   }
 }
@@ -113,6 +179,7 @@ export async function installAvailableUpdate(): Promise<void> {
     totalBytes: 0,
     downloadFinished: false,
     installError: null,
+    installErrorDetail: null,
   });
 
   let downloaded = 0;
@@ -147,10 +214,14 @@ export async function installAvailableUpdate(): Promise<void> {
 
     const { relaunch } = await import('@tauri-apps/plugin-process');
     await relaunch();
-  } catch {
+  } catch (err) {
+    const technicalDetail = sanitizeUpdaterError(err);
+    const { code, message } = classifyUpdaterError(technicalDetail, 'install');
+    console.warn('[SubNova Updater] Update install failed:', { code, detail: technicalDetail });
     useUpdaterStore.setState({
       isInstalling: false,
-      installError: translate('updaterInstallFailed'),
+      installError: message,
+      installErrorDetail: technicalDetail,
     });
   }
 }

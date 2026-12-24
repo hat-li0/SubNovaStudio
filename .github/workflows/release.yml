@@ -55,6 +55,53 @@ jobs:
             exit 1
           }
 
+      - name: Verify version consistency across manifests and git tag
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tauriConfig = Get-Content -Path 'src-tauri/tauri.conf.json' -Raw -Encoding utf8 | ConvertFrom-Json
+          $tauriVersion = "$($tauriConfig.version)".Trim()
+
+          $cargoContent = Get-Content -Path 'Cargo.toml' -Raw -Encoding utf8
+          $cargoSectionMatch = [regex]::Match($cargoContent, '(?ms)^\[workspace\.package\]\s*(.*?)(?=^\[|\z)')
+          if (-not $cargoSectionMatch.Success) {
+            Write-Error 'Could not locate [workspace.package] section in Cargo.toml.'
+            exit 1
+          }
+          $cargoVersionMatch = [regex]::Match($cargoSectionMatch.Groups[1].Value, '(?m)^\s*version\s*=\s*"([^"]+)"')
+          if (-not $cargoVersionMatch.Success) {
+            Write-Error 'Could not locate version in [workspace.package] in Cargo.toml.'
+            exit 1
+          }
+          $cargoVersion = $cargoVersionMatch.Groups[1].Value.Trim()
+
+          $frontendPkg = Get-Content -Path 'frontend/package.json' -Raw -Encoding utf8 | ConvertFrom-Json
+          $frontendVersion = "$($frontendPkg.version)".Trim()
+
+          Write-Host "Versions detected -> tauri.conf.json: '$tauriVersion', Cargo.toml: '$cargoVersion', frontend/package.json: '$frontendVersion'"
+
+          if ([string]::IsNullOrWhiteSpace($tauriVersion) -or [string]::IsNullOrWhiteSpace($cargoVersion) -or [string]::IsNullOrWhiteSpace($frontendVersion)) {
+            Write-Error 'One or more manifest version fields are empty.'
+            exit 1
+          }
+
+          if ($tauriVersion -ne $cargoVersion -or $tauriVersion -ne $frontendVersion) {
+            Write-Error "Version mismatch across manifests: tauri.conf.json='$tauriVersion', Cargo.toml='$cargoVersion', frontend/package.json='$frontendVersion'."
+            exit 1
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tagVersion = "$env:GITHUB_REF_NAME".Trim() -replace '^v', ''
+            Write-Host "Git tag detected -> raw: '$env:GITHUB_REF_NAME', normalized: '$tagVersion'"
+            if ($tagVersion -ne $tauriVersion) {
+              Write-Error "Tag version '$tagVersion' does not match manifest version '$tauriVersion'."
+              exit 1
+            }
+          }
+
+          "RELEASE_VERSION=$tauriVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Version consistency gate passed. RELEASE_VERSION=$tauriVersion"
+
       - name: Run Rust clippy (warnings denied)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -95,3 +142,246 @@ jobs:
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          retryAttempts: 3
+
+      - name: Verify local .sig artifact matches tauri.conf.json pubkey key ID
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          function Get-MinisignKeyId {
+            param([Parameter(Mandatory = $true)][string]$Base64Content)
+            $outerBytes = [System.Convert]::FromBase64String($Base64Content.Trim())
+            $decodedText = [System.Text.Encoding]::UTF8.GetString($outerBytes)
+            $lines = $decodedText -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
+            if ($lines.Count -lt 2) {
+              throw 'Invalid minisign payload: fewer than 2 non-empty lines after base64 decode.'
+            }
+            $innerBytes = [System.Convert]::FromBase64String($lines[1])
+            if ($innerBytes.Length -lt 10) {
+              throw "Invalid minisign payload: decoded key/signature bytes too short ($($innerBytes.Length))."
+            }
+            $idBytes = $innerBytes[2..9]
+            [array]::Reverse($idBytes)
+            return ($idBytes | ForEach-Object { $_.ToString('X2') }) -join ''
+          }
+
+          $version = "$env:RELEASE_VERSION".Trim()
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            Write-Error 'RELEASE_VERSION is empty.'
+            exit 1
+          }
+
+          $sigPattern = "target/release/bundle/nsis/*_${version}_x64-setup.exe.sig"
+          $sigFiles = @(Get-ChildItem -Path $sigPattern -File -ErrorAction SilentlyContinue)
+          if ($sigFiles.Count -eq 0) {
+            Write-Error "Missing expected signature artifact matching '$sigPattern'."
+            exit 1
+          }
+          if ($sigFiles.Count -gt 1) {
+            Write-Error "Multiple signature artifacts matched '$sigPattern': $($sigFiles.Name -join ', ')"
+            exit 1
+          }
+
+          $sigContent = (Get-Content -Path $sigFiles[0].FullName -Raw -Encoding utf8).Trim()
+          if ([string]::IsNullOrWhiteSpace($sigContent)) {
+            Write-Error "Signature artifact '$($sigFiles[0].FullName)' is empty."
+            exit 1
+          }
+
+          $tauriConfig = Get-Content -Path 'src-tauri/tauri.conf.json' -Raw -Encoding utf8 | ConvertFrom-Json
+          $pubkey = "$($tauriConfig.plugins.updater.pubkey)".Trim()
+          if ([string]::IsNullOrWhiteSpace($pubkey)) {
+            Write-Error 'plugins.updater.pubkey in src-tauri/tauri.conf.json is empty.'
+            exit 1
+          }
+
+          $pubkeyKeyId = Get-MinisignKeyId -Base64Content $pubkey
+          $sigKeyId = Get-MinisignKeyId -Base64Content $sigContent
+
+          Write-Host "tauri.conf.json pubkey key ID: $pubkeyKeyId"
+          Write-Host "Local .sig ($($sigFiles[0].Name)) key ID: $sigKeyId"
+
+          if ($pubkeyKeyId -ne $sigKeyId) {
+            Write-Error "Minisign key ID mismatch! Expected '$pubkeyKeyId' from tauri.conf.json, got '$sigKeyId' from '$($sigFiles[0].Name)'."
+            exit 1
+          }
+
+          Write-Host "Signature verification passed for key ID $pubkeyKeyId."
+
+      - name: Ensure latest.json exists on GitHub Release
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          if ([string]::IsNullOrWhiteSpace($env:GITHUB_TOKEN)) {
+            Write-Error 'Missing GITHUB_TOKEN environment variable.'
+            exit 1
+          }
+
+          $version = "$env:RELEASE_VERSION".Trim()
+          $tag = "v$version"
+          $headers = @{
+            Authorization          = "Bearer $env:GITHUB_TOKEN"
+            Accept                 = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+            'User-Agent'           = 'SubNova-Release-Workflow'
+          }
+
+          $releaseUrl = "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
+          $release = Invoke-RestMethod -Uri $releaseUrl -Method Get -Headers $headers
+
+          $existingLatest = $release.assets | Where-Object { $_.name -eq 'latest.json' }
+          if ($null -ne $existingLatest) {
+            Write-Host "Asset 'latest.json' already exists on release $tag. Skipping fallback upload."
+            exit 0
+          }
+
+          Write-Host "Asset 'latest.json' missing on release $tag. Constructing and uploading fallback updater manifest..."
+
+          $installerAsset = $release.assets | Where-Object { $_.name -like "*_${version}_x64-setup.exe" } | Select-Object -First 1
+          if ($null -eq $installerAsset) {
+            $installerAsset = $release.assets | Where-Object { $_.name -like '*-setup.exe' } | Select-Object -First 1
+          }
+          if ($null -eq $installerAsset -or [string]::IsNullOrWhiteSpace($installerAsset.browser_download_url)) {
+            Write-Error "Could not find uploaded '*-setup.exe' asset on release $tag."
+            exit 1
+          }
+
+          $sigPattern = "target/release/bundle/nsis/*_${version}_x64-setup.exe.sig"
+          $sigFiles = @(Get-ChildItem -Path $sigPattern -File -ErrorAction SilentlyContinue)
+          if ($sigFiles.Count -ne 1) {
+            Write-Error "Expected exactly 1 local signature file matching '$sigPattern', found $($sigFiles.Count)."
+            exit 1
+          }
+          $sigContent = (Get-Content -Path $sigFiles[0].FullName -Raw -Encoding utf8).Trim()
+          if ([string]::IsNullOrWhiteSpace($sigContent)) {
+            Write-Error "Local signature file '$($sigFiles[0].FullName)' is empty."
+            exit 1
+          }
+
+          $platformEntry = [ordered]@{
+            signature = $sigContent
+            url       = "$($installerAsset.browser_download_url)"
+          }
+
+          $manifest = [ordered]@{
+            version   = $version
+            notes     = 'راجع ملاحظات الإصدار والتغييرات أدناه لتثبيت أحدث إصدار من SubNova Studio.'
+            pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = [ordered]@{
+              'windows-x86_64'      = $platformEntry
+              'windows-x86_64-nsis' = $platformEntry
+            }
+          }
+
+          $jsonPayload = $manifest | ConvertTo-Json -Depth 5
+          $jsonBytes = [System.Text.Encoding]::UTF8.GetBytes($jsonPayload)
+
+          $uploadBase = "$($release.upload_url)" -replace '\{.*$', ''
+          $uploadUri = "${uploadBase}?name=latest.json"
+
+          Invoke-RestMethod -Uri $uploadUri -Method Post -Headers $headers -ContentType 'application/json' -Body $jsonBytes | Out-Null
+          Write-Host "Successfully uploaded fallback 'latest.json' to release $tag."
+
+      - name: Post-publish live updater integrity gate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          function Get-MinisignKeyId {
+            param([Parameter(Mandatory = $true)][string]$Base64Content)
+            $outerBytes = [System.Convert]::FromBase64String($Base64Content.Trim())
+            $decodedText = [System.Text.Encoding]::UTF8.GetString($outerBytes)
+            $lines = $decodedText -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
+            if ($lines.Count -lt 2) {
+              throw 'Invalid minisign payload: fewer than 2 non-empty lines after base64 decode.'
+            }
+            $innerBytes = [System.Convert]::FromBase64String($lines[1])
+            if ($innerBytes.Length -lt 10) {
+              throw "Invalid minisign payload: decoded key/signature bytes too short ($($innerBytes.Length))."
+            }
+            $idBytes = $innerBytes[2..9]
+            [array]::Reverse($idBytes)
+            return ($idBytes | ForEach-Object { $_.ToString('X2') }) -join ''
+          }
+
+          $version = "$env:RELEASE_VERSION".Trim()
+          $tagUrl = "https://github.com/${{ github.repository }}/releases/download/v${version}/latest.json"
+          $latestUrl = "https://github.com/${{ github.repository }}/releases/latest/download/latest.json"
+
+          $maxAttempts = 6
+          $delaySeconds = 5
+          $latestBody = $null
+          $lastError = $null
+
+          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            try {
+              Write-Host "Checking live updater endpoints (attempt $attempt/$maxAttempts)..."
+              $tagResp = Invoke-WebRequest -Uri $tagUrl -Method Get -MaximumRedirection 10 -UseBasicParsing -Headers @{ 'User-Agent' = 'SubNova-Release-Gate' }
+              $latestResp = Invoke-WebRequest -Uri $latestUrl -Method Get -MaximumRedirection 10 -UseBasicParsing -Headers @{ 'User-Agent' = 'SubNova-Release-Gate' }
+
+              if ([int]$tagResp.StatusCode -eq 200 -and [int]$latestResp.StatusCode -eq 200) {
+                $latestBody = $latestResp.Content
+                Write-Host "Both updater URLs returned HTTP 200."
+                break
+              }
+              $lastError = "Unexpected status codes: tag=$([int]$tagResp.StatusCode), latest=$([int]$latestResp.StatusCode)"
+            }
+            catch {
+              $lastError = $_.Exception.Message
+            }
+
+            if ($attempt -lt $maxAttempts) {
+              Write-Host "Retry in ${delaySeconds}s ($lastError)"
+              Start-Sleep -Seconds $delaySeconds
+            }
+          }
+
+          if ([string]::IsNullOrWhiteSpace($latestBody)) {
+            Write-Error "Post-publish updater gate failed: could not fetch HTTP 200 from both '$tagUrl' and '$latestUrl'. Last error: $lastError"
+            exit 1
+          }
+
+          $latestJson = $latestBody | ConvertFrom-Json
+          $remoteVersion = "$($latestJson.version)".Trim() -replace '^v', ''
+          if ($remoteVersion -ne $version) {
+            Write-Error "Updater version mismatch: expected '$version', got '$remoteVersion'."
+            exit 1
+          }
+
+          $winPlatform = $latestJson.platforms.'windows-x86_64'
+          if ($null -eq $winPlatform) {
+            Write-Error "Missing platforms['windows-x86_64'] entry in live latest.json."
+            exit 1
+          }
+
+          $installerUrl = "$($winPlatform.url)".Trim()
+          $remoteSig = "$($winPlatform.signature)".Trim()
+          if ([string]::IsNullOrWhiteSpace($installerUrl) -or [string]::IsNullOrWhiteSpace($remoteSig)) {
+            Write-Error "platforms['windows-x86_64'] has empty url or signature in live latest.json."
+            exit 1
+          }
+
+          $tauriConfig = Get-Content -Path 'src-tauri/tauri.conf.json' -Raw -Encoding utf8 | ConvertFrom-Json
+          $expectedKeyId = Get-MinisignKeyId -Base64Content "$($tauriConfig.plugins.updater.pubkey)".Trim()
+          $remoteKeyId = Get-MinisignKeyId -Base64Content $remoteSig
+
+          Write-Host "Live latest.json version: $remoteVersion"
+          Write-Host "Live signature key ID: $remoteKeyId (expected: $expectedKeyId)"
+          if ($remoteKeyId -ne $expectedKeyId) {
+            Write-Error "Live signature key ID mismatch: expected '$expectedKeyId', got '$remoteKeyId'."
+            exit 1
+          }
+
+          $headResp = Invoke-WebRequest -Uri $installerUrl -Method Head -MaximumRedirection 10 -UseBasicParsing -Headers @{ 'User-Agent' = 'SubNova-Release-Gate' }
+          if ([int]$headResp.StatusCode -ne 200) {
+            Write-Error "Installer HEAD check failed for '$installerUrl': HTTP $([int]$headResp.StatusCode)."
+            exit 1
+          }
+
+          Write-Host "Installer HEAD check passed (HTTP 200): $installerUrl"
+          Write-Host "Post-publish live updater integrity gate passed."

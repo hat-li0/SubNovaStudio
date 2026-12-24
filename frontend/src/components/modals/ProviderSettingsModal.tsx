@@ -4,10 +4,10 @@ import { useToastStore } from '../../store/toastStore';
 import { useTaskStore, createTaskId } from '../../store/taskStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { api } from '../../services/api';
-import { getCurrentAppVersion, checkForAppUpdate } from '../../services/updater';
+import { getCurrentAppVersion, checkForAppUpdate, UNKNOWN_APP_VERSION } from '../../services/updater';
 import { SupportBundleReport, SystemHealth } from '../../core/types';
 import { SUPPORT_LINKS, openExternalLink } from '../../core/links';
-import { Settings, Check, XCircle, Loader2, X, Key, Server, Save, Cpu, Trash2, Archive, Wand2, FolderOpen, Info, Heart, ExternalLink, GitBranch, Tag, RefreshCw } from 'lucide-react';
+import { Settings, Check, XCircle, Loader2, X, Key, Server, Save, Cpu, Trash2, Archive, Wand2, FolderOpen, Info, Heart, ExternalLink, GitBranch, Tag, RefreshCw, Copy } from 'lucide-react';
 
 interface Props {
   isOpen: boolean;
@@ -46,9 +46,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({ isOpen, onClose, onOpen
   const [isExportingBundle, setIsExportingBundle] = useState(false);
   const [bundleReport, setBundleReport] = useState<SupportBundleReport | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealth | null>(null);
-  const [appVersion, setAppVersion] = useState<string>('2.0.0');
+  const [appVersion, setAppVersion] = useState<string>(UNKNOWN_APP_VERSION);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
-  const [updateStatus, setUpdateStatus] = useState<{ status: 'up_to_date' | 'unsupported' | 'error'; message: string } | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<{ status: 'up_to_date' | 'unsupported' | 'error'; message: string; technicalDetail?: string } | null>(null);
+  const [copiedUpdateError, setCopiedUpdateError] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -60,6 +61,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({ isOpen, onClose, onOpen
       setTestResult(null);
       setBundleReport(null);
       setUpdateStatus(null);
+      setCopiedUpdateError(false);
       getCurrentAppVersion().then(setAppVersion).catch(() => {});
       api.getHealth().then(setSystemHealth).catch(() => {});
       api
@@ -444,10 +446,15 @@ export const ProviderSettingsModal: React.FC<Props> = ({ isOpen, onClose, onOpen
                 onClick={async () => {
                   setIsCheckingUpdate(true);
                   setUpdateStatus(null);
+                  setCopiedUpdateError(false);
                   try {
                     const result = await checkForAppUpdate(false);
                     if (result.status !== 'available' && result.message) {
-                      setUpdateStatus({ status: result.status, message: result.message });
+                      setUpdateStatus({
+                        status: result.status,
+                        message: result.message,
+                        technicalDetail: result.technicalDetail,
+                      });
                     }
                   } finally {
                     setIsCheckingUpdate(false);
@@ -466,7 +473,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({ isOpen, onClose, onOpen
 
             {updateStatus && (
               <div
-                className={`p-2 rounded border text-[11px] flex items-center gap-1.5 ${
+                className={`p-2 rounded border text-[11px] space-y-1.5 ${
                   updateStatus.status === 'up_to_date'
                     ? 'bg-emerald-950/40 border-emerald-800/40 text-emerald-200'
                     : updateStatus.status === 'unsupported'
@@ -474,14 +481,45 @@ export const ProviderSettingsModal: React.FC<Props> = ({ isOpen, onClose, onOpen
                       : 'bg-rose-950/35 border-rose-800/40 text-rose-200'
                 }`}
               >
-                {updateStatus.status === 'up_to_date' ? (
-                  <Check className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                ) : updateStatus.status === 'unsupported' ? (
-                  <Info className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                ) : (
-                  <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+                <div className="flex items-center gap-1.5">
+                  {updateStatus.status === 'up_to_date' ? (
+                    <Check className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  ) : updateStatus.status === 'unsupported' ? (
+                    <Info className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                  ) : (
+                    <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+                  )}
+                  <span className="break-words">{updateStatus.message}</span>
+                </div>
+                {updateStatus.status === 'error' && updateStatus.technicalDetail && (
+                  <details className="pt-1 border-t border-rose-800/30">
+                    <summary className="cursor-pointer text-[10px] text-rose-300/90 hover:text-rose-200 select-none">
+                      {t('updaterTechnicalDetailsToggle')}
+                    </summary>
+                    <div className="mt-1.5 space-y-1.5">
+                      <pre
+                        dir="ltr"
+                        className="p-2 rounded bg-black/30 border border-rose-800/30 font-mono text-[10px] text-rose-100/90 whitespace-pre-wrap break-all select-text"
+                      >
+                        {updateStatus.technicalDetail}
+                      </pre>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!updateStatus.technicalDetail) return;
+                          navigator.clipboard?.writeText(updateStatus.technicalDetail).then(() => {
+                            setCopiedUpdateError(true);
+                            window.setTimeout(() => setCopiedUpdateError(false), 2000);
+                          }).catch(() => {});
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-900/50 hover:bg-rose-800/60 border border-rose-700/40 text-[10px] text-rose-100 transition-colors"
+                      >
+                        {copiedUpdateError ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedUpdateError ? t('updaterErrorCopied') : t('updaterCopyErrorBtn')}</span>
+                      </button>
+                    </div>
+                  </details>
                 )}
-                <span>{updateStatus.message}</span>
               </div>
             )}
           </div>

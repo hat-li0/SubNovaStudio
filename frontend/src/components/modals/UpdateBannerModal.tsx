@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Download, Loader2, AlertTriangle, X, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Download, Loader2, AlertTriangle, X, Sparkles, Copy, Check } from 'lucide-react';
 import { useI18nStore } from '../../store/i18nStore';
 import {
   useUpdaterStore,
@@ -21,6 +21,8 @@ export const UpdateBannerModal: React.FC = () => {
   const totalBytes = useUpdaterStore((s) => s.totalBytes);
   const downloadFinished = useUpdaterStore((s) => s.downloadFinished);
   const installError = useUpdaterStore((s) => s.installError);
+  const installErrorDetail = useUpdaterStore((s) => s.installErrorDetail);
+  const [copiedError, setCopiedError] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -111,9 +113,39 @@ export const UpdateBannerModal: React.FC = () => {
           )}
 
           {installError && (
-            <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span className="break-words">{installError}</span>
+            <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span className="break-words">{installError}</span>
+              </div>
+              {installErrorDetail && (
+                <details className="pt-1 border-t border-rose-500/25">
+                  <summary className="cursor-pointer text-[11px] text-rose-300/90 hover:text-rose-200 select-none">
+                    {t('updaterTechnicalDetailsToggle')}
+                  </summary>
+                  <div className="mt-1.5 space-y-1.5">
+                    <pre
+                      dir="ltr"
+                      className="p-2 rounded bg-black/30 border border-rose-500/25 font-mono text-[10px] text-rose-100/90 whitespace-pre-wrap break-all select-text"
+                    >
+                      {installErrorDetail}
+                    </pre>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(installErrorDetail).then(() => {
+                          setCopiedError(true);
+                          window.setTimeout(() => setCopiedError(false), 2000);
+                        }).catch(() => {});
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-900/50 hover:bg-rose-800/60 border border-rose-700/40 text-[10px] text-rose-100 transition-colors"
+                    >
+                      {copiedError ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedError ? t('updaterErrorCopied') : t('updaterCopyErrorBtn')}</span>
+                    </button>
+                  </div>
+                </details>
+              )}
             </div>
           )}
         </div>
