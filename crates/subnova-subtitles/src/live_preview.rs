@@ -1,13 +1,97 @@
 use crate::{serialize_subtitles, ExportMode, SerializeOptions, SubtitleFormat};
 use subnova_core::{LiveAssPreviewResponse, Project};
 
-fn synthesize_rtl_ass_header(font_name: &str, font_size: u32) -> String {
+const DEFAULT_PLAY_RES_X: u32 = 1920;
+const DEFAULT_PLAY_RES_Y: u32 = 1080;
+
+fn extract_play_res(header: &str, key: &str) -> Option<u32> {
+    let mut in_script_info = true;
+    for line in header.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with(';') || trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_script_info = trimmed.eq_ignore_ascii_case("[Script Info]");
+            continue;
+        }
+        if !in_script_info {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            if k.trim().eq_ignore_ascii_case(key) {
+                if let Ok(parsed) = v.trim().parse::<u32>() {
+                    if parsed > 0 {
+                        return Some(parsed);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn ensure_play_res_in_header(header: &str) -> String {
+    let has_x = extract_play_res(header, "PlayResX").is_some();
+    let has_y = extract_play_res(header, "PlayResY").is_some();
+    if has_x && has_y {
+        return header.to_string();
+    }
+
+    let mut missing = Vec::new();
+    if !has_x {
+        missing.push(format!("PlayResX: {DEFAULT_PLAY_RES_X}"));
+    }
+    if !has_y {
+        missing.push(format!("PlayResY: {DEFAULT_PLAY_RES_Y}"));
+    }
+
+    let lines: Vec<&str> = header.lines().collect();
+    if let Some(info_idx) = lines
+        .iter()
+        .position(|l| l.trim().eq_ignore_ascii_case("[Script Info]"))
+    {
+        let mut insert_at = lines.len();
+        for (idx, line) in lines.iter().enumerate().skip(info_idx + 1) {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                insert_at = idx;
+                while insert_at > info_idx + 1 && lines[insert_at - 1].trim().is_empty() {
+                    insert_at -= 1;
+                }
+                break;
+            }
+        }
+        let mut out: Vec<String> = lines[..insert_at].iter().map(|s| (*s).to_string()).collect();
+        out.extend(missing);
+        out.extend(lines[insert_at..].iter().map(|s| (*s).to_string()));
+        out.join("\n")
+    } else {
+        format!(
+            "[Script Info]\n{}\n\n{}",
+            missing.join("\n"),
+            header.trim_start()
+        )
+    }
+}
+
+fn has_styles_section(header: &str) -> bool {
+    let lower = header.to_ascii_lowercase();
+    lower.contains("[v4+ styles]") || lower.contains("[v4 styles]")
+}
+
+fn synthesize_rtl_ass_header(
+    font_name: &str,
+    font_size: u32,
+    play_res_x: u32,
+    play_res_y: u32,
+) -> String {
     format!(
         "[Script Info]\n\
 Title: SubNova Studio Live Preview\n\
 ScriptType: v4.00+\n\
-PlayResX: 1920\n\
-PlayResY: 1080\n\
+PlayResX: {play_res_x}\n\
+PlayResY: {play_res_y}\n\
 WrapStyle: 0\n\
 ScaledBorderAndShadow: yes\n\
 \n\
@@ -30,15 +114,19 @@ pub fn build_live_ass_preview(
     };
     let size = if font_size == 0 { 54 } else { font_size };
 
-    let has_raw_ass_header = project
-        .raw_ass_header
-        .as_deref()
-        .is_some_and(|h| !h.trim().is_empty());
-
-    let raw_ass_header = if has_raw_ass_header {
-        project.raw_ass_header.clone()
-    } else {
-        Some(synthesize_rtl_ass_header(font, size))
+    let raw_ass_header = match project.raw_ass_header.as_deref().filter(|h| !h.trim().is_empty()) {
+        Some(raw) if has_styles_section(raw) => Some(ensure_play_res_in_header(raw)),
+        Some(raw) => {
+            let res_x = extract_play_res(raw, "PlayResX").unwrap_or(DEFAULT_PLAY_RES_X);
+            let res_y = extract_play_res(raw, "PlayResY").unwrap_or(DEFAULT_PLAY_RES_Y);
+            Some(synthesize_rtl_ass_header(font, size, res_x, res_y))
+        }
+        None => Some(synthesize_rtl_ass_header(
+            font,
+            size,
+            DEFAULT_PLAY_RES_X,
+            DEFAULT_PLAY_RES_Y,
+        )),
     };
 
     let opts = SerializeOptions {

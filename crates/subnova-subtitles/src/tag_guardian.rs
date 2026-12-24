@@ -142,6 +142,39 @@ fn repair_unbalanced_braces(text: &str) -> (String, usize) {
     (out, repairs)
 }
 
+const LEADING_VISUAL_TAGS: &[&str] = &["pos", "move", "an", "org", "fad", "fade"];
+
+fn block_contains_tag(token: &str, names: &[&str]) -> bool {
+    let Some(inner) = token.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
+        return false;
+    };
+    let bytes = inner.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
+                end += 1;
+            }
+            if end > start {
+                let tag_name = &inner[start..end];
+                if names.iter().any(|n| tag_name.eq_ignore_ascii_case(n)) {
+                    return true;
+                }
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn is_leading_visual_tag(token: &str) -> bool {
+    block_contains_tag(token, LEADING_VISUAL_TAGS)
+}
+
 fn is_closing_style_tag(token: &str) -> bool {
     let lower = token.to_ascii_lowercase();
     lower.contains("\\i0")
@@ -149,6 +182,13 @@ fn is_closing_style_tag(token: &str) -> bool {
         || lower.contains("\\u0")
         || lower.contains("\\s0")
         || lower.contains("\\r")
+}
+
+fn find_placeholder_with_ws(working: &str, prefix: &str, idx: usize) -> Option<(usize, usize)> {
+    let pattern = format!(r"{}\s*{idx}\s*__", regex::escape(prefix));
+    let re = Regex::new(&pattern).ok()?;
+    let m = re.find(working)?;
+    Some((m.start(), m.end()))
 }
 
 /// Restores all protected ASS override blocks and line-break tokens, repairs missing/duplicated
@@ -180,6 +220,7 @@ pub fn restore_and_repair_ass_tags(
     let mut repaired_tag_count = 0usize;
 
     // 1. Replace valid placeholders once; strip duplicate occurrences.
+    //    Also recover placeholders where an LLM injected whitespace/newlines inside the token.
     for (idx, token) in protected.tokens.iter().enumerate() {
         let ph = protected.placeholder_for(idx);
         if let Some(pos) = working.find(&ph) {
@@ -197,6 +238,15 @@ pub fn restore_and_repair_ass_tags(
             }
             working = rebuilt;
             restored_tag_count += 1;
+        } else if let Some((start, end)) = find_placeholder_with_ws(&working, &protected.prefix, idx) {
+            seen.insert(idx);
+            let mut rebuilt = String::with_capacity(working.len() + token.len());
+            rebuilt.push_str(&working[..start]);
+            rebuilt.push_str(token);
+            rebuilt.push_str(&working[end..]);
+            working = rebuilt;
+            restored_tag_count += 1;
+            repaired_tag_count += 1;
         } else {
             missing_indices.push(idx);
         }
@@ -251,6 +301,8 @@ pub fn restore_and_repair_ass_tags(
                 seen.insert(idx);
                 continue;
             }
+        } else if is_leading_visual_tag(token) {
+            prepend_buf.push_str(token);
         } else if is_closing_style_tag(token) {
             append_buf.push_str(token);
         } else if idx == 0 || !protected.tokens[..idx].iter().any(|t| !is_closing_style_tag(t)) {

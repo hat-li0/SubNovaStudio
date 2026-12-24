@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState, useMemo } from 'react';
+import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import {
   usePlayerStore,
   isSandboxStyleCustomized,
@@ -6,6 +6,8 @@ import {
   SubtitleSandboxStyle,
 } from '../../store/playerStore';
 import { useProjectStore } from '../../store/projectStore';
+import { useHistoryStore } from '../../store/historyStore';
+import { useToastStore } from '../../store/toastStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { SubtitleCue } from '../../core/types';
@@ -20,6 +22,7 @@ import {
   Type,
   SlidersHorizontal,
   Sparkles,
+  Crosshair,
 } from 'lucide-react';
 import {
   parseSubtitleLayout,
@@ -355,9 +358,13 @@ export const VideoPlayer: React.FC = () => {
   const updateSandboxStyle = usePlayerStore((s) => s.updateSandboxStyle);
   const volume = usePlayerStore((s) => s.volume);
   const setVolume = usePlayerStore((s) => s.setVolume);
+  const visualAssEditMode = usePlayerStore((s) => s.visualAssEditMode);
+  const toggleVisualAssEditMode = usePlayerStore((s) => s.toggleVisualAssEditMode);
+  const visualTimeMs = usePlayerStore((s) => (s.visualAssEditMode ? s.currentTimeMs : -1));
 
   const currentProject = useProjectStore((s) => s.currentProject);
   const cues = useProjectStore((s) => s.cues);
+  const activeCueId = useProjectStore((s) => s.activeCueId);
   const t = useI18nStore((s) => s.t);
   const [isMuted, setIsMuted] = useState(false);
   const [isFontBrowserOpen, setIsFontBrowserOpen] = useState(false);
@@ -430,6 +437,34 @@ export const VideoPlayer: React.FC = () => {
   const sourceHeaderFonts = useMemo(
     () => listAssHeaderFonts(currentProject?.raw_ass_header),
     [currentProject?.raw_ass_header]
+  );
+
+  const cueIndex = useMemo(() => buildCueTimeIndex(cues), [cues]);
+
+  const visualActiveCue = useMemo(() => {
+    if (!visualAssEditMode || visualTimeMs < 0) return null;
+    const activeAtPlayhead = findActiveCuesAtTime(cueIndex, visualTimeMs);
+    if (activeAtPlayhead.length === 0) return null;
+    if (activeCueId != null) {
+      const preferred = activeAtPlayhead.find((c) => c.id === activeCueId);
+      if (preferred) return preferred;
+    }
+    return activeAtPlayhead[0];
+  }, [visualAssEditMode, visualTimeMs, cueIndex, activeCueId]);
+
+  const handleCommitVisualAssText = useCallback(
+    (cueId: number, updatedText: string) => {
+      const currentCues = useProjectStore.getState().cues;
+      useHistoryStore.getState().pushState(currentCues);
+      useProjectStore
+        .getState()
+        .updateCue(
+          cueId,
+          overlayMode === 'source' ? { text: updatedText } : { translated_text: updatedText }
+        );
+      useToastStore.getState().addToast('success', t('visualAssCommitToast'), { durationMs: 2200 });
+    },
+    [overlayMode, t]
   );
 
   // Sync isPlaying state with HTML5 video element
@@ -518,7 +553,9 @@ export const VideoPlayer: React.FC = () => {
             onTimeUpdate={handleTimeUpdate}
             onLoadedMetadata={handleLoadedMetadata}
             onEnded={() => setIsPlaying(false)}
-            onClick={togglePlay}
+            onClick={() => {
+              if (!visualAssEditMode) togglePlay();
+            }}
             className="w-full h-full object-contain cursor-pointer"
           />
         ) : (
@@ -545,6 +582,10 @@ export const VideoPlayer: React.FC = () => {
             setLiveAssFallback(true);
             setLiveAssReady(false);
           }}
+          visualEditMode={visualAssEditMode}
+          rawAssHeader={currentProject?.raw_ass_header}
+          activeCue={visualActiveCue}
+          onCommitCueText={handleCommitVisualAssText}
         />
 
         {/* Real-Time Rendered Subtitle Overlay (Fallback + Active Cue Sync) */}
@@ -582,6 +623,24 @@ export const VideoPlayer: React.FC = () => {
 
         {/* Right Controls */}
         <div className="flex items-center gap-2">
+          {/* Visual ASS Typesetting Mode Toggle */}
+          <button
+            type="button"
+            onClick={toggleVisualAssEditMode}
+            aria-pressed={visualAssEditMode}
+            title={t('visualAssToggle')}
+            className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium transition-colors ${
+              visualAssEditMode
+                ? 'bg-amber-950/70 border-amber-500/50 text-amber-200'
+                : 'bg-obsidian-hover hover:bg-slate-700/70 border-obsidian-border text-slate-400'
+            }`}
+          >
+            <Crosshair className="w-3 h-3 shrink-0" />
+            <span className="hidden xl:inline">
+              {visualAssEditMode ? t('visualAssActiveBadge') : t('visualAssToggle')}
+            </span>
+          </button>
+
           {/* Live ASS Renderer Toggle */}
           <button
             type="button"

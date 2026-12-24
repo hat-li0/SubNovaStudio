@@ -91,6 +91,7 @@ interface PlayerState {
   sandboxStyle: SubtitleSandboxStyle;
   sceneCutsMs: number[];
   sceneCutsMediaPath: string | null;
+  visualAssEditMode: boolean;
 
   setCurrentTimeMs: (ms: number) => void;
   setDurationMs: (ms: number) => void;
@@ -108,6 +109,8 @@ interface PlayerState {
   seekTo: (ms: number) => void;
   setSceneCuts: (mediaPath: string | null, cutsMs: number[]) => void;
   clearSceneCuts: () => void;
+  setVisualAssEditMode: (enabled: boolean) => void;
+  toggleVisualAssEditMode: () => void;
 }
 
 const PLAYER_PREFS_KEY = 'subnova_player_prefs_v1';
@@ -202,6 +205,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   sandboxStyle: initialSandboxStyle,
   sceneCutsMs: [],
   sceneCutsMediaPath: null,
+  visualAssEditMode: false,
 
   setCurrentTimeMs: (ms: number) =>
     set((state) => {
@@ -288,4 +292,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setSceneCuts: (mediaPath: string | null, cutsMs: number[]) =>
     set({ sceneCutsMediaPath: mediaPath, sceneCutsMs: cutsMs }),
   clearSceneCuts: () => set({ sceneCutsMediaPath: null, sceneCutsMs: [] }),
+  setVisualAssEditMode: (visualAssEditMode: boolean) => set({ visualAssEditMode }),
+  toggleVisualAssEditMode: () => set((state) => ({ visualAssEditMode: !state.visualAssEditMode })),
 }));

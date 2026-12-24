@@ -315,6 +315,21 @@ export const translations = {
     speakerMapUnassigned: 'غير مرتبط',
     speakerMapSavedToast: 'تم حفظ ربط المتحدثين',
     speakerMapAutoHint: 'يُحقن جنس ونبرة الشخصية المرتبطة تلقائياً في موجهات الترجمة.',
+    // Wave 4: Interactive Visual ASS Typesetting Mode
+    visualAssToggle: 'تحرير ASS بصري',
+    visualAssActiveBadge: 'وضع التنسيق البصري',
+    visualAssNoActiveCue: 'انتقل إلى سطر ظاهر على الفيديو لتحريكه أو تدويره.',
+    visualAssPosLabel: 'الموضع',
+    visualAssRotateLabel: 'التدوير',
+    visualAssScaleLabel: 'الحجم',
+    visualAssAlignLabel: 'المحاذاة',
+    visualAssTemplatesLabel: 'قوالب سريعة',
+    visualAssTemplateSignTop: 'لافتة علوية',
+    visualAssTemplateSignCenter: 'لافتة وسطى',
+    visualAssTemplateSongFade: 'تلاشي أغنية',
+    visualAssTemplateCleanReset: 'إعادة ضبط الوسوم',
+    visualAssDragHint: 'اسحب النقطة للموضع أو المقبض للتدوير (يُحفظ عند الإفلات)',
+    visualAssCommitToast: 'تم تحديث وسوم ASS المرئية للسطر',
 
     // --- Batch 1: Layout ---
     shellPartialCompleteSaved: 'اكتملت الترجمة جزئياً (تبقى {count} سطر غير مترجم). تم حفظ الملف:\n{path}',
@@ -1544,6 +1559,21 @@ export const translations = {
     speakerMapUnassigned: 'Unassigned',
     speakerMapSavedToast: 'Speaker mapping saved',
     speakerMapAutoHint: 'Mapped character gender and register are injected into translation prompts.',
+    // Wave 4: Interactive Visual ASS Typesetting Mode
+    visualAssToggle: 'Visual ASS',
+    visualAssActiveBadge: 'Visual Typeset',
+    visualAssNoActiveCue: 'Seek to a visible subtitle cue to drag or rotate it.',
+    visualAssPosLabel: 'Position',
+    visualAssRotateLabel: 'Rotate',
+    visualAssScaleLabel: 'Scale',
+    visualAssAlignLabel: 'Align',
+    visualAssTemplatesLabel: 'Quick Templates',
+    visualAssTemplateSignTop: 'Top Sign',
+    visualAssTemplateSignCenter: 'Center Sign',
+    visualAssTemplateSongFade: 'Song Fade',
+    visualAssTemplateCleanReset: 'Reset Tags',
+    visualAssDragHint: 'Drag anchor to move or handle to rotate (commits on release)',
+    visualAssCommitToast: 'Updated visual ASS tags for cue',
 
     // --- Batch 1: Layout ---
     shellPartialCompleteSaved: 'Translation partially complete ({count} untranslated cues remain). File saved:\n{path}',
