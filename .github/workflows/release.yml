@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish Windows Release (NSIS + Updater)
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+
+      - name: Verify Tauri updater signing secret
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            Write-Error "Missing required secret: TAURI_SIGNING_PRIVATE_KEY. Configure it in repository Settings -> Secrets and variables -> Actions before publishing a signed release."
+            exit 1
+          }
+
+      - name: Run Rust clippy (warnings denied)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Run frontend TypeScript typecheck
+        run: npm --prefix frontend run typecheck
+
+      - name: Run frontend production build
+        run: npm --prefix frontend run build
+
+      - name: Prepare Tauri CI config override
+        id: tauri_config
+        shell: pwsh
+        run: |
+          $overridePath = Join-Path $env:RUNNER_TEMP 'tauri.ci.conf.json'
+          $override = @{
+            build = @{
+              beforeBuildCommand = 'npm --prefix frontend run build'
+            }
+          } | ConvertTo-Json -Depth 4
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText($overridePath, $override, $utf8NoBom)
+          $normalizedPath = $overridePath -replace '\\', '/'
+          "config_path=$normalizedPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build NSIS installer and publish GitHub Release with updater JSON
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: '.'
+          tauriScript: 'npm --prefix frontend exec -- tauri'
+          args: '--bundles nsis --config "${{ steps.tauri_config.outputs.config_path }}"'
+          tagName: v__VERSION__
+          releaseName: 'SubNova Studio v__VERSION__'
+          releaseBody: 'راجع ملاحظات الإصدار والتغييرات أدناه لتثبيت أحدث إصدار من SubNova Studio.'
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true

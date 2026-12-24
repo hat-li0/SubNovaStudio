@@ -4,9 +4,10 @@ import { useToastStore } from '../../store/toastStore';
 import { useTaskStore, createTaskId } from '../../store/taskStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { api } from '../../services/api';
+import { getCurrentAppVersion, checkForAppUpdate } from '../../services/updater';
 import { SupportBundleReport, SystemHealth } from '../../core/types';
 import { SUPPORT_LINKS, openExternalLink } from '../../core/links';
-import { Settings, Check, XCircle, Loader2, X, Key, Server, Save, Cpu, Trash2, Archive, Wand2, FolderOpen, Info, Heart, ExternalLink, GitBranch, Tag } from 'lucide-react';
+import { Settings, Check, XCircle, Loader2, X, Key, Server, Save, Cpu, Trash2, Archive, Wand2, FolderOpen, Info, Heart, ExternalLink, GitBranch, Tag, RefreshCw } from 'lucide-react';
 
 interface Props {
   isOpen: boolean;
@@ -45,6 +46,9 @@ export const ProviderSettingsModal: React.FC<Props> = ({ isOpen, onClose, onOpen
   const [isExportingBundle, setIsExportingBundle] = useState(false);
   const [bundleReport, setBundleReport] = useState<SupportBundleReport | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealth | null>(null);
+  const [appVersion, setAppVersion] = useState<string>('2.0.0');
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<{ status: 'up_to_date' | 'unsupported' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -55,6 +59,8 @@ export const ProviderSettingsModal: React.FC<Props> = ({ isOpen, onClose, onOpen
       setLocalReducedFx(reducedVisualEffects);
       setTestResult(null);
       setBundleReport(null);
+      setUpdateStatus(null);
+      getCurrentAppVersion().then(setAppVersion).catch(() => {});
       api.getHealth().then(setSystemHealth).catch(() => {});
       api
         .getDesktopPrefs()
@@ -415,6 +421,67 @@ export const ProviderSettingsModal: React.FC<Props> = ({ isOpen, onClose, onOpen
                 <div className="font-mono text-[10px] text-emerald-300/90 break-all" dir="ltr">
                   {bundleReport.bundle_path}
                 </div>
+              </div>
+            )}
+          </div>
+
+          {/* App Updates */}
+          <div className="border-t border-obsidian-border pt-3 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                  <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>{t('updaterSectionTitle')}</span>
+                </div>
+                <div className="text-[11px] text-slate-400 tabular-nums">
+                  {t('updaterCurrentVersion', { version: appVersion })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={isCheckingUpdate}
+                onClick={async () => {
+                  setIsCheckingUpdate(true);
+                  setUpdateStatus(null);
+                  try {
+                    const result = await checkForAppUpdate(false);
+                    if (result.status !== 'available' && result.message) {
+                      setUpdateStatus({ status: result.status, message: result.message });
+                    }
+                  } finally {
+                    setIsCheckingUpdate(false);
+                  }
+                }}
+                className="py-1.5 px-3 rounded bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium flex items-center justify-center gap-1.5 transition-colors text-xs disabled:opacity-50"
+              >
+                {isCheckingUpdate ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
+                )}
+                <span>{isCheckingUpdate ? t('updaterChecking') : t('updaterCheckBtn')}</span>
+              </button>
+            </div>
+
+            {updateStatus && (
+              <div
+                className={`p-2 rounded border text-[11px] flex items-center gap-1.5 ${
+                  updateStatus.status === 'up_to_date'
+                    ? 'bg-emerald-950/40 border-emerald-800/40 text-emerald-200'
+                    : updateStatus.status === 'unsupported'
+                      ? 'bg-amber-950/35 border-amber-800/40 text-amber-200'
+                      : 'bg-rose-950/35 border-rose-800/40 text-rose-200'
+                }`}
+              >
+                {updateStatus.status === 'up_to_date' ? (
+                  <Check className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                ) : updateStatus.status === 'unsupported' ? (
+                  <Info className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                ) : (
+                  <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+                )}
+                <span>{updateStatus.message}</span>
               </div>
             )}
           </div>

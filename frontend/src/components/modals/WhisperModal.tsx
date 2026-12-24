@@ -35,7 +35,11 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
 
   const [activeDownloadTarget, setActiveDownloadTarget] = useState<string | null>(null);
   const [downloadPercent, setDownloadPercent] = useState<number>(0);
+  const [downloadedBytes, setDownloadedBytes] = useState<number>(0);
+  const [totalBytes, setTotalBytes] = useState<number>(0);
   const downloadTaskIdRef = useRef<string | null>(null);
+
+  const formatMb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
 
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [transcribePercent, setTranscribePercent] = useState<number>(0);
@@ -79,6 +83,12 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
       if (typeof detail.percent === 'number') {
         setDownloadPercent(Math.max(0, Math.min(100, Math.round(detail.percent))));
       }
+      if (typeof detail.downloaded_bytes === 'number' && Number.isFinite(detail.downloaded_bytes)) {
+        setDownloadedBytes(Math.max(0, detail.downloaded_bytes));
+      }
+      if (typeof detail.total_bytes === 'number' && Number.isFinite(detail.total_bytes)) {
+        setTotalBytes(Math.max(0, detail.total_bytes));
+      }
     };
 
     const onTranscribeProgress = (e: Event) => {
@@ -104,19 +114,23 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
     downloadTaskIdRef.current = taskId;
     setActiveDownloadTarget(target === 'binary' ? 'binary' : modelId || 'model');
     setDownloadPercent(0);
+    setDownloadedBytes(0);
+    setTotalBytes(0);
     setErrorMessage(null);
     try {
       await api.downloadWhisperAsset({ target, model_id: modelId, task_id: taskId });
       await refreshStatus();
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('whisperErrorGeneric');
-      if (!msg.toLowerCase().includes('cancel')) {
+      if (!msg.toLowerCase().includes('cancel') && !msg.includes('إلغاء')) {
         setErrorMessage(msg);
       }
     } finally {
       downloadTaskIdRef.current = null;
       setActiveDownloadTarget(null);
       setDownloadPercent(0);
+      setDownloadedBytes(0);
+      setTotalBytes(0);
     }
   };
 
@@ -159,7 +173,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('whisperErrorGeneric');
-      if (!msg.toLowerCase().includes('cancel')) {
+      if (!msg.toLowerCase().includes('cancel') && !msg.includes('إلغاء')) {
         setErrorMessage(msg);
       }
     } finally {
@@ -285,9 +299,17 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
 
             {activeDownloadTarget === 'binary' && (
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] text-indigo-300 tabular-nums">
-                  <span>{t('whisperDownloadProgress', { percent: downloadPercent })}</span>
-                  <span>{downloadPercent}%</span>
+                <div className="flex justify-between gap-2 text-[11px] text-indigo-300 tabular-nums">
+                  <span>
+                    {totalBytes > 0
+                      ? t('whisperDownloadProgressBytes', {
+                          downloaded: formatMb(downloadedBytes),
+                          total: formatMb(totalBytes),
+                          percent: downloadPercent,
+                        })
+                      : t('whisperDownloadProgress', { percent: downloadPercent })}
+                  </span>
+                  <span dir="ltr">{downloadPercent}%</span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
                   <div
@@ -310,58 +332,85 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
                   <div
                     key={model.id}
                     onClick={() => setSelectedModelId(model.id)}
-                    className={`flex items-center justify-between gap-3 px-3.5 py-2.5 cursor-pointer transition-colors ${
+                    className={`flex flex-col gap-2 px-3.5 py-2.5 cursor-pointer transition-colors ${
                       isSelected ? 'bg-indigo-950/35' : 'hover:bg-obsidian-hover/60'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <input
-                        type="radio"
-                        name="whisper-model"
-                        checked={isSelected}
-                        onChange={() => setSelectedModelId(model.id)}
-                        className="accent-indigo-500"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-slate-100 truncate">
-                          {model.display_name}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="radio"
+                          name="whisper-model"
+                          checked={isSelected}
+                          onChange={() => setSelectedModelId(model.id)}
+                          className="accent-indigo-500"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-slate-100 truncate">
+                            {model.display_name}
+                          </div>
+                          <div className="text-[11px] text-slate-400 tabular-nums">
+                            {t('whisperModelSize')}: {model.size_mb} MB · {t('whisperModelMinVram')}: {model.min_vram_gb} GB
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-400 tabular-nums">
-                          {t('whisperModelSize')}: {model.size_mb} MB · {t('whisperModelMinVram')}: {model.min_vram_gb} GB
-                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {model.installed ? (
+                          <span className="inline-flex items-center gap-1 text-xs text-emerald-300 font-medium">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {t('whisperModelInstalled')}
+                          </span>
+                        ) : isDownloadingThis ? (
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-indigo-300 tabular-nums" dir="ltr">
+                              {downloadPercent}%
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleCancelDownload}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] transition-colors"
+                            >
+                              <Square className="w-2.5 h-2.5 fill-current" />
+                              {t('whisperCancelDownload')}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(activeDownloadTarget) || isTranscribing}
+                            onClick={() => handleDownload('model', model.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-obsidian-hover hover:bg-slate-700 disabled:opacity-40 border border-obsidian-border text-xs text-slate-200 transition-colors"
+                          >
+                            <Download className="w-3 h-3" />
+                            {t('whisperModelDownload')}
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
-                      {model.installed ? (
-                        <span className="inline-flex items-center gap-1 text-xs text-emerald-300 font-medium">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {t('whisperModelInstalled')}
-                        </span>
-                      ) : isDownloadingThis ? (
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] text-indigo-300 tabular-nums">{downloadPercent}%</span>
-                          <button
-                            type="button"
-                            onClick={handleCancelDownload}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] transition-colors"
-                          >
-                            <Square className="w-2.5 h-2.5 fill-current" />
-                            {t('whisperCancelDownload')}
-                          </button>
+                    {isDownloadingThis && (
+                      <div className="space-y-1">
+                        <div className="flex justify-between gap-2 text-[11px] text-indigo-300 tabular-nums">
+                          <span>
+                            {totalBytes > 0
+                              ? t('whisperDownloadProgressBytes', {
+                                  downloaded: formatMb(downloadedBytes),
+                                  total: formatMb(totalBytes),
+                                  percent: downloadPercent,
+                                })
+                              : t('whisperDownloadProgress', { percent: downloadPercent })}
+                          </span>
+                          <span dir="ltr">{downloadPercent}%</span>
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={Boolean(activeDownloadTarget) || isTranscribing}
-                          onClick={() => handleDownload('model', model.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-obsidian-hover hover:bg-slate-700 disabled:opacity-40 border border-obsidian-border text-xs text-slate-200 transition-colors"
-                        >
-                          <Download className="w-3 h-3" />
-                          {t('whisperModelDownload')}
-                        </button>
-                      )}
-                    </div>
+                        <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-indigo-500 transition-[width] duration-150"
+                            style={{ width: `${downloadPercent}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

@@ -1,0 +1,150 @@
+import React, { useEffect } from 'react';
+import { Download, Loader2, AlertTriangle, X, Sparkles } from 'lucide-react';
+import { useI18nStore } from '../../store/i18nStore';
+import {
+  useUpdaterStore,
+  checkForAppUpdate,
+  installAvailableUpdate,
+  dismissUpdateModal,
+} from '../../services/updater';
+
+export const UpdateBannerModal: React.FC = () => {
+  const t = useI18nStore((s) => s.t);
+  const dir = useI18nStore((s) => s.dir);
+
+  const isModalOpen = useUpdaterStore((s) => s.isModalOpen);
+  const availableVersion = useUpdaterStore((s) => s.availableVersion);
+  const releaseNotes = useUpdaterStore((s) => s.releaseNotes);
+  const isInstalling = useUpdaterStore((s) => s.isInstalling);
+  const downloadPercent = useUpdaterStore((s) => s.downloadPercent);
+  const downloadedBytes = useUpdaterStore((s) => s.downloadedBytes);
+  const totalBytes = useUpdaterStore((s) => s.totalBytes);
+  const downloadFinished = useUpdaterStore((s) => s.downloadFinished);
+  const installError = useUpdaterStore((s) => s.installError);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      checkForAppUpdate(true).catch(() => {});
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  if (!isModalOpen || !availableVersion) {
+    return null;
+  }
+
+  const formatMb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
+  const isFinishing = downloadFinished || downloadPercent >= 100;
+
+  return (
+    <div
+      dir={dir}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="update-banner-modal-title"
+    >
+      <div className="w-full max-w-lg flex flex-col bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl overflow-hidden text-slate-200">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-obsidian-border bg-obsidian-canvas/70 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/35 flex items-center justify-center text-indigo-300 shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 id="update-banner-modal-title" className="text-sm font-semibold text-white truncate">
+                {t('updaterAvailableTitle')}
+              </h2>
+              <p className="text-xs text-slate-400 truncate tabular-nums">
+                {t('updaterAvailableSubtitle', { version: availableVersion })}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isInstalling}
+            onClick={dismissUpdateModal}
+            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-obsidian-hover disabled:opacity-40 transition-colors"
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="px-5 py-4 space-y-4">
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-semibold text-slate-300">
+              {t('updaterReleaseNotesTitle')}
+            </h3>
+            <div className="max-h-48 overflow-y-auto rounded-lg border border-obsidian-border bg-obsidian-canvas/60 p-3 text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">
+              {releaseNotes?.trim() || t('updaterNoReleaseNotes')}
+            </div>
+          </div>
+
+          {isInstalling && (
+            <div className="rounded-lg border border-indigo-500/40 bg-indigo-950/25 p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs text-indigo-200 tabular-nums">
+                <span className="inline-flex items-center gap-1.5">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>
+                    {isFinishing
+                      ? t('updaterInstalling')
+                      : totalBytes > 0
+                        ? t('updaterDownloadingBytes', {
+                            downloaded: formatMb(downloadedBytes),
+                            total: formatMb(totalBytes),
+                            percent: downloadPercent,
+                          })
+                        : t('updaterDownloading', { percent: downloadPercent })}
+                  </span>
+                </span>
+                <span dir="ltr">{downloadPercent}%</span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-indigo-500 transition-[width] duration-150"
+                  style={{ width: `${downloadPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {installError && (
+            <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span className="break-words">{installError}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-obsidian-border bg-obsidian-canvas/70 shrink-0">
+          <button
+            type="button"
+            disabled={isInstalling}
+            onClick={dismissUpdateModal}
+            className="px-3 py-1.5 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-200 disabled:opacity-40 text-xs transition-colors"
+          >
+            {t('updaterLaterBtn')}
+          </button>
+          <button
+            type="button"
+            disabled={isInstalling}
+            onClick={() => {
+              installAvailableUpdate().catch(() => {});
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium text-xs transition-colors shadow-sm"
+          >
+            {isInstalling ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span>{isInstalling ? t('updaterInstalling') : t('updaterInstallBtn')}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

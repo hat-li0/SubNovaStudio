@@ -1,7 +1,6 @@
 use crate::binary::find_binary;
 use crate::process::{
-    apply_no_window, atomic_temp_sibling, kill_process_tree, read_capped_stderr, ProcessJobGuard,
-    MAX_STDERR_BYTES,
+    apply_no_window, kill_process_tree, read_capped_stderr, ProcessJobGuard, MAX_STDERR_BYTES,
 };
 use crate::whisper_catalog::{binary_release_spec, catalog_models, find_model, is_valid_sha256_hex};
 use crate::{MediaError, MediaResult};
@@ -184,6 +183,46 @@ pub fn get_whisper_status(
     }
 }
 
+fn part_path_for(dest_path: &Path) -> PathBuf {
+    let mut os = dest_path.as_os_str().to_os_string();
+    os.push(".part");
+    PathBuf::from(os)
+}
+
+fn parse_content_range(value: &str) -> (Option<u64>, Option<u64>) {
+    let trimmed = value.trim();
+    let Some((unit, rest)) = trimmed.split_once(' ') else {
+        return (None, None);
+    };
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return (None, None);
+    }
+    let Some((range_part, total_part)) = rest.split_once('/') else {
+        return (None, None);
+    };
+    let start = range_part
+        .split_once('-')
+        .and_then(|(s, _)| s.trim().parse::<u64>().ok());
+    let total = total_part.trim().parse::<u64>().ok();
+    (start, total)
+}
+
+fn hash_existing_file(path: &Path) -> MediaResult<(Sha256, u64)> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut total: u64 = 0;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total = total.saturating_add(n as u64);
+    }
+    Ok((hasher, total))
+}
+
 pub async fn download_file_verified(
     url: &str,
     dest_path: &Path,
@@ -202,51 +241,147 @@ pub async fn download_file_verified(
         std::fs::create_dir_all(parent)?;
     }
 
-    let tmp_path = atomic_temp_sibling(dest_path);
-    let _cleanup_guard = TempFileGuard(tmp_path.clone());
+    let part_path = part_path_for(dest_path);
 
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60 * 60))
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(|e| MediaError::ProcessFailed(format!("Failed to create HTTP client: {e}")))?;
 
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| MediaError::ProcessFailed(format!("Download request failed: {e}")))?;
+    let mut use_range = true;
+    let mut restarted = false;
 
-    if !response.status().is_success() {
-        return Err(MediaError::ProcessFailed(format!(
-            "Download returned HTTP status {}",
-            response.status()
-        )));
-    }
-
-    let total_bytes = response.content_length().unwrap_or(0);
-    let mut file = std::fs::File::create(&tmp_path)?;
-    let mut hasher = Sha256::new();
-    let mut downloaded: u64 = 0;
-    let mut last_pct: Option<u8> = None;
-
-    loop {
+    let (mut response, mut file, mut hasher, mut downloaded, total_bytes) = loop {
         if let Some(token) = &cancel {
             if token.is_cancelled() {
                 return Err(MediaError::Cancelled);
             }
         }
 
-        let chunk_opt = if let Some(token) = &cancel {
+        let existing_len = if use_range && part_path.is_file() {
+            std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0)
+        } else {
+            0
+        };
+
+        let mut req = client.get(url);
+        if existing_len > 0 {
+            req = req.header(reqwest::header::RANGE, format!("bytes={existing_len}-"));
+        }
+
+        let send_fut = req.send();
+        let response = if let Some(token) = &cancel {
             tokio::select! {
                 _ = token.cancelled() => return Err(MediaError::Cancelled),
+                res = send_fut => res,
+            }
+        } else {
+            send_fut.await
+        }
+        .map_err(|e| MediaError::ProcessFailed(format!("Download request failed: {e}")))?;
+
+        let status = response.status();
+        if status == reqwest::StatusCode::PARTIAL_CONTENT && existing_len > 0 {
+            let (range_start, range_total) = response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .map(parse_content_range)
+                .unwrap_or((None, None));
+
+            if let Some(start) = range_start {
+                if start != existing_len {
+                    let _ = std::fs::remove_file(&part_path);
+                    if !restarted {
+                        use_range = false;
+                        restarted = true;
+                        continue;
+                    }
+                    return Err(MediaError::ProcessFailed(format!(
+                        "Server returned mismatched Content-Range start {start}, expected {existing_len}"
+                    )));
+                }
+            }
+
+            let total_bytes = range_total.unwrap_or_else(|| {
+                existing_len.saturating_add(response.content_length().unwrap_or(0))
+            });
+            let (hasher, hashed_len) = hash_existing_file(&part_path)?;
+            if hashed_len != existing_len {
+                let _ = std::fs::remove_file(&part_path);
+                if !restarted {
+                    use_range = false;
+                    restarted = true;
+                    continue;
+                }
+                return Err(MediaError::ProcessFailed(
+                    "Partial download changed size while resuming".to_string(),
+                ));
+            }
+            let file = std::fs::OpenOptions::new().append(true).open(&part_path)?;
+            break (response, file, hasher, existing_len, total_bytes);
+        }
+
+        if status == reqwest::StatusCode::OK
+            || (status == reqwest::StatusCode::PARTIAL_CONTENT && existing_len == 0)
+        {
+            let total_bytes = response.content_length().unwrap_or(0);
+            let file = std::fs::File::create(&part_path)?;
+            break (response, file, Sha256::new(), 0u64, total_bytes);
+        }
+
+        if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && existing_len > 0 {
+            if let Ok(actual_sha) = compute_sha256_hex(&part_path) {
+                if actual_sha.eq_ignore_ascii_case(&expected) {
+                    atomic_replace_file(&part_path, dest_path)?;
+                    on_progress(existing_len, existing_len, 100);
+                    return Ok((existing_len, actual_sha));
+                }
+            }
+            let _ = std::fs::remove_file(&part_path);
+            if !restarted {
+                use_range = false;
+                restarted = true;
+                continue;
+            }
+            return Err(MediaError::ProcessFailed(format!(
+                "Download returned HTTP status {status}"
+            )));
+        }
+
+        return Err(MediaError::ProcessFailed(format!(
+            "Download returned HTTP status {status}"
+        )));
+    };
+
+    let mut last_pct: Option<u8> = None;
+    let mut last_emit: Option<Instant> = None;
+
+    loop {
+        if let Some(token) = &cancel {
+            if token.is_cancelled() {
+                let _ = file.flush();
+                return Err(MediaError::Cancelled);
+            }
+        }
+
+        let chunk_opt = if let Some(token) = &cancel {
+            tokio::select! {
+                _ = token.cancelled() => {
+                    let _ = file.flush();
+                    return Err(MediaError::Cancelled);
+                }
                 res = response.chunk() => res,
             }
         } else {
             response.chunk().await
         };
 
-        let Some(chunk) =
-            chunk_opt.map_err(|e| MediaError::ProcessFailed(format!("Download stream error: {e}")))?
+        let Some(chunk) = chunk_opt.map_err(|e| {
+            let _ = file.flush();
+            MediaError::ProcessFailed(format!("Download stream error: {e}"))
+        })?
         else {
             break;
         };
@@ -260,8 +395,14 @@ pub async fn download_file_verified(
         } else {
             0
         };
-        if last_pct != Some(pct) || downloaded == total_bytes {
+        let now = Instant::now();
+        let elapsed_ok = last_emit
+            .map(|t| now.duration_since(t) >= std::time::Duration::from_millis(150))
+            .unwrap_or(true);
+        let done = total_bytes > 0 && downloaded == total_bytes;
+        if last_pct != Some(pct) || elapsed_ok || done {
             last_pct = Some(pct);
+            last_emit = Some(now);
             on_progress(downloaded, total_bytes, pct);
         }
     }
@@ -272,12 +413,13 @@ pub async fn download_file_verified(
 
     let actual_sha = digest_to_hex(hasher.finalize());
     if !actual_sha.eq_ignore_ascii_case(&expected) {
+        let _ = std::fs::remove_file(&part_path);
         return Err(MediaError::ProcessFailed(format!(
             "SHA-256 verification failed: expected {expected}, got {actual_sha}"
         )));
     }
 
-    atomic_replace_file(&tmp_path, dest_path)?;
+    atomic_replace_file(&part_path, dest_path)?;
     Ok((downloaded, actual_sha))
 }
 
@@ -392,11 +534,7 @@ pub async fn download_whisper_binary(
     std::fs::create_dir_all(&tmp_dir)?;
     std::fs::create_dir_all(&bin_dir)?;
 
-    let zip_path = tmp_dir.join(format!(
-        "whisper_bin_{}_{}",
-        uuid::Uuid::new_v4().simple(),
-        spec.archive_filename
-    ));
+    let zip_path = tmp_dir.join(spec.archive_filename);
     let _zip_guard = TempFileGuard(zip_path.clone());
 
     let (bytes_downloaded, _archive_sha) =
@@ -847,6 +985,160 @@ whisper_init_from_file: loading model
         assert_eq!(actual_sha, expected_sha);
         assert!(saw_100);
         assert_eq!(std::fs::read(&dest).expect("read"), body);
+    }
+
+    #[tokio::test]
+    async fn download_file_verified_resumes_from_part_with_range_206() {
+        let full_body = b"first-half-of-model|second-half-of-model".to_vec();
+        let split = 19usize;
+        let first_half = &full_body[..split];
+        let second_half = &full_body[split..];
+        let expected_sha = sha256_of(&full_body);
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/model.bin"))
+            .and(wiremock::matchers::header(
+                "range",
+                format!("bytes={split}-").as_str(),
+            ))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header(
+                        "content-range",
+                        format!("bytes {split}-{}/{}", full_body.len() - 1, full_body.len())
+                            .as_str(),
+                    )
+                    .set_body_bytes(second_half.to_vec()),
+            )
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("model.bin");
+        let part = part_path_for(&dest);
+        std::fs::write(&part, first_half).expect("write partial");
+
+        let mut saw_100 = false;
+        let (bytes, actual_sha) = download_file_verified(
+            &format!("{}/model.bin", server.uri()),
+            &dest,
+            &expected_sha,
+            None,
+            |_done, total, pct| {
+                assert_eq!(total, full_body.len() as u64);
+                if pct == 100 {
+                    saw_100 = true;
+                }
+            },
+        )
+        .await
+        .expect("resume download should succeed");
+
+        assert_eq!(bytes, full_body.len() as u64);
+        assert_eq!(actual_sha, expected_sha);
+        assert!(saw_100);
+        assert_eq!(std::fs::read(&dest).expect("read dest"), full_body);
+        assert!(!part.exists(), ".part file should be removed after rename");
+    }
+
+    #[tokio::test]
+    async fn download_file_verified_restarts_when_server_ignores_range_with_200() {
+        let full_body = b"fresh-complete-model-payload".to_vec();
+        let expected_sha = sha256_of(&full_body);
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/model.bin"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(full_body.clone()))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("model.bin");
+        let part = part_path_for(&dest);
+        std::fs::write(&part, b"stale-partial").expect("write stale partial");
+
+        let (bytes, actual_sha) = download_file_verified(
+            &format!("{}/model.bin", server.uri()),
+            &dest,
+            &expected_sha,
+            None,
+            |_, _, _| {},
+        )
+        .await
+        .expect("restart on 200 should succeed");
+
+        assert_eq!(bytes, full_body.len() as u64);
+        assert_eq!(actual_sha, expected_sha);
+        assert_eq!(std::fs::read(&dest).expect("read dest"), full_body);
+        assert!(!part.exists(), ".part file should be removed after rename");
+    }
+
+    #[tokio::test]
+    async fn download_file_verified_cancellation_preserves_part_and_resumes() {
+        let full_body = b"part-one-bytes|part-two-bytes".to_vec();
+        let split = 15usize;
+        let first_half = &full_body[..split];
+        let second_half = &full_body[split..];
+        let expected_sha = sha256_of(&full_body);
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/model.bin"))
+            .and(wiremock::matchers::header(
+                "range",
+                format!("bytes={split}-").as_str(),
+            ))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header(
+                        "content-range",
+                        format!("bytes {split}-{}/{}", full_body.len() - 1, full_body.len())
+                            .as_str(),
+                    )
+                    .set_body_bytes(second_half.to_vec()),
+            )
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("model.bin");
+        let part = part_path_for(&dest);
+        std::fs::write(&part, first_half).expect("write partial");
+
+        let token = CancellationToken::new();
+        token.cancel();
+
+        let err = download_file_verified(
+            &format!("{}/model.bin", server.uri()),
+            &dest,
+            &expected_sha,
+            Some(token),
+            |_, _, _| {},
+        )
+        .await
+        .expect_err("cancelled download should return Err");
+
+        assert!(matches!(err, MediaError::Cancelled));
+        assert!(part.exists(), ".part file must be preserved on cancellation");
+        assert_eq!(std::fs::read(&part).expect("read part"), first_half);
+        assert!(!dest.exists());
+
+        let (bytes, actual_sha) = download_file_verified(
+            &format!("{}/model.bin", server.uri()),
+            &dest,
+            &expected_sha,
+            None,
+            |_, _, _| {},
+        )
+        .await
+        .expect("subsequent resume should succeed");
+
+        assert_eq!(bytes, full_body.len() as u64);
+        assert_eq!(actual_sha, expected_sha);
+        assert_eq!(std::fs::read(&dest).expect("read dest"), full_body);
+        assert!(!part.exists());
     }
 
     #[test]

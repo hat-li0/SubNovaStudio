@@ -175,9 +175,13 @@ fn main() {
     };
 
     let window_shutdown = shutdown_token.clone();
-    let exit_code = match tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let exit_code = match builder
         .manage(server_info)
         .invoke_handler(tauri::generate_handler![
             get_session_bootstrap,

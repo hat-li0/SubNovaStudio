@@ -22,7 +22,10 @@ export function formatUserError(err: unknown): string {
   if (code === 'destination_required' || status === 409) {
     return translate('errMissingSaveDir');
   }
-  if (/timed out|timeout|aborterror/i.test(rawMessage)) {
+  if (code === 'request_cancelled' || code === 'cancelled' || /request cancelled|operation cancelled|task cancelled|تم الإلغاء/i.test(rawMessage)) {
+    return translate('errRequestCancelled');
+  }
+  if (/timed out|timeout/i.test(rawMessage)) {
     return translate('errTimeout');
   }
   if (/failed to fetch|networkerror|econnrefused|err_connection_refused|load failed/i.test(rawMessage)) {

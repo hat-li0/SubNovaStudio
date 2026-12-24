@@ -29,6 +29,7 @@ import { WorkStudioModal } from '../modals/WorkStudioModal';
 import { DeepResearchModal } from '../modals/DeepResearchModal';
 import { SnapshotDiffModal } from '../modals/SnapshotDiffModal';
 import { WhisperModal } from '../modals/WhisperModal';
+import { UpdateBannerModal } from '../modals/UpdateBannerModal';
 import { SupportProjectModal } from '../modals/SupportProjectModal';
 import { useSupportStore } from '../../store/supportStore';
 import { useWorksStore } from '../../store/worksStore';
@@ -755,6 +756,9 @@ export const AppShell: React.FC = () => {
           isOpen={isWhisperModalOpen}
           onClose={() => setIsWhisperModalOpen(false)}
         />
+      </ErrorBoundary>
+      <ErrorBoundary>
+        <UpdateBannerModal />
       </ErrorBoundary>
       <SnapshotDiffModal isOpen={isSnapshotsModalOpen} onClose={() => setIsSnapshotsModalOpen(false)} />
       <BatchQueueModal />

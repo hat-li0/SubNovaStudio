@@ -170,7 +170,7 @@ export function getAuthHeaders(): Record<string, string> {
   return token ? { 'X-SubNova-Token': token } : {};
 }
 
-export async function fetchJson<T>(url: string, options?: RequestInit & { timeoutMs?: number }): Promise<T> {
+export async function fetchJson<T>(url: string, options?: RequestInit & { timeoutMs?: number | null }): Promise<T> {
   await bootstrapTauriSession();
   const isLongRunning =
     url.includes('/translate/') ||
@@ -179,6 +179,8 @@ export async function fetchJson<T>(url: string, options?: RequestInit & { timeou
     url.includes('/upload') ||
     url.includes('/extract-track') ||
     url.includes('/extract-waveform') ||
+    url.includes('/media/waveform') ||
+    url.includes('/whisper/') ||
     url.includes('/scan-folder') ||
     url.includes('/recognize') ||
     url.includes('/inspect') ||
@@ -186,7 +188,7 @@ export async function fetchJson<T>(url: string, options?: RequestInit & { timeou
     url.includes('/browse-') ||
     url.includes('/merge');
   const defaultTimeout = isLongRunning ? 600000 : 25000;
-  const timeoutMs = options?.timeoutMs ?? defaultTimeout;
+  const timeoutMs = options?.timeoutMs === undefined ? defaultTimeout : options.timeoutMs;
 
   const controller = new AbortController();
   const externalSignal = options?.signal;
@@ -198,9 +200,14 @@ export async function fetchJson<T>(url: string, options?: RequestInit & { timeou
       externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
   }
-  const timeoutId = setTimeout(() => {
-    controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
-  }, timeoutMs);
+  let timedOut = false;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  if (timeoutMs !== null && timeoutMs > 0) {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  }
 
   const token = getLocalSessionToken();
   const mergedHeaders = new Headers(options?.headers || {});
@@ -245,12 +252,17 @@ export async function fetchJson<T>(url: string, options?: RequestInit & { timeou
     if (err instanceof ApiError) {
       throw err;
     }
-    if (err?.name === 'AbortError' || err?.message?.includes('timed out')) {
-      throw new Error(formatUserError(`Request timed out (${Math.round(timeoutMs / 1000)}s)`));
+    if (timedOut) {
+      throw new Error(formatUserError(`Request timed out (${Math.round((timeoutMs || 0) / 1000)}s)`));
+    }
+    if (externalSignal?.aborted || err?.name === 'AbortError') {
+      throw new Error(formatUserError({ message: 'Request cancelled', code: 'request_cancelled' }));
     }
     throw new Error(formatUserError(err));
   } finally {
-    clearTimeout(timeoutId);
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
     if (externalSignal) {
       externalSignal.removeEventListener('abort', onExternalAbort);
     }
@@ -469,7 +481,7 @@ export const api = {
   uploadVideo: (
     file: File,
     options?: {
-      timeoutMs?: number;
+      timeoutMs?: number | null;
       onProgress?: (percent: number, loaded: number, total: number) => void;
       signal?: AbortSignal;
     }
@@ -489,9 +501,9 @@ export const api = {
       const formData = new FormData();
       formData.append('file', file);
       const xhr = new XMLHttpRequest();
-      const timeoutMs = options?.timeoutMs ?? 600000;
+      const timeoutMs = options?.timeoutMs === undefined ? 600000 : options.timeoutMs;
       xhr.open('POST', `${BASE_URL}/api/media/upload`);
-      xhr.timeout = timeoutMs;
+      xhr.timeout = timeoutMs !== null && timeoutMs > 0 ? timeoutMs : 0;
 
       const token = getLocalSessionToken();
       if (token) {
@@ -543,7 +555,7 @@ export const api = {
 
       xhr.ontimeout = () => {
         options?.signal?.removeEventListener('abort', onAbort);
-        reject(new Error(formatUserError(`Request timed out (${Math.round(timeoutMs / 1000)}s)`)));
+        reject(new Error(formatUserError(`Request timed out (${Math.round((timeoutMs || 0) / 1000)}s)`)));
       };
 
       xhr.onabort = () => {
@@ -1167,6 +1179,7 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
+      timeoutMs: 0,
     }),
 
   cancelWhisperTask: (taskId: string) =>
@@ -1181,5 +1194,6 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
+      timeoutMs: 0,
     }),
 };
