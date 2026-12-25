@@ -127,7 +127,7 @@ export const ExportMuxModal: React.FC<Props> = ({ isOpen, onClose }) => {
         <div className="flex items-center justify-between px-5 py-4 border-b border-obsidian-border bg-obsidian-hover/50">
           <div className="flex items-center gap-2 text-slate-100 font-semibold">
             <Download className="w-5 h-5 text-indigo-400" />
-            <span>Multi-Format Export & Video Muxing</span>
+            <span>{t('exportMuxModalTitle')}</span>
           </div>
           <button
             onClick={onClose}
@@ -147,7 +147,7 @@ export const ExportMuxModal: React.FC<Props> = ({ isOpen, onClose }) => {
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Subtitle Files (.srt, .ass, .vtt)</span>
+            <span>{t('exportMuxSubFilesLabel')}</span>
           </button>
           <button
             onClick={() => setActiveTab('video')}
@@ -156,7 +156,7 @@ export const ExportMuxModal: React.FC<Props> = ({ isOpen, onClose }) => {
             }`}
           >
             <Film className="w-3.5 h-3.5" />
-            <span>FFmpeg Video Output (Mux / Burn)</span>
+            <span>{t('exportMuxVideoOutputLabel')}</span>
           </button>
         </div>
 

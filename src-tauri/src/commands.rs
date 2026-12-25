@@ -100,6 +100,7 @@ pub struct DesktopServerInfo {
     pub token: String,
     pub config: subnova_core::AppConfig,
     pub app_state: subnova_server::state::AppState,
+    pub local_ai: std::sync::Arc<crate::local_ai::LocalAiRuntime>,
     pub pending_open_file: Mutex<Option<PendingOpenFile>>,
 }
 
@@ -594,6 +595,302 @@ pub async fn transcribe_with_whisper(
         serde_json::to_value(v).map_err(|e| subnova_server::error::ApiError::internal(e.to_string()))
     })
     .map_err(api_err)
+}
+
+#[tauri::command]
+pub async fn local_ai_probe_hardware(
+    state: State<'_, DesktopServerInfo>,
+) -> Result<crate::local_ai::HardwareCapabilities, String> {
+    Ok(state.local_ai.probe_hardware().await)
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn local_ai_get_recommendation(
+    state: State<'_, DesktopServerInfo>,
+    selectedModelId: Option<String>,
+) -> Result<crate::local_ai::ModelRecommendation, String> {
+    state
+        .local_ai
+        .get_recommendation(selectedModelId)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn local_ai_setup_engine_and_model(
+    state: State<'_, DesktopServerInfo>,
+    modelId: String,
+    preferCuda: Option<bool>,
+    backend: Option<crate::local_ai::BackendKind>,
+    ngl: Option<i32>,
+) -> Result<crate::local_ai::EngineStatusEvent, String> {
+    state
+        .local_ai
+        .setup_engine_and_model(modelId, preferCuda.unwrap_or(false), backend, ngl)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn local_ai_pause_download(
+    state: State<'_, DesktopServerInfo>,
+    taskId: Option<String>,
+) -> Result<(), String> {
+    let _ = taskId;
+    state.local_ai.pause_download().await;
+    Ok(())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn local_ai_resume_download(
+    state: State<'_, DesktopServerInfo>,
+    taskId: Option<String>,
+) -> Result<(), String> {
+    let _ = taskId;
+    state.local_ai.resume_download().await;
+    Ok(())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn local_ai_cancel_download(
+    state: State<'_, DesktopServerInfo>,
+    taskId: Option<String>,
+) -> Result<(), String> {
+    let _ = taskId;
+    state.local_ai.cancel_download().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn local_ai_get_engine_status(
+    state: State<'_, DesktopServerInfo>,
+) -> Result<crate::local_ai::EngineStatusEvent, String> {
+    Ok(state.local_ai.get_engine_status())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn local_ai_start_engine(
+    state: State<'_, DesktopServerInfo>,
+    modelId: Option<String>,
+    preferCuda: Option<bool>,
+    backend: Option<crate::local_ai::BackendKind>,
+    ngl: Option<i32>,
+) -> Result<crate::local_ai::EngineStatusEvent, String> {
+    state
+        .local_ai
+        .start_engine(modelId, preferCuda.unwrap_or(false), backend, ngl)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn local_ai_stop_engine(
+    state: State<'_, DesktopServerInfo>,
+) -> Result<crate::local_ai::EngineStatusEvent, String> {
+    Ok(state.local_ai.stop_engine().await)
+}
+
+#[tauri::command]
+pub async fn local_ai_list_installed_models(
+    state: State<'_, DesktopServerInfo>,
+) -> Result<Vec<crate::local_ai::InstalledModelEntry>, String> {
+    state
+        .local_ai
+        .list_installed_models()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn local_ai_import_model(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopServerInfo>,
+    filePath: Option<String>,
+) -> Result<Option<crate::local_ai::InstalledModelEntry>, String> {
+    let resolved_path = match filePath.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let picked = tauri::async_runtime::spawn_blocking(move || {
+                app.dialog()
+                    .file()
+                    .add_filter("GGUF Models", &["gguf"])
+                    .blocking_pick_file()
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            match picked {
+                Some(fp) => PathBuf::from(fp.to_string()),
+                None => return Ok(None),
+            }
+        }
+    };
+
+    let entry = state
+        .local_ai
+        .import_model(resolved_path)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Some(entry))
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn local_ai_delete_model(
+    state: State<'_, DesktopServerInfo>,
+    modelId: String,
+) -> Result<String, String> {
+    state
+        .local_ai
+        .delete_model(modelId)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn local_ai_select_model(
+    state: State<'_, DesktopServerInfo>,
+    modelId: String,
+) -> Result<crate::local_ai::EngineStatusEvent, String> {
+    state
+        .local_ai
+        .select_model(modelId)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn local_ai_get_token_telemetry(
+    state: State<'_, DesktopServerInfo>,
+) -> Result<subnova_core::TokenTelemetrySnapshot, String> {
+    Ok(state.local_ai.get_token_telemetry())
+}
+
+#[tauri::command]
+pub async fn local_ai_reset_token_telemetry(
+    state: State<'_, DesktopServerInfo>,
+) -> Result<subnova_core::TokenTelemetrySnapshot, String> {
+    Ok(state.local_ai.reset_token_telemetry())
+}
+
+#[tauri::command]
+pub fn mpv_status(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+) -> crate::mpv::MpvStatusPayload {
+    mpv.status()
+}
+
+#[tauri::command]
+pub async fn mpv_install(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+) -> Result<crate::mpv::MpvStatusPayload, String> {
+    mpv.inner().install().await
+}
+
+#[tauri::command]
+pub async fn mpv_browse_dll(
+    app: tauri::AppHandle,
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+) -> Result<crate::mpv::MpvStatusPayload, String> {
+    let selected = tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Select libmpv-2.dll")
+            .add_filter("DLL Library", &["dll"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| format!("File dialog task failed: {e}"))?;
+
+    let Some(file_path) = selected else {
+        return Ok(mpv.status());
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("Invalid selected DLL path: {e}"))?;
+    mpv.install_from_dll_path(&path)
+}
+
+#[tauri::command]
+pub fn mpv_load(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+    path: String,
+) -> Result<(), String> {
+    mpv.load(&path)
+}
+
+#[tauri::command]
+pub fn mpv_set_bounds(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<(), String> {
+    mpv.set_bounds(x, y, width, height)
+}
+
+#[tauri::command]
+pub fn mpv_set_visible(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+    visible: bool,
+) -> Result<(), String> {
+    mpv.set_visible(visible)
+}
+
+#[tauri::command]
+pub fn mpv_command_play_pause(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+    playing: bool,
+) -> Result<(), String> {
+    mpv.set_playing(playing)
+}
+
+#[tauri::command]
+pub fn mpv_seek(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+    position_ms: f64,
+) -> Result<(), String> {
+    mpv.seek(position_ms)
+}
+
+#[tauri::command]
+pub fn mpv_set_rate(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+    rate: f64,
+) -> Result<(), String> {
+    mpv.set_rate(rate)
+}
+
+#[tauri::command]
+pub fn mpv_set_volume(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+    volume: f64,
+    muted: bool,
+) -> Result<(), String> {
+    mpv.set_volume(volume, muted)
+}
+
+#[tauri::command]
+pub fn mpv_sync_ass(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+    ass_content: String,
+) -> Result<(), String> {
+    mpv.sync_ass(&ass_content)
+}
+
+#[tauri::command]
+pub fn mpv_unload(
+    mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
+) -> Result<(), String> {
+    mpv.unload()
 }
 
 #[cfg(test)]

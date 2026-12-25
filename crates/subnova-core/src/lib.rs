@@ -5,6 +5,7 @@ pub mod config;
 pub mod desktop_prefs;
 pub mod diagnostics;
 pub mod fs_atomic;
+pub mod local_ai_bridge;
 pub mod models;
 pub mod pack;
 pub mod path_utils;
@@ -21,6 +22,7 @@ pub use desktop_prefs::{
     DesktopPerformancePrefs,
 };
 pub use fs_atomic::{atomic_replace_file, atomic_write_bytes};
+pub use local_ai_bridge::*;
 pub use models::*;
 pub use pack::*;
 pub use path_utils::*;

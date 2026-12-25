@@ -173,7 +173,7 @@ export const VideoMuxTab: React.FC<Props> = ({
 
   const handleStartMux = async () => {
     if (!mediaPath) {
-      setErrorMessage('No video container associated with this project.');
+      setErrorMessage(t('muxNoVideoContainerErr'));
       return;
     }
     userCancelledRef.current = false;
@@ -298,11 +298,11 @@ export const VideoMuxTab: React.FC<Props> = ({
 
       {/* FFmpeg Output Method */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">FFmpeg Output Method</label>
+        <label className="text-[11px] text-slate-400 mb-1 block">{t('muxOutputMethodLabel')}</label>
         <div className="grid grid-cols-2 gap-2">
           <button
             onClick={() => setMuxType('soft')}
-            className={`p-3 rounded border text-left flex flex-col gap-1 transition-all ${
+            className={`p-3 rounded border text-start flex flex-col gap-1 transition-all ${
               muxType === 'soft'
                 ? 'bg-indigo-950/40 border-indigo-500 text-white'
                 : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:border-slate-700'
@@ -310,13 +310,13 @@ export const VideoMuxTab: React.FC<Props> = ({
           >
             <span className="font-semibold text-xs text-slate-200">{t('muxSoftTitle')}</span>
             <span className="text-[10px] text-slate-500">
-              Zero-loss packaging. Adds subtitle track without re-encoding video.
+              {t('muxSoftDesc')}
             </span>
           </button>
 
           <button
             onClick={() => setMuxType('hard')}
-            className={`p-3 rounded border text-left flex flex-col gap-1 transition-all ${
+            className={`p-3 rounded border text-start flex flex-col gap-1 transition-all ${
               muxType === 'hard'
                 ? 'bg-indigo-950/40 border-indigo-500 text-white'
                 : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:border-slate-700'
@@ -324,7 +324,7 @@ export const VideoMuxTab: React.FC<Props> = ({
           >
             <span className="font-semibold text-xs text-slate-200">{t('muxHardTitle')}</span>
             <span className="text-[10px] text-slate-500">
-              Permanently burns styled Arabic subtitles into the video pixels.
+              {t('muxHardDesc')}
             </span>
           </button>
         </div>
@@ -332,7 +332,7 @@ export const VideoMuxTab: React.FC<Props> = ({
 
       {/* Container Format */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">Container Format</label>
+        <label className="text-[11px] text-slate-400 mb-1 block">{t('muxContainerFormatLabel')}</label>
         <select
           value={activeContainer}
           onChange={(e) => {
@@ -341,8 +341,8 @@ export const VideoMuxTab: React.FC<Props> = ({
           }}
           className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 outline-none"
         >
-          <option value="mkv">Matroska (.mkv) - Recommended for ASS styling</option>
-          <option value="mp4">MP4 (.mp4) - Standard web container</option>
+          <option value="mkv">{t('muxContainerMkvOption')}</option>
+          <option value="mp4">{t('muxContainerMp4Option')}</option>
         </select>
       </div>
 
@@ -418,7 +418,12 @@ export const VideoMuxTab: React.FC<Props> = ({
         <div className="p-2.5 rounded bg-emerald-950/60 border border-emerald-800/40 text-emerald-300 text-[11px] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="truncate">Saved to: {muxSuccessPath}</span>
+            <span className="truncate">
+              {t('exportSavedToPrefix')}{' '}
+              <span dir="ltr" className="ltr-isolated">
+                {muxSuccessPath}
+              </span>
+            </span>
             {embeddedFontsCount !== null && embeddedFontsCount > 0 && (
               <span className="px-1.5 py-0.5 rounded bg-emerald-900/70 border border-emerald-700/50 text-emerald-200 text-[10px] shrink-0">
                 {t('muxFontsEmbeddedBadge', { count: embeddedFontsCount })}
@@ -430,7 +435,7 @@ export const VideoMuxTab: React.FC<Props> = ({
             className="px-2 py-0.5 rounded bg-emerald-900/80 hover:bg-emerald-800 text-white text-[10px] shrink-0 flex items-center gap-1"
           >
             <ExternalLink className="w-3 h-3" />
-            <span>Open Folder</span>
+            <span>{t('exportOpenFolderBtn')}</span>
           </button>
         </div>
       )}

@@ -125,6 +125,22 @@ impl AppConfig {
         self.models_dir().join("diarization")
     }
 
+    pub fn local_ai_dir(&self) -> PathBuf {
+        self.data_dir.join("local_ai")
+    }
+
+    pub fn local_ai_bin_dir(&self) -> PathBuf {
+        self.local_ai_dir().join("bin")
+    }
+
+    pub fn local_ai_models_dir(&self) -> PathBuf {
+        self.local_ai_dir().join("models")
+    }
+
+    pub fn local_ai_tmp_dir(&self) -> PathBuf {
+        self.local_ai_dir().join("tmp")
+    }
+
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
         fs::create_dir_all(&self.data_dir)?;
         fs::create_dir_all(self.backups_dir())?;

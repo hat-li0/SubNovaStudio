@@ -115,7 +115,7 @@ export const SubtitleGridToolbar: React.FC<Props> = ({
             ))}
           </div>
         )}
-        <div className="flex items-center gap-1.5 bg-obsidian-canvas border border-obsidian-border focus-within:border-brand-primary rounded-md px-2.5 py-1">
+        <div className="flex items-center gap-1.5 bg-obsidian-canvas border border-obsidian-border focus-within:border-brand-primary rounded-md px-2.5 py-1 min-w-0 flex-1 sm:flex-initial">
           <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           <input
             type="search"
@@ -123,7 +123,7 @@ export const SubtitleGridToolbar: React.FC<Props> = ({
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder={t('searchPlaceholder')}
             aria-label={t('searchPlaceholder')}
-            className="bg-transparent text-xs text-slate-200 outline-none w-40 md:w-52"
+            className="bg-transparent text-xs text-slate-200 outline-none w-full sm:w-44 md:w-52"
           />
           {searchTerm && (
             <>

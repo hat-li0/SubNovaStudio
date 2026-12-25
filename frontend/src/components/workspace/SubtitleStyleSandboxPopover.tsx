@@ -43,15 +43,15 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
       className="absolute bottom-12 right-3 z-40 w-72 max-w-[calc(100%-1.5rem)] bg-obsidian-card/95 backdrop-blur-md border border-obsidian-border rounded-lg shadow-2xl p-3 text-xs text-slate-200 flex flex-col gap-3"
       onClick={(e) => e.stopPropagation()}
       role="dialog"
-      aria-label="Style Sandbox"
+      aria-label={t('sandboxTitle')}
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-obsidian-border/70">
         <div className="flex items-center gap-1.5 min-w-0">
           <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-          <span className="font-semibold text-[11px] text-slate-100 truncate">Style Sandbox</span>
+          <span className="font-semibold text-[11px] text-slate-100 truncate">{t('sandboxTitle')}</span>
           <span className="px-1.5 py-0.5 rounded bg-indigo-950/80 border border-indigo-500/30 text-[9px] text-indigo-300 shrink-0">
-            Synced with Export
+            {t('sandboxSyncedExport')}
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -60,8 +60,8 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
             onClick={resetSandboxStyle}
             disabled={!isCustomized}
             className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-slate-100 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-            title="Reset to defaults"
-            aria-label="Reset sandbox style"
+            title={t('sandboxResetTitle')}
+            aria-label={t('sandboxResetTitle')}
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -69,8 +69,8 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
             type="button"
             onClick={onClose}
             className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-slate-100 transition-colors"
-            title="Close"
-            aria-label="Close sandbox"
+            title={t('closeBtn')}
+            aria-label={t('closeBtn')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -80,7 +80,7 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
       {/* Font Size */}
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between text-[10px]">
-          <span className="text-slate-400">Font Size</span>
+          <span className="text-slate-400">{t('sandboxFontSize')}</span>
           <span className="font-mono text-slate-200">{sandboxStyle.exportFontSize}px</span>
         </div>
         <input
@@ -90,7 +90,7 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
           step={2}
           value={sandboxStyle.exportFontSize}
           onChange={(e) => updateSandboxStyle({ exportFontSize: Number(e.target.value) })}
-          aria-label="Subtitle font size"
+          aria-label={t('sandboxFontSize')}
           className="w-full accent-indigo-500 cursor-pointer h-1.5"
         />
       </div>
@@ -98,7 +98,7 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
       {/* Outline Width & Color */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between text-[10px]">
-          <span className="text-slate-400">Outline Width &amp; Color</span>
+          <span className="text-slate-400">{t('sandboxOutlineWidthColor')}</span>
           <span className="font-mono text-slate-200">{sandboxStyle.outlineWidth.toFixed(1)}px</span>
         </div>
         <div className="flex items-center gap-2">
@@ -109,14 +109,14 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
             step={0.5}
             value={sandboxStyle.outlineWidth}
             onChange={(e) => updateSandboxStyle({ outlineWidth: Number(e.target.value) })}
-            aria-label="Outline width"
+            aria-label={t('sandboxOutlineWidthColor')}
             className="flex-1 accent-indigo-500 cursor-pointer h-1.5"
           />
           <input
             type="color"
             value={sandboxStyle.outlineColor}
             onChange={(e) => updateSandboxStyle({ outlineColor: e.target.value })}
-            aria-label="Outline color"
+            aria-label={t('sandboxOutlineWidthColor')}
             className="w-5 h-5 rounded border border-obsidian-border bg-transparent cursor-pointer shrink-0 p-0"
           />
           <div className="flex items-center gap-1 shrink-0">
@@ -128,7 +128,7 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
                   type="button"
                   onClick={() => updateSandboxStyle({ outlineColor: swatch.color })}
                   title={t(swatch.labelKey)}
-                  aria-label={`Outline color ${t(swatch.labelKey)}`}
+                  aria-label={`${t('sandboxOutlineWidthColor')} ${t(swatch.labelKey)}`}
                   className={`w-4 h-4 rounded-sm border transition-all ${
                     active ? 'ring-1 ring-indigo-400 border-indigo-400 scale-110' : 'border-slate-600/80 hover:border-slate-400'
                   }`}
@@ -143,7 +143,7 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
       {/* Shadow Depth */}
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between text-[10px]">
-          <span className="text-slate-400">Shadow Depth</span>
+          <span className="text-slate-400">{t('sandboxShadowDepth')}</span>
           <span className="font-mono text-slate-200">{sandboxStyle.shadowDepth.toFixed(1)}px</span>
         </div>
         <input
@@ -153,7 +153,7 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
           step={0.5}
           value={sandboxStyle.shadowDepth}
           onChange={(e) => updateSandboxStyle({ shadowDepth: Number(e.target.value) })}
-          aria-label="Shadow depth"
+          aria-label={t('sandboxShadowDepth')}
           className="w-full accent-indigo-500 cursor-pointer h-1.5"
         />
       </div>
@@ -161,7 +161,7 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
       {/* Vertical Margin */}
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between text-[10px]">
-          <span className="text-slate-400">Vertical Margin</span>
+          <span className="text-slate-400">{t('sandboxVerticalMargin')}</span>
           <span className="font-mono text-slate-200">{sandboxStyle.marginV}px</span>
         </div>
         <input
@@ -171,7 +171,7 @@ export const SubtitleStyleSandboxPopover: React.FC<Props> = ({ isOpen, onClose }
           step={4}
           value={sandboxStyle.marginV}
           onChange={(e) => updateSandboxStyle({ marginV: Number(e.target.value) })}
-          aria-label="Vertical margin"
+          aria-label={t('sandboxVerticalMargin')}
           className="w-full accent-indigo-500 cursor-pointer h-1.5"
         />
       </div>

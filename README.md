@@ -1,4 +1,4 @@
-# SubNova Studio v2.1.0
+# SubNova Studio v2.2.0
 
 **SubNova Studio** is a free, open-source (**GNU GPLv3**), local-first desktop subtitle translation and production studio built with **Rust**, **Tauri v2**, and **React + TypeScript** — engineered from the ground up for Arabic RTL/BiDi workflows, anime fansubbing, and high-precision `.ass` / `.srt` editing.
 
@@ -9,21 +9,20 @@
 ## ✨ Highlights & Key Features
 
 ### 🎬 Studio Workstation & Typesetting
-- **Live `.ass` Preview & Interactive Typesetting Canvas:** Real-time `libass` WebAssembly rendering (`jassub`) with HarfBuzz Arabic shaping and a bundled local `Cairo.ttf` font, paired with an interactive visual `.ass` typesetting canvas overlay (`AssCanvasOverlay`) for direct on-video positioning.
+- **Native `libmpv` + `libass` Engine & Interactive Typesetting Canvas:** Direct local-disk 10-bit HEVC `.mkv` playback with `hwdec=auto-safe`, bundled `Cairo.ttf` Arabic shaping, live `sub-add`/`sub-reload`, on-demand SHA-256 `libmpv-2.dll` installer with automatic HTML5/JASSUB fallback, and an interactive visual `.ass` typesetting canvas overlay (`AssCanvasOverlay`).
 - **60 FPS Waveform, Scene Cut Detection & Snap-to-Scene:** High-DPI Canvas waveform timeline synced to the playhead with drag-to-adjust edges, overlap clamping, Undo, automatic scene cut detection, and subtitle snap-to-scene alignment.
 - **Built-in Rust Audio Auto-Sync:** Native FFT/RMS envelope alignment to synchronize drifting subtitles against reference audio directly in Rust.
 - **GPU Hardsub Export & ASS Font Subsetting:** Hardware-accelerated burn-in (`h264_nvenc`, `h264_amf`, `h264_qsv`) with automatic `libx264` fallback and embedded `.ass` font subsetting.
 - **Shorts/Reels Karaoke & Vocal Isolation:** On-demand `whisper.cpp` transcription with SHA-256 verified downloads, word-level ASS karaoke export for vertical Shorts/Reels, and vocal isolation for cleaner speech detection.
 
 ### 🤖 AI Translation, Context & Quality Assurance
-- **Local & Cloud AI with Bounded Visual Context:** Seamless translation via local models (LM Studio, Ollama) or cloud providers with crash-safe progress, session caching, and bounded VLM visual context frame extraction.
+- **Embedded Local AI & Cloud AI with Visual Context:** Built-in `llama-server` local engine with DXGI GPU detection (Vulkan, CUDA 12.4, CPU fallback), GGUF Model Manager with pause/resume `.part` downloads and SHA-256 verification, live real `tok/s` telemetry, plus LM Studio, Ollama, and cloud providers with crash-safe progress and bounded VLM visual context.
 - **Series Bible, Speaker Diarization & `.subnova-pack`:** Character cards, aliases, world notes, and Arabic Gender/Pronoun Locks, speaker diarization mapped to Series Bible character cards, non-destructive Works Archive sync, and portable SHA-256 verified `.subnova-pack` bundles.
 - **Arabic Typography, Tag Guardian & Keyboard-First QA:** Arabic orphan-safe line breaking, Smart BiDi handling, `.ass` override tag protection, automated timing/CPS/formatting checks, Keyboard-First QA review mode, and the Batch Season Queue.
 - **OpenSubtitles Hash Fetcher:** Built-in 64-bit OpenSubtitles hash subtitle fetcher to locate matching subtitle releases quickly.
 
-### ⚡ v2.1.0 Startup, Reliability & Localization
-- **Startup Latency & Offline Font Overhaul:** Faster boot with the `GET /api/ready` readiness endpoint, hardware-accelerated WebView2 defaults with RTSS auto-protection, lazy-loaded modals and `AssCanvasOverlay`, and a bundled local `Cairo.ttf` with zero render-blocking Google Fonts.
-- **Native Rust Reliability:** Built on a strict Zero-Panic Rust backend with 279 automated workspace tests, SQLite WAL crash recovery, atomic file writes, and virtualized UI rendering powered by Delta IPC.
+### ⚡ v2.2.0 Reliability, Localization & Architecture
+- **Native Rust Reliability:** Built on a strict Zero-Panic Rust backend with 347 automated workspace tests, `subnova-local-ai` crate architecture, Windows Job Object process cleanup, SQLite WAL crash recovery, atomic file writes, and virtualized UI rendering powered by Delta IPC.
 - **Full 1:1 English & Arabic UI:** Instant switching between English (`LTR`) and Arabic (`RTL`) with zero layout regressions.
 - **Windows Integration:** Native `.srt` and `.ass` file associations (double-click to open directly in SubNova Studio) with full Arabic/Unicode Windows path support.
 
@@ -34,7 +33,7 @@
 1. Download the NSIS installer (`.exe`) from the **Assets** section below.
 2. *(Optional)* Verify file integrity against `SHA256SUMS.txt` using PowerShell:
    ```powershell
-   Get-FileHash .\SubNova-Studio_2.1.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash ".\SubNova Studio_2.2.0_x64-setup.exe" -Algorithm SHA256
    ```
 3. Run the installer and launch **SubNova Studio**.
 
@@ -68,7 +67,7 @@ SubNova Studio is completely free and open-source under **GNU GPLv3**. If it sav
 # 🚀 إصدار جديد من استوديو الترجمة
 
 ```text
-SubNova Studio v2.1.0
+SubNova Studio v2.2.0
 ```
 
 هو استوديو سطح مكتب مجاني ومفتوح المصدر بالكامل لتحرير وترجمة ملفات الترجمة، ومبني لتقديم تجربة عربية احترافية متكاملة لمترجمي الأنمي والأعمال المرئية بدقة عالية.
@@ -81,9 +80,9 @@ Rust | Tauri v2 | React + TypeScript | GNU GPLv3 | .ass / .srt | RTL / BiDi
 ## ✨ أبرز الميزات
 
 ### 🎬 محطة عمل متكاملة للفيديو والصوت والتنضيد
-- **معاينة حية ولوحة تنضيد بصرية تفاعلية:** تشغيل محرك العرض المباشر داخل مشغل الفيديو مع تشكيل عربي متكامل وخط محلي مدمج، بالإضافة إلى لوحة تفاعلية على الفيديو لتحريك وضبط مواضع النصوص مباشرة.
+- **محرك فيديو أصلي ومعاينة حية ولوحة تنضيد تفاعلية:** تشغيل مباشر لملفات الفيديو عالية الدقة من القرص المحلي عبر محرك أصلي بتسريع العتاد وتشكيل عربي متكامل مع خط محلي مدمج وتراجع تلقائي لمشغل الويب، إلى جانب لوحة تنضيد بصرية تفاعلية مباشرة على الفيديو.
   ```text
-  libass (jassub) | HarfBuzz | Cairo.ttf | AssCanvasOverlay
+  libmpv + libass | hwdec=auto-safe | Cairo.ttf | HTML5/JASSUB fallback | AssCanvasOverlay
   ```
 - **موجة صوتية تفاعلية وكشف المشاهد:** خط زمني ناعم ومتزامن مع الفيديو وجدول الترجمة مع كشف تلقائي لقطع المشاهد ومحاذاة السطور مع بداية ونهاية المشاهد ومنع التداخل ودعم التراجع.
   ```text
@@ -103,9 +102,9 @@ Rust | Tauri v2 | React + TypeScript | GNU GPLv3 | .ass / .srt | RTL / BiDi
   ```
 
 ### 🤖 ترجمة ذكية وسياق بصري وضبط جودة
-- **ذكاء اصطناعي محلي وسحابي مع سياق بصري محدود:** دعم النماذج المحلية والمزودين السحابيين مع حفظ تلقائي للتقدم واستخراج إطارات محدودة للسياق البصري عند الحاجة.
+- **ذكاء اصطناعي محلي مدمج وسحابي مع سياق بصري محدود:** محرك محلي مدمج بكشف تلقائي للعتاد ومدير نماذج يدعم الإيقاف والاستئناف والتحقق بالبصمة وعداد سرعة لحظي، بالإضافة إلى دعم المزودين المحليين والسحابيين واستخراج إطارات محدودة للسياق البصري.
   ```text
-  LM Studio | Ollama | Bounded VLM frame extraction
+  Embedded llama-server (Vulkan / CUDA 12.4 / CPU) | GGUF Model Manager | LM Studio | Ollama
   ```
 - **دليل السلسلة وتمييز المتحدثين والحزم المحمولة:** حفظ بطاقات الشخصيات والألقاب وقواعد العالم وقفل الجنس والضمائر العربية، وربط المتحدثين تلقائياً ببطاقات الشخصيات، وتصدير واستيراد حزم محمولة موثقة ببصمة تحقق.
   ```text
@@ -120,14 +119,10 @@ Rust | Tauri v2 | React + TypeScript | GNU GPLv3 | .ass / .srt | RTL / BiDi
   OpenSubtitles 64-bit hash subtitle fetcher
   ```
 
-### ⚡ تحسينات الإقلاع والموثوقية واللغة في هذا الإصدار
-- **إقلاع أسرع وخطوط محلية دون اتصال:** نقطة جاهزية جديدة للإقلاع السريع، وتفعيل تسريع العتاد افتراضياً مع حماية تلقائية من التعارضات الرسومية، وتحميل كسول للنوافذ المنبثقة ولوحة التنضيد، وخط محلي مدمج بالكامل دون أي خطوط خارجية تعطل العرض.
+### ⚡ الموثوقية والمعمارية واللغة في هذا الإصدار
+- **اعتمادية عالية للنواة الأصلية:** سياسة صارمة ضد الانهيارات مع 347 اختباراً آلياً على مستوى مساحة العمل، وتنظيف فوري للعمليات عند الإغلاق، واستعادة تلقائية بعد الأعطال، وكتابة ذرية آمنة للملفات، وتحديثات واجهة فورية موفرة للموارد.
   ```text
-  GET /api/ready | WebView2 hardware acceleration | RTSS auto-protection | Lazy-loaded modals & AssCanvasOverlay | Local Cairo.ttf (no Google Fonts)
-  ```
-- **اعتمادية عالية للنواة الأصلية:** سياسة صارمة ضد الانهيارات مع 279 اختبارا آليا على مستوى مساحة العمل، واستعادة تلقائية بعد الأعطال، وكتابة ذرية آمنة للملفات، وتحديثات واجهة فورية موفرة للموارد.
-  ```text
-  Zero-Panic Rust | SQLite WAL | Atomic writes | Delta IPC
+  Zero-Panic Rust | subnova-local-ai | Windows Job Object | SQLite WAL | Atomic writes
   ```
 - **واجهة ثنائية اللغة وتكامل مع النظام:** تبديل فوري بين العربية والإنجليزية مع قلب الاتجاه تلقائياً، وربط ملفات الترجمة للفتح المباشر بالنقر المزدوج مع دعم كامل للمسارات العربية.
   ```text
@@ -141,7 +136,7 @@ Rust | Tauri v2 | React + TypeScript | GNU GPLv3 | .ass / .srt | RTL / BiDi
 1. حمل ملف المثبت من قسم الملفات أسفل هذه الصفحة.
 2. اختيارياً، تحقق من سلامة الملف ومطابقته مع ملف البصمات عبر الطرفية التالية:
    ```powershell
-   Get-FileHash .\SubNova-Studio_2.1.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash ".\SubNova Studio_2.2.0_x64-setup.exe" -Algorithm SHA256
    ```
 3. شغل المثبت وابدأ العمل مباشرة.
 

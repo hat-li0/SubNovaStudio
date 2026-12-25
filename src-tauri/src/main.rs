@@ -2,15 +2,24 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod commands;
+mod local_ai;
+mod mpv;
 
 use commands::{
     auto_fix_project_qc, bind_project_series_bible, create_series_bible, delete_character_card,
     delete_series_bible, download_whisper_asset, export_support_bundle, get_hardware_profile,
     get_live_ass_preview, get_season_queue_status, get_session_bootstrap, get_waveform_peaks,
-    get_whisper_status, import_series_bible_from_work, list_series_bibles, open_external_url,
-    pick_file, pick_folder, pick_save_file, resolve_startup_subtitle_file, reveal_in_explorer,
-    scan_project_qc, take_pending_open_file, transcribe_with_whisper, update_cue_timing,
-    update_series_bible, upsert_character_card, DesktopServerInfo,
+    get_whisper_status, import_series_bible_from_work, list_series_bibles,
+    local_ai_cancel_download, local_ai_delete_model, local_ai_get_engine_status,
+    local_ai_get_recommendation, local_ai_get_token_telemetry, local_ai_import_model,
+    local_ai_list_installed_models, local_ai_pause_download, local_ai_probe_hardware,
+    local_ai_reset_token_telemetry, local_ai_resume_download, local_ai_select_model,
+    local_ai_setup_engine_and_model, local_ai_start_engine, local_ai_stop_engine,
+    mpv_browse_dll, mpv_command_play_pause, mpv_install, mpv_load, mpv_seek, mpv_set_bounds,
+    mpv_set_rate, mpv_set_visible, mpv_set_volume, mpv_status, mpv_sync_ass, mpv_unload,
+    open_external_url, pick_file, pick_folder, pick_save_file, resolve_startup_subtitle_file,
+    reveal_in_explorer, scan_project_qc, take_pending_open_file, transcribe_with_whisper,
+    update_cue_timing, update_series_bible, upsert_character_card, DesktopServerInfo,
 };
 use serde::Serialize;
 use std::io::{Read, Write};
@@ -18,6 +27,7 @@ use std::net::TcpStream;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use subnova_core::{
     apply_process_priority, generate_session_token, is_rtss_active, load_desktop_prefs, AppConfig,
+    EmbeddedAiRuntime,
 };
 use subnova_db::Database;
 use subnova_server::build_router;
@@ -135,9 +145,17 @@ fn main() {
     };
 
     let config_for_commands = config.clone();
-    let state = AppState::new(config, db.clone(), Some(disable_gpu), true);
+    let mpv_manager = std::sync::Arc::new(mpv::MpvManager::new(config.data_dir.clone()));
+    let setup_mpv = mpv_manager.clone();
+    let shutdown_mpv = mpv_manager.clone();
+    let exit_mpv = mpv_manager.clone();
+    let local_ai = std::sync::Arc::new(local_ai::LocalAiRuntime::new(config.clone()));
+    let state = AppState::new(config, db.clone(), Some(disable_gpu), true)
+        .with_embedded_ai(local_ai.clone());
     let shutdown_token = state.shutdown_token.clone();
     let shutdown_state = state.clone();
+    let shutdown_local_ai = local_ai.clone();
+    let setup_local_ai = local_ai.clone();
     let router = build_router(state);
 
     let (bound_port, listener) = match runtime.block_on(async {
@@ -171,6 +189,7 @@ fn main() {
         token,
         config: config_for_commands,
         app_state: shutdown_state.clone(),
+        local_ai,
         pending_open_file: std::sync::Mutex::new(pending_open_file),
     };
 
@@ -178,11 +197,19 @@ fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_process::init());
+        .plugin(tauri_plugin_process::init())
+        .setup(move |app| {
+            setup_local_ai.set_event_sink(std::sync::Arc::new(
+                local_ai::TauriLocalAiEventSink::new(app.handle().clone()),
+            ));
+            setup_mpv.set_app_handle(app.handle().clone());
+            Ok(())
+        });
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     let exit_code = match builder
         .manage(server_info)
+        .manage(mpv_manager)
         .invoke_handler(tauri::generate_handler![
             get_session_bootstrap,
             take_pending_open_file,
@@ -210,6 +237,33 @@ fn main() {
             get_whisper_status,
             download_whisper_asset,
             transcribe_with_whisper,
+            local_ai_probe_hardware,
+            local_ai_get_recommendation,
+            local_ai_setup_engine_and_model,
+            local_ai_pause_download,
+            local_ai_resume_download,
+            local_ai_cancel_download,
+            local_ai_get_engine_status,
+            local_ai_start_engine,
+            local_ai_stop_engine,
+            local_ai_list_installed_models,
+            local_ai_import_model,
+            local_ai_delete_model,
+            local_ai_select_model,
+            local_ai_get_token_telemetry,
+            local_ai_reset_token_telemetry,
+            mpv_status,
+            mpv_install,
+            mpv_browse_dll,
+            mpv_load,
+            mpv_set_bounds,
+            mpv_set_visible,
+            mpv_command_play_pause,
+            mpv_seek,
+            mpv_set_rate,
+            mpv_set_volume,
+            mpv_sync_ass,
+            mpv_unload,
         ])
         .on_window_event(move |window, event| match event {
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
@@ -250,6 +304,7 @@ fn main() {
                 }
             }
             WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                shutdown_mpv.shutdown();
                 window_shutdown.cancel();
             }
             _ => {}
@@ -263,9 +318,11 @@ fn main() {
         }
     };
 
+    exit_mpv.shutdown();
     shutdown_token.cancel();
     runtime.block_on(async {
         let cancel_tasks = async {
+            shutdown_local_ai.shutdown().await;
             let cancelled_tasks = shutdown_state.task_registry.cancel_all().await;
             if cancelled_tasks > 0 {
                 tracing::info!("Cancelled {cancelled_tasks} registered background tasks");

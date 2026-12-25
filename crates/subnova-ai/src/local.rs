@@ -1,6 +1,6 @@
 use crate::gemma4_profile::{is_gemma4_model, strip_gemma4_thinking};
 use crate::json_repairer::is_valid_json_or_structured;
-use crate::{AiError, AiResult, LlmChatResult, ModelListResult, ProviderModelInfo};
+use crate::{AiError, AiResult, LlmChatResult, LlmUsageMetrics, ModelListResult, ProviderModelInfo};
 use reqwest::Client;
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -12,6 +12,7 @@ use tokio::sync::Mutex;
 const CIRCUIT_FAILURE_THRESHOLD: u32 = 5;
 const CIRCUIT_COOLDOWN: Duration = Duration::from_secs(15);
 const TRANSIENT_RETRY_DELAYS_MS: &[u64] = &[300, 900];
+const EMBEDDED_503_RETRY_DELAYS_MS: &[u64] = &[500, 1000, 1500];
 
 #[derive(Debug, Default)]
 struct CircuitState {
@@ -102,6 +103,7 @@ pub fn default_local_endpoint(provider: &ProviderId) -> &'static str {
         ProviderId::Lmstudio => "http://127.0.0.1:1234/v1",
         ProviderId::Llamacpp => "http://127.0.0.1:8080/v1",
         ProviderId::Vllm => "http://127.0.0.1:8000/v1",
+        ProviderId::Embedded => "http://127.0.0.1:8080/v1",
         _ => "http://127.0.0.1:11434",
     }
 }
@@ -118,6 +120,11 @@ pub fn rewrite_localhost_to_loopback(raw: &str) -> String {
 }
 
 pub fn format_connection_error_ar(provider: &ProviderId, endpoint: &str, detail: &str) -> String {
+    if *provider == ProviderId::Embedded {
+        return format!(
+            "تعذّر إكمال الطلب مع المحرك المدمج (Embedded AI) على {endpoint}: {detail}"
+        );
+    }
     let label = match provider {
         ProviderId::Ollama => "Ollama",
         ProviderId::Lmstudio => "LM Studio",
@@ -161,6 +168,66 @@ pub fn has_repetition_loop(text: &str) -> bool {
         }
     }
     false
+}
+
+fn parse_openai_usage(val: &serde_json::Value, elapsed_secs: f64) -> Option<LlmUsageMetrics> {
+    let prompt_tokens = val["usage"]["prompt_tokens"]
+        .as_u64()
+        .or_else(|| val["timings"]["prompt_n"].as_u64());
+    let completion_tokens = val["usage"]["completion_tokens"]
+        .as_u64()
+        .or_else(|| val["timings"]["predicted_n"].as_u64());
+    let timings_tps = val["timings"]["predicted_per_second"]
+        .as_f64()
+        .filter(|v| v.is_finite() && *v > 0.0);
+    let tokens_per_second = timings_tps.or_else(|| {
+        completion_tokens.and_then(|n| {
+            if n > 0 && elapsed_secs > 0.0 {
+                Some(n as f64 / elapsed_secs)
+            } else {
+                None
+            }
+        })
+    });
+
+    if prompt_tokens.is_some() || completion_tokens.is_some() {
+        Some(LlmUsageMetrics {
+            prompt_tokens,
+            completion_tokens,
+            tokens_per_second,
+        })
+    } else {
+        None
+    }
+}
+
+fn parse_ollama_usage(val: &serde_json::Value) -> Option<LlmUsageMetrics> {
+    let prompt_tokens = val["prompt_eval_count"].as_u64();
+    let completion_tokens = val["eval_count"].as_u64();
+    let tokens_per_second = completion_tokens.and_then(|n| {
+        let eval_ns = val["eval_duration"].as_u64()?;
+        if n > 0 && eval_ns > 0 {
+            let secs = eval_ns as f64 / 1_000_000_000.0;
+            let tps = n as f64 / secs;
+            if tps.is_finite() && tps > 0.0 {
+                Some(tps)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    });
+
+    if prompt_tokens.is_some() || completion_tokens.is_some() {
+        Some(LlmUsageMetrics {
+            prompt_tokens,
+            completion_tokens,
+            tokens_per_second,
+        })
+    } else {
+        None
+    }
 }
 
 fn is_context_overflow_msg(msg: &str) -> bool {
@@ -229,6 +296,10 @@ impl LocalAIAdapter {
         })
     }
 
+    pub async fn reset_circuit(&self) {
+        self.circuit.lock().await.record_success();
+    }
+
     async fn post_json_with_resilience(
         &self,
         url: &str,
@@ -246,22 +317,34 @@ impl LocalAIAdapter {
         }
 
         let mut retry_delays = TRANSIENT_RETRY_DELAYS_MS.iter().copied();
+        let mut embedded_503_delays = EMBEDDED_503_RETRY_DELAYS_MS.iter().copied();
         loop {
             match self.apply_auth(self.client.post(url).json(body)).send().await {
                 Ok(resp) => {
                     let status = resp.status();
                     let code = status.as_u16();
+                    if status.is_success() {
+                        self.circuit.lock().await.record_success();
+                        return Ok(resp);
+                    }
+                    if self.provider == ProviderId::Embedded && code == 503 {
+                        if let Some(delay_ms) = embedded_503_delays.next() {
+                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                            continue;
+                        }
+                        // Never trip the circuit breaker on Embedded HTTP 503 (Loading model).
+                        return Ok(resp);
+                    }
+                    // For Embedded AI, let caller inspect HTTP 500 for recoverable grammar/schema/template rejections.
+                    if self.provider == ProviderId::Embedded && code == 500 {
+                        return Ok(resp);
+                    }
                     let is_retryable = code == 429 || status.is_server_error();
                     if is_retryable {
                         if let Some(delay_ms) = retry_delays.next() {
                             tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                             continue;
                         }
-                    }
-                    if status.is_success() {
-                        self.circuit.lock().await.record_success();
-                    } else if status.is_server_error() {
-                        self.circuit.lock().await.record_failure();
                     }
                     return Ok(resp);
                 }
@@ -593,6 +676,7 @@ impl LocalAIAdapter {
                     num_batch,
                     num_ctx,
                     false,
+                    expect_json,
                     images_base64,
                 )
                 .await?;
@@ -653,6 +737,7 @@ impl LocalAIAdapter {
             num_batch,
             num_ctx,
             true,
+            true,
             &[],
         )
         .await
@@ -672,6 +757,7 @@ impl LocalAIAdapter {
         num_batch: Option<u32>,
         num_ctx: Option<u32>,
         force_no_think: bool,
+        expect_json: bool,
         images_base64: &[String],
     ) -> AiResult<LlmChatResult> {
         if self.provider == ProviderId::Ollama {
@@ -744,9 +830,52 @@ impl LocalAIAdapter {
                     serde_json::json!({ "enable_thinking": false }),
                 );
             }
+            if self.provider == ProviderId::Embedded && expect_json && caps.supports_json_schema {
+                let uses_wrapper = system_prompt
+                    .map(|s| s.contains("\"translations\""))
+                    .unwrap_or(false)
+                    || user_prompt.contains("\"translations\"");
+                let item_schema = serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "translation": { "type": "string" }
+                    },
+                    "required": ["id", "translation"]
+                });
+                let schema = if uses_wrapper {
+                    serde_json::json!({
+                        "type": "object",
+                        "properties": {
+                            "translations": {
+                                "type": "array",
+                                "items": item_schema
+                            }
+                        },
+                        "required": ["translations"]
+                    })
+                } else {
+                    serde_json::json!({
+                        "type": "array",
+                        "items": item_schema
+                    })
+                };
+                body.insert(
+                    "response_format".to_string(),
+                    serde_json::json!({
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "subtitle_translations",
+                            "strict": true,
+                            "schema": schema
+                        }
+                    }),
+                );
+            }
 
             let url = format!("{}/chat/completions", self.v1_base());
             let payload = serde_json::Value::Object(body);
+            let started = Instant::now();
             let resp = self.post_json_with_resilience(&url, &payload).await?;
 
             let status = resp.status();
@@ -767,14 +896,17 @@ impl LocalAIAdapter {
                 let finish_reason = val["choices"][0]["finish_reason"]
                     .as_str()
                     .map(str::to_string);
+                let usage = parse_openai_usage(&val, started.elapsed().as_secs_f64());
                 return Ok(LlmChatResult {
                     content,
                     finish_reason,
+                    usage,
                 });
             }
 
             let err_text = resp.text().await.unwrap_or_default();
-            if status.as_u16() == 400 {
+            let code = status.as_u16();
+            if matches!(code, 400 | 422 | 500) {
                 if is_context_overflow_msg(&err_text) {
                     return Err(AiError::ContextOverflow(err_text));
                 }
@@ -789,7 +921,10 @@ impl LocalAIAdapter {
                 }
                 let lower = err_text.to_ascii_lowercase();
                 let mut caps_guard = self.capabilities.lock().await;
-                if (lower.contains("chat_template_kwargs") || lower.contains("enable_thinking"))
+                if (lower.contains("chat_template_kwargs")
+                    || lower.contains("enable_thinking")
+                    || lower.contains("jinja")
+                    || lower.contains("template"))
                     && !tried_flags.contains("chat_template_kwargs")
                 {
                     caps_guard.supports_chat_template_kwargs = false;
@@ -808,6 +943,17 @@ impl LocalAIAdapter {
                     tried_flags.insert("extended_sampling");
                     continue;
                 }
+                if (lower.contains("response_format")
+                    || lower.contains("json_schema")
+                    || lower.contains("grammar")
+                    || lower.contains("schema")
+                    || lower.contains("additionalproperties"))
+                    && !tried_flags.contains("json_schema")
+                {
+                    caps_guard.supports_json_schema = false;
+                    tried_flags.insert("json_schema");
+                    continue;
+                }
                 if lower.contains("stop") && !tried_flags.contains("stop") {
                     caps_guard.supports_stop_param = false;
                     tried_flags.insert("stop");
@@ -815,9 +961,21 @@ impl LocalAIAdapter {
                 }
             }
 
-            return Err(AiError::ProviderError(format!(
-                "HTTP {status}: {err_text}"
-            )));
+            if status.is_server_error() && !(self.provider == ProviderId::Embedded && code == 503) {
+                self.circuit.lock().await.record_failure();
+            }
+
+            let msg = if self.provider == ProviderId::Embedded {
+                let detail = if err_text.trim().is_empty() {
+                    "بدون تفاصيل إضافية من الخادم".to_string()
+                } else {
+                    err_text.trim().to_string()
+                };
+                format!("خطأ من المحرك المدمج (HTTP {status}): {detail}")
+            } else {
+                format!("HTTP {status}: {err_text}")
+            };
+            return Err(AiError::ProviderError(msg));
         }
     }
 
@@ -902,9 +1060,11 @@ impl LocalAIAdapter {
                     .unwrap_or("")
                     .to_string();
                 let finish_reason = val["done_reason"].as_str().map(str::to_string);
+                let usage = parse_ollama_usage(&val);
                 return Ok(LlmChatResult {
                     content,
                     finish_reason,
+                    usage,
                 });
             }
 
@@ -935,9 +1095,364 @@ impl LocalAIAdapter {
                 }
             }
 
+            if status.is_server_error() {
+                self.circuit.lock().await.record_failure();
+            }
+
             return Err(AiError::ProviderError(format!(
                 "Ollama HTTP {status}: {err_text}"
             )));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn embedded_provider_attaches_json_schema_and_falls_back_on_400() {
+        let server = MockServer::start().await;
+        let mock_ok = Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "choices": [{
+                    "message": { "content": "[{\"id\":1,\"translation\":\"مرحبا\"}]" },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+
+        let adapter = LocalAIAdapter::new(
+            ProviderId::Embedded,
+            Some(&format!("{}/v1", server.uri())),
+            Some("session-key".to_string()),
+        )
+        .expect("adapter");
+
+        let res = adapter
+            .chat(
+                "gemma-4-12b-it-q4km",
+                Some("Return JSON array"),
+                "Translate hello",
+                0.2,
+                1.05,
+                0.9,
+                0.05,
+                256,
+                None,
+                None,
+                0,
+                1,
+                true,
+            )
+            .await
+            .expect("chat ok");
+        assert!(res.content.contains("مرحبا"));
+
+        let received = server.received_requests().await.expect("requests");
+        let body: serde_json::Value = serde_json::from_slice(&received[0].body).expect("json");
+        assert_eq!(body["response_format"]["type"], "json_schema");
+        assert_eq!(
+            body["response_format"]["json_schema"]["schema"]["type"],
+            "array"
+        );
+        drop(mock_ok);
+
+        // Verify HTTP 400 rejecting response_format disables json_schema and retries cleanly
+        let _mock_reject = Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .set_body_string("unsupported parameter: response_format json_schema"),
+            )
+            .up_to_n_times(1)
+            .mount_as_scoped(&server)
+            .await;
+        let _mock_retry = Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "choices": [{
+                    "message": { "content": "{\"translations\":[{\"id\":1,\"translation\":\"أهلاً\"}]}" },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+
+        let res2 = adapter
+            .chat(
+                "gemma-4-12b-it-q4km",
+                Some("Return {\"translations\": []}"),
+                "Translate hi",
+                0.2,
+                1.05,
+                0.9,
+                0.05,
+                256,
+                None,
+                None,
+                0,
+                1,
+                true,
+            )
+            .await
+            .expect("retry ok");
+        assert!(res2.content.contains("أهلاً"));
+        assert!(!adapter.capabilities.lock().await.supports_json_schema);
+    }
+
+    #[test]
+    fn parses_real_usage_and_timings_and_returns_none_when_absent() {
+        let with_usage_and_timings = serde_json::json!({
+            "usage": { "prompt_tokens": 120, "completion_tokens": 40 },
+            "timings": { "prompt_n": 118, "predicted_n": 39, "predicted_per_second": 48.25 }
+        });
+        let parsed = parse_openai_usage(&with_usage_and_timings, 2.0).expect("usage");
+        assert_eq!(parsed.prompt_tokens, Some(120));
+        assert_eq!(parsed.completion_tokens, Some(40));
+        assert_eq!(parsed.tokens_per_second, Some(48.25));
+
+        let with_timings_only = serde_json::json!({
+            "timings": { "prompt_n": 50, "predicted_n": 25 }
+        });
+        let parsed_fallback = parse_openai_usage(&with_timings_only, 0.5).expect("fallback usage");
+        assert_eq!(parsed_fallback.prompt_tokens, Some(50));
+        assert_eq!(parsed_fallback.completion_tokens, Some(25));
+        assert_eq!(parsed_fallback.tokens_per_second, Some(50.0));
+
+        let absent = serde_json::json!({
+            "choices": [{ "message": { "content": "ok" } }]
+        });
+        assert!(parse_openai_usage(&absent, 1.0).is_none());
+
+        let ollama = serde_json::json!({
+            "prompt_eval_count": 90,
+            "eval_count": 30,
+            "eval_duration": 1_500_000_000u64
+        });
+        assert!(parse_ollama_usage(&ollama).is_some());
+        let parsed_ollama = parse_ollama_usage(&ollama).expect("ollama usage");
+        assert_eq!(parsed_ollama.prompt_tokens, Some(90));
+        assert_eq!(parsed_ollama.completion_tokens, Some(30));
+        assert_eq!(parsed_ollama.tokens_per_second, Some(20.0));
+        assert!(parse_ollama_usage(&absent).is_none());
+    }
+
+    #[tokio::test]
+    async fn embedded_bearer_auth_sends_authorization_header_and_succeeds() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "choices": [{
+                    "message": { "content": "مرحباً" },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let adapter = LocalAIAdapter::new(
+            ProviderId::Embedded,
+            Some(&format!("{}/v1", server.uri())),
+            Some("secret-bearer-token".to_string()),
+        )
+        .expect("adapter");
+
+        let res = adapter
+            .chat(
+                "gemma-4-12b-it-q4km",
+                None,
+                "Say hi",
+                0.2,
+                1.05,
+                0.9,
+                0.05,
+                64,
+                None,
+                None,
+                0,
+                1,
+                false,
+            )
+            .await
+            .expect("chat ok");
+        assert!(res.content.contains("مرحباً"));
+
+        let received = server.received_requests().await.expect("requests");
+        let auth = received[0]
+            .headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok());
+        assert_eq!(auth, Some("Bearer secret-bearer-token"));
+    }
+
+    #[tokio::test]
+    async fn embedded_http_500_json_schema_triggers_fallback_without_tripping_circuit() {
+        let server = MockServer::start().await;
+        let _mock_500 = Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(500)
+                    .set_body_string("Failed to convert json_schema to grammar"),
+            )
+            .up_to_n_times(1)
+            .mount_as_scoped(&server)
+            .await;
+        let _mock_ok = Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "choices": [{
+                    "message": { "content": "[{\"id\":1,\"translation\":\"نجاح\"}]" },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+
+        let adapter = LocalAIAdapter::new(
+            ProviderId::Embedded,
+            Some(&format!("{}/v1", server.uri())),
+            Some("token".to_string()),
+        )
+        .expect("adapter");
+
+        let res = adapter
+            .chat(
+                "gemma-4-12b-it-q4km",
+                Some("Return JSON array"),
+                "Translate",
+                0.2,
+                1.05,
+                0.9,
+                0.05,
+                128,
+                None,
+                None,
+                0,
+                1,
+                true,
+            )
+            .await
+            .expect("fallback should succeed");
+        assert!(res.content.contains("نجاح"));
+        assert!(!adapter.capabilities.lock().await.supports_json_schema);
+        let circuit = adapter.circuit.lock().await;
+        assert_eq!(circuit.consecutive_failures, 0);
+        assert!(circuit.opened_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn embedded_http_503_loading_model_retries_without_tripping_circuit() {
+        let server = MockServer::start().await;
+        let _mock_503 = Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(503).set_body_string("{\"error\":\"Loading model\"}"),
+            )
+            .up_to_n_times(2)
+            .mount_as_scoped(&server)
+            .await;
+        let _mock_ok = Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "choices": [{
+                    "message": { "content": "جاهز" },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+
+        let adapter = LocalAIAdapter::new(
+            ProviderId::Embedded,
+            Some(&format!("{}/v1", server.uri())),
+            Some("token".to_string()),
+        )
+        .expect("adapter");
+
+        let res = adapter
+            .chat(
+                "qwen3.5-4b-q4km",
+                None,
+                "ping",
+                0.2,
+                1.05,
+                0.9,
+                0.05,
+                64,
+                None,
+                None,
+                0,
+                1,
+                false,
+            )
+            .await
+            .expect("503 retry should succeed");
+        assert!(res.content.contains("جاهز"));
+        let circuit = adapter.circuit.lock().await;
+        assert_eq!(circuit.consecutive_failures, 0);
+        assert!(circuit.opened_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn embedded_unrecoverable_error_surfaces_real_detail_without_external_message() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(500).set_body_string("CUDA kernel launch failure: code 700"),
+            )
+            .mount(&server)
+            .await;
+
+        let adapter = LocalAIAdapter::new(
+            ProviderId::Embedded,
+            Some(&format!("{}/v1", server.uri())),
+            Some("token".to_string()),
+        )
+        .expect("adapter");
+
+        let err = adapter
+            .chat(
+                "gemma-4-12b-it-q4km",
+                None,
+                "fail",
+                0.2,
+                1.05,
+                0.9,
+                0.05,
+                64,
+                None,
+                None,
+                0,
+                1,
+                false,
+            )
+            .await
+            .expect_err("should fail");
+        let msg = err.to_string();
+        assert!(msg.contains("CUDA kernel launch failure: code 700"));
+        assert!(!msg.contains("LM Studio"));
+        assert!(!msg.contains("Ollama"));
+
+        let conn_msg = format_connection_error_ar(&ProviderId::Embedded, "http://127.0.0.1:8080", "reset");
+        assert!(conn_msg.contains("تعذّر إكمال الطلب مع المحرك المدمج"));
+        assert!(!conn_msg.contains("LM Studio"));
+        assert!(!conn_msg.contains("Ollama"));
+
+        adapter.reset_circuit().await;
+        let circuit = adapter.circuit.lock().await;
+        assert_eq!(circuit.consecutive_failures, 0);
+        assert!(circuit.opened_at.is_none());
     }
 }

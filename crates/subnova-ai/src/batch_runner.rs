@@ -133,6 +133,7 @@ pub struct BatchRunnerManager {
     db: Database,
     config: AppConfig,
     vault: SecretVault,
+    embedded_ai: Option<Arc<dyn subnova_core::EmbeddedAiRuntime>>,
     jobs: Arc<RwLock<HashMap<String, BatchJob>>>,
     controls: Arc<RwLock<HashMap<String, BatchControl>>>,
 }
@@ -143,9 +144,45 @@ impl BatchRunnerManager {
             db,
             config,
             vault,
+            embedded_ai: None,
             jobs: Arc::new(RwLock::new(HashMap::new())),
             controls: Arc::new(RwLock::new(HashMap::new())),
         }
+    }
+
+    pub fn with_embedded_ai(
+        mut self,
+        embedded_ai: Arc<dyn subnova_core::EmbeddedAiRuntime>,
+    ) -> Self {
+        self.embedded_ai = Some(embedded_ai);
+        self
+    }
+
+    async fn create_local_adapter(
+        &self,
+        cfg: &TranslationConfig,
+    ) -> AiResult<LocalAIAdapter> {
+        if cfg.provider == ProviderId::Embedded {
+            let rt = self.embedded_ai.as_ref().ok_or_else(|| {
+                AiError::ConnectionFailed(
+                    "Embedded AI runtime is not available in this server mode".to_string(),
+                )
+            })?;
+            let ep = rt
+                .ensure_running(Some(cfg.model.clone()))
+                .await
+                .map_err(AiError::ConnectionFailed)?;
+            return LocalAIAdapter::new(
+                ProviderId::Embedded,
+                Some(&ep.base_url),
+                Some(ep.api_key),
+            );
+        }
+        LocalAIAdapter::new(
+            cfg.provider.clone(),
+            cfg.endpoint_url.as_deref(),
+            cfg.api_key.clone(),
+        )
     }
 
     pub async fn get_job(&self, batch_id: &str) -> AiResult<Option<BatchJob>> {
@@ -858,12 +895,9 @@ impl BatchRunnerManager {
 
         let local_adapter = if is_local_provider(&cfg.provider) {
             Some(
-                LocalAIAdapter::new(
-                    cfg.provider.clone(),
-                    cfg.endpoint_url.as_deref(),
-                    cfg.api_key.clone(),
-                )
-                .map_err(|e| (BatchEpisodeStatus::Failed, e.to_string()))?,
+                self.create_local_adapter(&cfg)
+                    .await
+                    .map_err(|e| (BatchEpisodeStatus::Failed, e.to_string()))?,
             )
         } else {
             None
@@ -1361,8 +1395,10 @@ impl BatchRunnerManager {
         };
 
         let raw_content = if let Some(adapter) = local_adapter {
+            let _gen_guard =
+                subnova_core::GeneratingGuard::start(self.embedded_ai.clone(), &cfg.model);
             let yield_ms = cfg.gpu_yield_ms.unwrap_or(0);
-            adapter
+            let res = adapter
                 .chat(
                     &cfg.model,
                     sys_prompt.as_deref(),
@@ -1378,8 +1414,16 @@ impl BatchRunnerManager {
                     expected_ids.len(),
                     expect_json,
                 )
-                .await?
-                .content
+                .await?;
+            if let (Some(rt), Some(usage)) = (self.embedded_ai.as_ref(), res.usage.as_ref()) {
+                rt.record_token_usage(
+                    &cfg.model,
+                    usage.prompt_tokens,
+                    usage.completion_tokens,
+                    usage.tokens_per_second,
+                );
+            }
+            res.content
         } else {
             let key = resolve_api_key(&cfg.provider, cfg.api_key.as_deref(), &self.vault);
             let sys = sys_prompt.unwrap_or_default();

@@ -20,7 +20,7 @@ use crate::translategemma_profile::{
 };
 use crate::verifier::{detect_untranslated_reason, postprocess_translation};
 use crate::{AiError, AiResult};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use subnova_core::{
@@ -61,14 +61,20 @@ pub struct CueAlternativesResult {
     pub alternatives: Vec<CueAlternative>,
 }
 
+const MAX_RETAINED_FINISHED_JOBS: usize = 40;
+const DUPLICATE_JOB_ERROR: &str =
+    "A translation job is already running or paused for this project.";
+
 #[derive(Clone)]
 pub struct TranslationQueueManager {
     db: Database,
     config: AppConfig,
     vault: SecretVault,
     session_cache: SessionTranslationCache,
+    embedded_ai: Option<Arc<dyn subnova_core::EmbeddedAiRuntime>>,
     jobs: Arc<RwLock<HashMap<String, TranslationJob>>>,
     controls: Arc<RwLock<HashMap<String, JobControl>>>,
+    finished_order: Arc<RwLock<VecDeque<String>>>,
 }
 
 impl TranslationQueueManager {
@@ -83,9 +89,91 @@ impl TranslationQueueManager {
             config,
             vault,
             session_cache,
+            embedded_ai: None,
             jobs: Arc::new(RwLock::new(HashMap::new())),
             controls: Arc::new(RwLock::new(HashMap::new())),
+            finished_order: Arc::new(RwLock::new(VecDeque::new())),
         }
+    }
+
+    pub fn with_embedded_ai(
+        mut self,
+        embedded_ai: Arc<dyn subnova_core::EmbeddedAiRuntime>,
+    ) -> Self {
+        self.embedded_ai = Some(embedded_ai);
+        self
+    }
+
+    async fn create_local_adapter(
+        &self,
+        cfg: &TranslationConfig,
+    ) -> AiResult<LocalAIAdapter> {
+        if cfg.provider == ProviderId::Embedded {
+            let rt = self.embedded_ai.as_ref().ok_or_else(|| {
+                AiError::ConnectionFailed(
+                    "Embedded AI runtime is not available in this server mode".to_string(),
+                )
+            })?;
+            let ep = rt
+                .ensure_running(Some(cfg.model.clone()))
+                .await
+                .map_err(AiError::ConnectionFailed)?;
+            return LocalAIAdapter::new(
+                ProviderId::Embedded,
+                Some(&ep.base_url),
+                Some(ep.api_key),
+            );
+        }
+        LocalAIAdapter::new(
+            cfg.provider.clone(),
+            cfg.endpoint_url.as_deref(),
+            cfg.api_key.clone(),
+        )
+    }
+
+    pub async fn prune_finished_jobs(&self, max_retained: usize) {
+        let mut jobs = self.jobs.write().await;
+        let mut controls = self.controls.write().await;
+        let mut finished_order = self.finished_order.write().await;
+
+        let mut seen = HashSet::new();
+        let mut cleaned = VecDeque::with_capacity(finished_order.len());
+        for id in finished_order.iter().rev() {
+            let is_finished = jobs
+                .get(id)
+                .map(|j| !matches!(j.status, JobStatus::Running | JobStatus::Paused))
+                .unwrap_or(false);
+            if is_finished && seen.insert(id.clone()) {
+                cleaned.push_front(id.clone());
+            }
+        }
+        for (id, job) in jobs.iter() {
+            if !matches!(job.status, JobStatus::Running | JobStatus::Paused)
+                && seen.insert(id.clone())
+            {
+                cleaned.push_front(id.clone());
+            }
+        }
+
+        while cleaned.len() > max_retained {
+            if let Some(oldest_id) = cleaned.pop_front() {
+                let still_finished = jobs
+                    .get(&oldest_id)
+                    .map(|j| !matches!(j.status, JobStatus::Running | JobStatus::Paused))
+                    .unwrap_or(false);
+                if still_finished {
+                    jobs.remove(&oldest_id);
+                    controls.remove(&oldest_id);
+                }
+            }
+        }
+        *finished_order = cleaned;
+    }
+
+    async fn record_finished_job(&self, job_id: &str) {
+        let mut finished_order = self.finished_order.write().await;
+        finished_order.retain(|id| id != job_id);
+        finished_order.push_back(job_id.to_string());
     }
 
     pub async fn is_session_running(&self, session_id: &str) -> bool {
@@ -152,6 +240,7 @@ impl TranslationQueueManager {
         if let Some(j) = self.jobs.write().await.get_mut(job_id) {
             j.status = JobStatus::Cancelled;
         }
+        self.record_finished_job(job_id).await;
         true
     }
 
@@ -234,11 +323,7 @@ impl TranslationQueueManager {
 
         let is_local = is_local_provider(&cfg.provider);
         let local_adapter = if is_local {
-            Some(LocalAIAdapter::new(
-                cfg.provider.clone(),
-                cfg.endpoint_url.as_deref(),
-                cfg.api_key.clone(),
-            )?)
+            Some(self.create_local_adapter(&cfg).await?)
         } else {
             None
         };
@@ -273,8 +358,12 @@ impl TranslationQueueManager {
             let temp = cfg.temperature.min(0.25);
 
             let raw_content = if let Some(adapter) = local_adapter.as_ref() {
+                let _gen_guard = subnova_core::GeneratingGuard::start(
+                    self.embedded_ai.clone(),
+                    &cfg.model,
+                );
                 let yield_ms = cfg.gpu_yield_ms.unwrap_or(0);
-                adapter
+                let res = adapter
                     .chat(
                         &cfg.model,
                         Some(&sys_prompt),
@@ -290,8 +379,16 @@ impl TranslationQueueManager {
                         expected_ids.len(),
                         !use_numbered,
                     )
-                    .await?
-                    .content
+                    .await?;
+                if let (Some(rt), Some(usage)) = (self.embedded_ai.as_ref(), res.usage.as_ref()) {
+                    rt.record_token_usage(
+                        &cfg.model,
+                        usage.prompt_tokens,
+                        usage.completion_tokens,
+                        usage.tokens_per_second,
+                    );
+                }
+                res.content
             } else {
                 let key = resolve_api_key(&cfg.provider, cfg.api_key.as_deref(), &self.vault);
                 match cfg.provider {
@@ -464,13 +561,11 @@ impl TranslationQueueManager {
         let temp = cfg.temperature.clamp(0.25, 0.55);
 
         let raw_content = if is_local_provider(&cfg.provider) {
-            let adapter = LocalAIAdapter::new(
-                cfg.provider.clone(),
-                cfg.endpoint_url.as_deref(),
-                cfg.api_key.clone(),
-            )?;
+            let adapter = self.create_local_adapter(&cfg).await?;
+            let _gen_guard =
+                subnova_core::GeneratingGuard::start(self.embedded_ai.clone(), &cfg.model);
             let yield_ms = cfg.gpu_yield_ms.unwrap_or(0);
-            adapter
+            let res = adapter
                 .chat(
                     &cfg.model,
                     Some(&sys_prompt),
@@ -486,8 +581,16 @@ impl TranslationQueueManager {
                     3,
                     !use_numbered,
                 )
-                .await?
-                .content
+                .await?;
+            if let (Some(rt), Some(usage)) = (self.embedded_ai.as_ref(), res.usage.as_ref()) {
+                rt.record_token_usage(
+                    &cfg.model,
+                    usage.prompt_tokens,
+                    usage.completion_tokens,
+                    usage.tokens_per_second,
+                );
+            }
+            res.content
         } else {
             let key = resolve_api_key(&cfg.provider, cfg.api_key.as_deref(), &self.vault);
             match cfg.provider {
@@ -598,6 +701,8 @@ impl TranslationQueueManager {
         raw_config: TranslationConfig,
         ws_broadcast: WsBroadcastFn,
     ) -> TranslationJob {
+        self.prune_finished_jobs(MAX_RETAINED_FINISHED_JOBS).await;
+
         let cfg = apply_preset_and_model_defaults(&raw_config);
         let job_id = uuid::Uuid::new_v4().to_string();
 
@@ -649,8 +754,39 @@ impl TranslationQueueManager {
             resume_notify: Arc::new(Notify::new()),
         };
 
-        self.jobs.write().await.insert(job_id.clone(), job.clone());
-        self.controls.write().await.insert(job_id.clone(), ctrl.clone());
+        let already_running = {
+            let mut jobs = self.jobs.write().await;
+            let mut controls = self.controls.write().await;
+            let has_active = jobs.values().any(|j| {
+                j.project_id == project.id
+                    && matches!(j.status, JobStatus::Running | JobStatus::Paused)
+            });
+            if has_active {
+                true
+            } else {
+                jobs.insert(job_id.clone(), job.clone());
+                controls.insert(job_id.clone(), ctrl.clone());
+                false
+            }
+        };
+
+        if already_running {
+            return TranslationJob {
+                id: job_id,
+                project_id: project.id,
+                status: JobStatus::Failed,
+                total_cues: 0,
+                completed_cues: 0,
+                failed_cues: 0,
+                translated_cues: 0,
+                skipped_cues: 0,
+                untranslated_cues: 0,
+                untranslated_cue_ids: Vec::new(),
+                current_batch: 0,
+                total_batches: 0,
+                error_message: Some(DUPLICATE_JOB_ERROR.to_string()),
+            };
+        }
 
         let mgr = self.clone();
         let jid = job_id.clone();
@@ -742,11 +878,7 @@ impl TranslationQueueManager {
             .filter(|s| !s.is_empty())
             .map(std::path::PathBuf::from);
         let local_adapter = if is_local_provider(&cfg.provider) {
-            match LocalAIAdapter::new(
-                cfg.provider.clone(),
-                cfg.endpoint_url.as_deref(),
-                cfg.api_key.clone(),
-            ) {
+            match self.create_local_adapter(&cfg).await {
                 Ok(a) => Some(a),
                 Err(e) => {
                     self.fail_job(&job_id, &project.id, &e.to_string(), &ws_broadcast)
@@ -1273,6 +1405,8 @@ impl TranslationQueueManager {
             j.current_batch = total_batches;
         }
         self.controls.write().await.remove(&job_id);
+        self.record_finished_job(&job_id).await;
+        self.prune_finished_jobs(MAX_RETAINED_FINISHED_JOBS).await;
 
         ws_broadcast(
             "translation_progress",
@@ -1523,6 +1657,8 @@ impl TranslationQueueManager {
         }
 
         let raw_content = if let Some(adapter) = local_adapter {
+            let _gen_guard =
+                subnova_core::GeneratingGuard::start(self.embedded_ai.clone(), &cfg.model);
             let yield_ms = cfg.gpu_yield_ms.unwrap_or(0);
             let res = if images_base64.is_empty() {
                 adapter
@@ -1562,6 +1698,14 @@ impl TranslationQueueManager {
                     )
                     .await?
             };
+            if let (Some(rt), Some(usage)) = (self.embedded_ai.as_ref(), res.usage.as_ref()) {
+                rt.record_token_usage(
+                    &cfg.model,
+                    usage.prompt_tokens,
+                    usage.completion_tokens,
+                    usage.tokens_per_second,
+                );
+            }
             res.content
         } else {
             let key = resolve_api_key(&cfg.provider, cfg.api_key.as_deref(), &self.vault);
@@ -1656,6 +1800,8 @@ impl TranslationQueueManager {
             j.error_message = Some(message.to_string());
         }
         self.controls.write().await.remove(job_id);
+        self.record_finished_job(job_id).await;
+        self.prune_finished_jobs(MAX_RETAINED_FINISHED_JOBS).await;
         ws_broadcast(
             "translation_progress",
             serde_json::json!({
@@ -1677,6 +1823,8 @@ impl TranslationQueueManager {
             j.status = JobStatus::Cancelled;
         }
         self.controls.write().await.remove(job_id);
+        self.record_finished_job(job_id).await;
+        self.prune_finished_jobs(MAX_RETAINED_FINISHED_JOBS).await;
         ws_broadcast(
             "translation_progress",
             serde_json::json!({
@@ -2052,5 +2200,152 @@ mod tests {
             .await
             .expect("malformed response returns empty list");
         assert!(res2.alternatives.is_empty());
+    }
+
+    #[tokio::test]
+    async fn start_job_rejects_duplicate_running_or_paused_project() {
+        let (_dir, mgr) = make_manager();
+        let active_job = TranslationJob {
+            id: "active-1".to_string(),
+            project_id: "p-dup".to_string(),
+            status: JobStatus::Running,
+            total_cues: 5,
+            completed_cues: 1,
+            failed_cues: 0,
+            translated_cues: 1,
+            skipped_cues: 0,
+            untranslated_cues: 0,
+            untranslated_cue_ids: Vec::new(),
+            current_batch: 1,
+            total_batches: 1,
+            error_message: None,
+        };
+        mgr.jobs.write().await.insert("active-1".to_string(), active_job);
+
+        let project = test_project(
+            "p-dup",
+            vec![SubtitleCue {
+                id: 1,
+                start_ms: 0,
+                end_ms: 1000,
+                text: "Hello".to_string(),
+                ..Default::default()
+            }],
+        );
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let dup_res = mgr.start_job(project.clone(), test_config(None), ws.clone()).await;
+        assert_eq!(dup_res.status, JobStatus::Failed);
+        assert_eq!(dup_res.error_message.as_deref(), Some(DUPLICATE_JOB_ERROR));
+        assert_eq!(mgr.jobs.read().await.len(), 1);
+        assert!(mgr.controls.read().await.is_empty());
+
+        if let Some(j) = mgr.jobs.write().await.get_mut("active-1") {
+            j.status = JobStatus::Paused;
+        }
+        let paused_dup = mgr.start_job(project, test_config(None), ws).await;
+        assert_eq!(paused_dup.status, JobStatus::Failed);
+        assert_eq!(paused_dup.error_message.as_deref(), Some(DUPLICATE_JOB_ERROR));
+        assert_eq!(mgr.jobs.read().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn prune_finished_jobs_keeps_active_and_most_recent_40() {
+        let (_dir, mgr) = make_manager();
+        mgr.jobs.write().await.insert(
+            "running-1".to_string(),
+            TranslationJob {
+                id: "running-1".to_string(),
+                project_id: "p-active".to_string(),
+                status: JobStatus::Running,
+                total_cues: 1,
+                completed_cues: 0,
+                failed_cues: 0,
+                translated_cues: 0,
+                skipped_cues: 0,
+                untranslated_cues: 0,
+                untranslated_cue_ids: Vec::new(),
+                current_batch: 0,
+                total_batches: 1,
+                error_message: None,
+            },
+        );
+        mgr.controls.write().await.insert(
+            "running-1".to_string(),
+            JobControl {
+                cancel: CancellationToken::new(),
+                paused: Arc::new(RwLock::new(false)),
+                resume_notify: Arc::new(Notify::new()),
+            },
+        );
+        mgr.jobs.write().await.insert(
+            "paused-1".to_string(),
+            TranslationJob {
+                id: "paused-1".to_string(),
+                project_id: "p-paused".to_string(),
+                status: JobStatus::Paused,
+                total_cues: 1,
+                completed_cues: 0,
+                failed_cues: 0,
+                translated_cues: 0,
+                skipped_cues: 0,
+                untranslated_cues: 0,
+                untranslated_cue_ids: Vec::new(),
+                current_batch: 0,
+                total_batches: 1,
+                error_message: None,
+            },
+        );
+
+        for i in 0..45 {
+            let id = format!("done-{i}");
+            let status = match i % 3 {
+                0 => JobStatus::Completed,
+                1 => JobStatus::Failed,
+                _ => JobStatus::Cancelled,
+            };
+            mgr.jobs.write().await.insert(
+                id.clone(),
+                TranslationJob {
+                    id: id.clone(),
+                    project_id: format!("p-{i}"),
+                    status,
+                    total_cues: 1,
+                    completed_cues: 1,
+                    failed_cues: 0,
+                    translated_cues: 0,
+                    skipped_cues: 0,
+                    untranslated_cues: 0,
+                    untranslated_cue_ids: Vec::new(),
+                    current_batch: 1,
+                    total_batches: 1,
+                    error_message: None,
+                },
+            );
+            mgr.controls.write().await.insert(
+                id.clone(),
+                JobControl {
+                    cancel: CancellationToken::new(),
+                    paused: Arc::new(RwLock::new(false)),
+                    resume_notify: Arc::new(Notify::new()),
+                },
+            );
+            mgr.record_finished_job(&id).await;
+        }
+
+        mgr.prune_finished_jobs(MAX_RETAINED_FINISHED_JOBS).await;
+
+        let jobs = mgr.jobs.read().await;
+        let controls = mgr.controls.read().await;
+        assert_eq!(jobs.len(), 42);
+        assert!(jobs.contains_key("running-1"));
+        assert!(controls.contains_key("running-1"));
+        assert!(jobs.contains_key("paused-1"));
+        for i in 0..5 {
+            assert!(!jobs.contains_key(&format!("done-{i}")));
+            assert!(!controls.contains_key(&format!("done-{i}")));
+        }
+        for i in 5..45 {
+            assert!(jobs.contains_key(&format!("done-{i}")));
+        }
     }
 }

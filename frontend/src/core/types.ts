@@ -113,7 +113,7 @@ export interface QAWarning {
 }
 
 export interface TranslationConfig {
-  provider: 'ollama' | 'lmstudio' | 'llamacpp' | 'vllm' | 'openai' | 'gemini' | 'claude' | 'deepseek' | 'groq' | 'openrouter';
+  provider: 'ollama' | 'lmstudio' | 'llamacpp' | 'vllm' | 'embedded' | 'openai' | 'gemini' | 'claude' | 'deepseek' | 'groq' | 'openrouter';
   endpoint_url?: string;
   api_key?: string;
   model: string;

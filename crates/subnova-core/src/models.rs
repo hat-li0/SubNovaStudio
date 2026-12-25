@@ -30,6 +30,7 @@ pub enum ProviderId {
     Lmstudio,
     Llamacpp,
     Vllm,
+    Embedded,
     Openai,
     Gemini,
     Claude,

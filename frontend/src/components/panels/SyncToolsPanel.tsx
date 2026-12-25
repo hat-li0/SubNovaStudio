@@ -16,6 +16,7 @@ export const SyncToolsPanel: React.FC = () => {
   const sceneCutsMs = usePlayerStore((s) => s.sceneCutsMs);
   const sceneCutsMediaPath = usePlayerStore((s) => s.sceneCutsMediaPath);
   const t = useI18nStore((s) => s.t);
+  const locale = useI18nStore((s) => s.locale);
 
   // Scene Cut Detection & Snap state
   const [sceneThreshold, setSceneThreshold] = useState<number>(0.35);
@@ -67,7 +68,7 @@ export const SyncToolsPanel: React.FC = () => {
   const handleShift = async (direction: 1 | -1) => {
     if (!currentProject || isApplying) return;
     if (isNaN(shiftMs) || shiftMs === 0) {
-      showStatus('Shift duration must be greater than 0 ms', true);
+      showStatus(locale === 'ar' ? 'يجب أن تكون مدة الإزاحة أكبر من 0 مللي ثانية' : 'Shift duration must be greater than 0 ms', true);
       return;
     }
     const delta = Math.abs(shiftMs) * direction;
@@ -87,10 +88,17 @@ export const SyncToolsPanel: React.FC = () => {
       const res = await api.shiftTime(currentProject.id, delta);
       setCues(res.cues);
       useTaskStore.getState().completeTask(taskId, t('syncShiftDone'), 600);
-      showStatus(`Time shifted by ${delta > 0 ? '+' : ''}${delta}ms successfully`);
+      showStatus(
+        locale === 'ar'
+          ? `تمت إزاحة التوقيت بمقدار ${delta > 0 ? '+' : ''}${delta}ms بنجاح`
+          : `Time shifted by ${delta > 0 ? '+' : ''}${delta}ms successfully`
+      );
     } catch (e: any) {
       useTaskStore.getState().failTask(taskId, e.message);
-      showStatus(`Shift failed: ${e.message}`, true);
+      showStatus(
+        locale === 'ar' ? `فشلت الإزاحة: ${e.message}` : `Shift failed: ${e.message}`,
+        true
+      );
     } finally {
       setIsApplying(false);
     }
@@ -99,7 +107,12 @@ export const SyncToolsPanel: React.FC = () => {
   const handleLinearDrift = async () => {
     if (!currentProject || isApplying) return;
     if (t1Orig === t2Orig) {
-      showStatus('Anchor points cannot share the same timestamp (t1Orig == t2Orig)', true);
+      showStatus(
+        locale === 'ar'
+          ? 'لا يمكن أن تشترك نقطتا الارتكاز في نفس الطابع الزمني (t1Orig == t2Orig)'
+          : 'Anchor points cannot share the same timestamp (t1Orig == t2Orig)',
+        true
+      );
       return;
     }
     setIsApplying(true);
@@ -118,10 +131,17 @@ export const SyncToolsPanel: React.FC = () => {
       const res = await api.linearDriftSync(currentProject.id, t1Orig, t1Target, t2Orig, t2Target);
       setCues(res.cues);
       useTaskStore.getState().completeTask(taskId, t('syncDriftDone'), 600);
-      showStatus('2-Point Linear Drift Correction applied successfully!');
+      showStatus(
+        locale === 'ar'
+          ? 'تم تطبيق تصحيح الانجراف الخطي بنقطتين بنجاح!'
+          : '2-Point Linear Drift Correction applied successfully!'
+      );
     } catch (e: any) {
       useTaskStore.getState().failTask(taskId, e.message);
-      showStatus(`Drift sync failed: ${e.message}`, true);
+      showStatus(
+        locale === 'ar' ? `فشل تصحيح الانجراف: ${e.message}` : `Drift sync failed: ${e.message}`,
+        true
+      );
     } finally {
       setIsApplying(false);
     }
@@ -130,7 +150,12 @@ export const SyncToolsPanel: React.FC = () => {
   const handleFramerate = async () => {
     if (!currentProject || isApplying) return;
     if (isNaN(fromFps) || isNaN(toFps) || fromFps <= 0 || toFps <= 0) {
-      showStatus('Framerate values must be strictly greater than 0', true);
+      showStatus(
+        locale === 'ar'
+          ? 'يجب أن تكون قيم معدل الإطارات أكبر من 0'
+          : 'Framerate values must be strictly greater than 0',
+        true
+      );
       return;
     }
     setIsApplying(true);
@@ -149,10 +174,19 @@ export const SyncToolsPanel: React.FC = () => {
       const res = await api.convertFramerate(currentProject.id, fromFps, toFps);
       setCues(res.cues);
       useTaskStore.getState().completeTask(taskId, t('syncFpsDone'), 600);
-      showStatus(`Converted from ${fromFps} FPS to ${toFps} FPS!`);
+      showStatus(
+        locale === 'ar'
+          ? `تم التحويل من ${fromFps} FPS إلى ${toFps} FPS!`
+          : `Converted from ${fromFps} FPS to ${toFps} FPS!`
+      );
     } catch (e: any) {
       useTaskStore.getState().failTask(taskId, e.message);
-      showStatus(`Framerate conversion failed: ${e.message}`, true);
+      showStatus(
+        locale === 'ar'
+          ? `فشل تحويل معدل الإطارات: ${e.message}`
+          : `Framerate conversion failed: ${e.message}`,
+        true
+      );
     } finally {
       setIsApplying(false);
     }
@@ -176,10 +210,19 @@ export const SyncToolsPanel: React.FC = () => {
       const res = await api.enforceMinGap(currentProject.id, 80);
       setCues(res.cues);
       useTaskStore.getState().completeTask(taskId, t('syncMinGapDone'), 600);
-      showStatus('Enforced broadcast standard 80ms minimum gap between all cues!');
+      showStatus(
+        locale === 'ar'
+          ? 'تم فرض الفاصل الزمني الأدنى القياسي (80ms) بين جميع الأسطر!'
+          : 'Enforced broadcast standard 80ms minimum gap between all cues!'
+      );
     } catch (e: any) {
       useTaskStore.getState().failTask(taskId, e.message);
-      showStatus(`Min gap enforcement failed: ${e.message}`, true);
+      showStatus(
+        locale === 'ar'
+          ? `فشل فرض الفاصل الزمني الأدنى: ${e.message}`
+          : `Min gap enforcement failed: ${e.message}`,
+        true
+      );
     } finally {
       setIsApplying(false);
     }
@@ -260,18 +303,21 @@ export const SyncToolsPanel: React.FC = () => {
     try {
       new RegExp(findRegex);
     } catch (e: any) {
-      showStatus(`Invalid regex syntax: ${e.message}`, true);
+      showStatus(
+        locale === 'ar' ? `صيغة تعبير نمطي غير صالحة: ${e.message}` : `Invalid regex syntax: ${e.message}`,
+        true
+      );
       return;
     }
     applyRegexReplace(findRegex, replaceStr, targetField);
-    showStatus('Find & Replace executed');
+    showStatus(locale === 'ar' ? 'تم تنفيذ البحث والاستبدال' : 'Find & Replace executed');
   };
 
   return (
     <div className="flex flex-col h-full bg-obsidian-card p-4 text-xs text-slate-300 gap-4 overflow-y-auto select-none">
       <div className="flex items-center gap-1.5 font-semibold text-slate-200 border-b border-obsidian-border pb-2">
         <Sliders className="w-4 h-4 text-indigo-400" />
-        <span>Timing & Synchronization Suite</span>
+        <span>{locale === 'ar' ? 'أدوات التوقيت والمزامنة' : 'Timing & Synchronization Suite'}</span>
       </div>
 
       {/* Status Alert Banner */}
@@ -379,7 +425,7 @@ export const SyncToolsPanel: React.FC = () => {
       <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
         <span className="font-semibold text-slate-300 flex items-center gap-1">
           <Clock className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Global Time Shift</span>
+          <span>{locale === 'ar' ? 'إزاحة التوقيت الشاملة' : 'Global Time Shift'}</span>
         </span>
         <div className="flex items-center gap-2">
           <input
@@ -413,14 +459,16 @@ export const SyncToolsPanel: React.FC = () => {
       <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
         <span className="font-semibold text-slate-300 flex items-center gap-1">
           <FastForward className="w-3.5 h-3.5 text-indigo-400" />
-          <span>2-Point Linear Drift Correction</span>
+          <span>{locale === 'ar' ? 'تصحيح الانجراف الخطي بنقطتين' : '2-Point Linear Drift Correction'}</span>
         </span>
         <p className="text-[10px] text-slate-500">
-          Scales and aligns timestamps across dialogue drift using two anchor points.
+          {locale === 'ar'
+            ? 'يُعيد تحجيم ومحاذاة التوقيت عند انحراف الحوار باستخدام نقطتي ارتكاز.'
+            : 'Scales and aligns timestamps across dialogue drift using two anchor points.'}
         </p>
         <div className="grid grid-cols-2 gap-2 text-[11px]">
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">Pt 1 Orig (ms)</label>
+            <label className="text-[10px] text-slate-500 mb-0.5 block">{locale === 'ar' ? 'النقطة 1 الأصلية (مللي ثانية)' : 'Pt 1 Orig (ms)'}</label>
             <input
               type="number"
               value={t1Orig}
@@ -449,7 +497,7 @@ export const SyncToolsPanel: React.FC = () => {
             />
           </div>
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">Pt 2 Orig (ms)</label>
+            <label className="text-[10px] text-slate-500 mb-0.5 block">{locale === 'ar' ? 'النقطة 2 الأصلية (مللي ثانية)' : 'Pt 2 Orig (ms)'}</label>
             <input
               type="number"
               value={t2Orig}
@@ -483,16 +531,16 @@ export const SyncToolsPanel: React.FC = () => {
           disabled={isApplying}
           className="w-full py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition-colors text-xs mt-1 disabled:opacity-50"
         >
-          Apply Linear Drift Correction
+          {locale === 'ar' ? 'تطبيق تصحيح الانجراف الخطي' : 'Apply Linear Drift Correction'}
         </button>
       </div>
 
       {/* 3. Framerate Conversion */}
       <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
-        <span className="font-semibold text-slate-300">Framerate (FPS) Conversion</span>
+        <span className="font-semibold text-slate-300">{locale === 'ar' ? 'تحويل معدل الإطارات (FPS)' : 'Framerate (FPS) Conversion'}</span>
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">From FPS</label>
+            <label className="text-[10px] text-slate-500 mb-0.5 block">{locale === 'ar' ? 'من FPS' : 'From FPS'}</label>
             <select
               value={fromFps}
               onChange={(e) => setFromFps(parseFloat(e.target.value))}
@@ -506,14 +554,14 @@ export const SyncToolsPanel: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">To Target FPS</label>
+            <label className="text-[10px] text-slate-500 mb-0.5 block">{locale === 'ar' ? 'إلى FPS المستهدف' : 'To Target FPS'}</label>
             <select
               value={toFps}
               onChange={(e) => setToFps(parseFloat(e.target.value))}
               className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 outline-none text-xs"
             >
               <option value="25.0">25.0 FPS (PAL / TV)</option>
-              <option value="23.976">23.976 FPS (Cinema)</option>
+              <option value="23.976">{locale === 'ar' ? '23.976 FPS (سينما)' : '23.976 FPS (Cinema)'}</option>
               <option value="24.0">24.0 FPS</option>
               <option value="29.97">29.97 FPS (NTSC)</option>
             </select>
@@ -524,7 +572,7 @@ export const SyncToolsPanel: React.FC = () => {
           disabled={isApplying}
           className="w-full py-1.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium transition-colors text-xs disabled:opacity-50"
         >
-          Convert Framerate
+          {locale === 'ar' ? 'تحويل معدل الإطارات' : 'Convert Framerate'}
         </button>
       </div>
 
@@ -533,19 +581,21 @@ export const SyncToolsPanel: React.FC = () => {
         <div className="flex items-center justify-between">
           <span className="font-semibold text-slate-300 flex items-center gap-1">
             <Minimize2 className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Enforce Minimum Gap</span>
+            <span>{locale === 'ar' ? 'فرض أقل فاصل زمني' : 'Enforce Minimum Gap'}</span>
           </span>
-          <span className="text-[10px] text-indigo-400 font-mono">80ms Standard</span>
+          <span className="text-[10px] text-indigo-400 font-mono">{locale === 'ar' ? '80ms قياسي' : '80ms Standard'}</span>
         </div>
         <p className="text-[10px] text-slate-500">
-          Guarantees a 2-frame (80ms) blank gap between adjacent cues to prevent visual flickering.
+          {locale === 'ar'
+            ? 'يضمن فاصلاً فارغاً بمقدار إطارين (80ms) بين الأسطر المتجاورة لمنع الوميض البصري.'
+            : 'Guarantees a 2-frame (80ms) blank gap between adjacent cues to prevent visual flickering.'}
         </p>
         <button
           onClick={handleMinGap}
           disabled={isApplying}
           className="w-full py-1.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium transition-colors text-xs disabled:opacity-50"
         >
-          Enforce 80ms Minimum Gap
+          {locale === 'ar' ? 'فرض فاصل زمني أدنى 80ms' : 'Enforce 80ms Minimum Gap'}
         </button>
       </div>
 
@@ -651,21 +701,21 @@ export const SyncToolsPanel: React.FC = () => {
       <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2 mt-auto">
         <span className="font-semibold text-slate-300 flex items-center gap-1">
           <Search className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Regex Find & Replace</span>
+          <span>{locale === 'ar' ? 'بحث واستبدال بالتعابير النمطية' : 'Regex Find & Replace'}</span>
         </span>
         <div className="flex gap-2">
           <input
             type="text"
             value={findRegex}
             onChange={(e) => setFindRegex(e.target.value)}
-            placeholder="Regex pattern..."
+            placeholder={locale === 'ar' ? 'نمط البحث...' : 'Regex pattern...'}
             className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
           />
           <input
             type="text"
             value={replaceStr}
             onChange={(e) => setReplaceStr(e.target.value)}
-            placeholder="Replacement..."
+            placeholder={locale === 'ar' ? 'النص البديل...' : 'Replacement...'}
             className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
           />
         </div>
@@ -675,8 +725,8 @@ export const SyncToolsPanel: React.FC = () => {
             onChange={(e) => setTargetField(e.target.value as any)}
             className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-300 text-[11px] outline-none"
           >
-            <option value="translated_text">Translated Text (Arabic)</option>
-            <option value="text">Original Text</option>
+            <option value="translated_text">{locale === 'ar' ? 'النص المترجم (العربية)' : 'Translated Text (Arabic)'}</option>
+            <option value="text">{locale === 'ar' ? 'النص الأصلي' : 'Original Text'}</option>
           </select>
           <button
             onClick={handleFindReplace}
@@ -684,7 +734,7 @@ export const SyncToolsPanel: React.FC = () => {
             className="px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-medium flex items-center gap-1 transition-colors text-xs"
           >
             <Replace className="w-3 h-3" />
-            <span>Replace All</span>
+            <span>{t('replaceAll')}</span>
           </button>
         </div>
       </div>

@@ -348,6 +348,15 @@ pub async fn transcribe_with_whisper(
     };
 
     let hw = probe_hardware_optional().await;
+    let _gpu_lease = if let Some(rt) = state.embedded_ai.as_ref() {
+        Some(
+            rt.acquire_whisper_gpu_lease()
+                .await
+                .map_err(ApiError::internal)?,
+        )
+    } else {
+        None
+    };
     let ws = state.ws_manager.clone();
     let task_for_ws = normalized_task_id.clone();
     let project_for_ws = req.project_id.clone();

@@ -36,6 +36,7 @@ export const ProjectsHub: React.FC<Props> = ({
   const { currentProject, setProject } = useProjectStore();
   const { setVideoSrc, setAudioSrc } = usePlayerStore();
   const t = useI18nStore((s) => s.t);
+  const locale = useI18nStore((s) => s.locale);
 
   const [projects, setProjects] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -52,7 +53,11 @@ export const ProjectsHub: React.FC<Props> = ({
       const list = await api.getProjects();
       setProjects(list);
     } catch (e: any) {
-      setErrorMessage(`Failed to load projects: ${e.message}`);
+      setErrorMessage(
+        locale === 'ar'
+          ? `تعذّر تحميل المشاريع: ${e.message}`
+          : `Failed to load projects: ${e.message}`
+      );
     } finally {
       setIsLoading(false);
     }
@@ -98,15 +103,26 @@ export const ProjectsHub: React.FC<Props> = ({
       useTaskStore.getState().completeTask(taskId, t('hubOpeningProjectDone'), 500);
       onClose();
     } catch (e: any) {
-      useTaskStore.getState().failTask(taskId, e?.message || 'Failed to load project');
+      useTaskStore
+        .getState()
+        .failTask(
+          taskId,
+          e?.message || (locale === 'ar' ? 'تعذّر تحميل المشروع' : 'Failed to load project')
+        );
       // Remove stale/missing project from local state
       setProjects((prev) => prev.filter((p) => p.id !== projId));
-      setErrorMessage(`Project no longer exists or could not be loaded: ${e.message}`);
+      setErrorMessage(
+        locale === 'ar'
+          ? `المشروع لم يعد موجوداً أو تعذّر تحميله: ${e.message}`
+          : `Project no longer exists or could not be loaded: ${e.message}`
+      );
     }
   };
 
   const handleCreateNew = async () => {
-    const name = newProjectName.trim() || `Project ${projects.length + 1}`;
+    const name =
+      newProjectName.trim() ||
+      (locale === 'ar' ? `مشروع ${projects.length + 1}` : `Project ${projects.length + 1}`);
     setErrorMessage(null);
     try {
       const newP = await api.createProject(name);
@@ -114,7 +130,9 @@ export const ProjectsHub: React.FC<Props> = ({
       setNewProjectName('');
       onClose();
     } catch (e: any) {
-      setErrorMessage(`Creation failed: ${e.message}`);
+      setErrorMessage(
+        locale === 'ar' ? `تعذّر إنشاء المشروع: ${e.message}` : `Creation failed: ${e.message}`
+      );
     }
   };
 
@@ -125,7 +143,9 @@ export const ProjectsHub: React.FC<Props> = ({
       if (currentProject?.id === projId) setProject(null);
       setProjects((prev) => prev.filter((p) => p.id !== projId));
     } catch (err: any) {
-      setErrorMessage(`Delete failed: ${err.message}`);
+      setErrorMessage(
+        locale === 'ar' ? `تعذّر الحذف: ${err.message}` : `Delete failed: ${err.message}`
+      );
     }
   };
 
@@ -281,7 +301,9 @@ export const ProjectsHub: React.FC<Props> = ({
       if (!res.file_path || !res.filename) return;
       await handleOpenLocalPath(res.file_path, res.filename, res.parent_dir || undefined, undefined, 'file_dialog');
     } catch (err: any) {
-      setErrorMessage(`Could not open file: ${err.message}`);
+      setErrorMessage(
+        locale === 'ar' ? `تعذّر فتح الملف: ${err.message}` : `Could not open file: ${err.message}`
+      );
     } finally {
       setIsBrowsing(false);
     }
@@ -301,7 +323,11 @@ export const ProjectsHub: React.FC<Props> = ({
       cancellable: false,
     });
     try {
-      const p = await api.createProject('Demo: Cyberpunk 2077 Subtitles');
+      const p = await api.createProject(
+        locale === 'ar'
+          ? 'تجريبي: ترجمة Cyberpunk 2077'
+          : 'Demo: Cyberpunk 2077 Subtitles'
+      );
       p.cues = getDemoCues() as any;
       p.glossary = getDemoGlossary() as any;
       await api.updateProject(p);
@@ -309,8 +335,17 @@ export const ProjectsHub: React.FC<Props> = ({
       useTaskStore.getState().completeTask(taskId, t('hubLoadingDemoDone'), 500);
       onClose();
     } catch (err: any) {
-      useTaskStore.getState().failTask(taskId, err?.message || 'Failed to load demo');
-      setErrorMessage(`Failed to load demo: ${err.message}`);
+      useTaskStore
+        .getState()
+        .failTask(
+          taskId,
+          err?.message || (locale === 'ar' ? 'تعذّر تحميل المشروع التجريبي' : 'Failed to load demo')
+        );
+      setErrorMessage(
+        locale === 'ar'
+          ? `تعذّر تحميل المشروع التجريبي: ${err.message}`
+          : `Failed to load demo: ${err.message}`
+      );
     } finally {
       setIsLoading(false);
     }
@@ -325,7 +360,7 @@ export const ProjectsHub: React.FC<Props> = ({
         <div className="flex items-center justify-between px-6 py-4 border-b border-obsidian-border bg-obsidian-hover/50">
           <div className="flex items-center gap-2.5 text-slate-100 font-semibold text-base">
             <FolderOpen className="w-5 h-5 text-indigo-400" />
-            <span>Projects Hub & File Ingestion</span>
+            <span>{t('projectsHubTitle')}</span>
           </div>
           <button onClick={onClose} className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800">
             <X className="w-4 h-4" />
@@ -369,10 +404,22 @@ export const ProjectsHub: React.FC<Props> = ({
               </div>
             )}
             <p className="font-semibold text-slate-200 text-sm">
-              Drag & Drop Video or Subtitle File Here
+              {locale === 'ar'
+                ? 'اسحب وأفلت ملف فيديو أو ترجمة هنا'
+                : 'Drag & Drop Video or Subtitle File Here'}
             </p>
             <p className="text-xs text-slate-500 max-w-sm">
-              Supports <span className="font-mono text-slate-400">.mkv, .mp4, .webm</span> and <span className="font-mono text-slate-400">.srt, .ass, .vtt</span>
+              {locale === 'ar' ? (
+                <>
+                  يدعم <span className="font-mono text-slate-400 ltr-isolated">.mkv, .mp4, .webm</span> و{' '}
+                  <span className="font-mono text-slate-400 ltr-isolated">.srt, .ass, .vtt</span>
+                </>
+              ) : (
+                <>
+                  Supports <span className="font-mono text-slate-400">.mkv, .mp4, .webm</span> and{' '}
+                  <span className="font-mono text-slate-400">.srt, .ass, .vtt</span>
+                </>
+              )}
             </p>
             <div className="flex items-center gap-2 mt-1">
               <button
@@ -407,7 +454,7 @@ export const ProjectsHub: React.FC<Props> = ({
               type="text"
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
-              placeholder="New project name..."
+              placeholder={locale === 'ar' ? 'اسم المشروع الجديد...' : 'New project name...'}
               className="flex-1 bg-obsidian-hover border border-obsidian-border rounded-md px-3 py-2 text-slate-200 text-xs outline-none focus:border-indigo-500"
             />
             <button
@@ -415,15 +462,15 @@ export const ProjectsHub: React.FC<Props> = ({
               className="px-4 py-2 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs flex items-center gap-1.5 transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Create</span>
+              <span>{t('projectsHubCreateBtn')}</span>
             </button>
             <button
               onClick={handleLoadDemo}
               className="px-3 py-2 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-indigo-300 font-medium text-xs flex items-center gap-1.5 transition-colors"
-              title="Load preloaded sample project"
+              title={locale === 'ar' ? 'تحميل مشروع تجريبي جاهز' : 'Load preloaded sample project'}
             >
               <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Load Sample Demo</span>
+              <span>{t('projectsHubLoadDemoBtn')}</span>
             </button>
           </div>
 

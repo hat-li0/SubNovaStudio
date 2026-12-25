@@ -182,6 +182,7 @@ impl CloudOpenAIAdapter {
         Ok(LlmChatResult {
             content,
             finish_reason,
+            usage: None,
         })
     }
 
@@ -353,6 +354,7 @@ impl ClaudeAdapter {
         Ok(LlmChatResult {
             content,
             finish_reason,
+            usage: None,
         })
     }
 }
@@ -502,6 +504,7 @@ impl GeminiAdapter {
         Ok(LlmChatResult {
             content,
             finish_reason,
+            usage: None,
         })
     }
 }

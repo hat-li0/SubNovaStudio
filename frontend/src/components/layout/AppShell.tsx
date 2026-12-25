@@ -23,6 +23,7 @@ import { useUpdaterStore } from '../../services/updater';
 import { isOnboardingCompleted } from '../../core/onboarding';
 import { ToastContainer } from '../common/ToastContainer';
 import { ConfirmDialog } from '../common/ConfirmDialog';
+import { TokenCounterWidget } from '../local-ai/TokenCounterWidget';
 import { TaskProgressCenter } from '../common/TaskProgressCenter';
 import { SplitPaneResizer } from '../common/SplitPaneResizer';
 import { MediaTrack } from '../../core/types';
@@ -185,6 +186,7 @@ export const AppShell: React.FC = () => {
   const [pendingDrop, setPendingDrop] = useState<{ filePath: string; filename: string; parentDir?: string } | null>(null);
   const globalDragCounterRef = useRef(0);
   const resyncInFlightRef = useRef(false);
+  const pendingResyncRef = useRef(false);
   const completedTranslationJobIdsRef = useRef<Set<string>>(new Set());
   const pendingOpenCheckedRef = useRef(false);
   const [isGlobalDragOver, setIsGlobalDragOver] = useState(false);
@@ -264,7 +266,28 @@ export const AppShell: React.FC = () => {
       });
     };
     window.addEventListener('subnova:native-drop', onGlobalNativeDrop);
-    return () => window.removeEventListener('subnova:native-drop', onGlobalNativeDrop);
+    let settingsTabTimer: number | null = null;
+    const onOpenProviderSettings = (ev: Event) => {
+      setIsSettingsModalOpen(true);
+      const tab = (ev as CustomEvent<{ tab?: string }>).detail?.tab;
+      if (tab) {
+        if (settingsTabTimer !== null) {
+          window.clearTimeout(settingsTabTimer);
+        }
+        settingsTabTimer = window.setTimeout(() => {
+          settingsTabTimer = null;
+          window.dispatchEvent(new CustomEvent('subnova:open-settings-tab', { detail: tab }));
+        }, 50);
+      }
+    };
+    window.addEventListener('subnova:open-provider-settings', onOpenProviderSettings);
+    return () => {
+      if (settingsTabTimer !== null) {
+        window.clearTimeout(settingsTabTimer);
+      }
+      window.removeEventListener('subnova:native-drop', onGlobalNativeDrop);
+      window.removeEventListener('subnova:open-provider-settings', onOpenProviderSettings);
+    };
   }, [isProjectsHubOpen]);
 
   const handleGlobalDragEnter = (e: React.DragEvent) => {
@@ -403,7 +426,7 @@ export const AppShell: React.FC = () => {
             }
           })
           .catch((err: any) => {
-            useToastStore.getState().addToast('error', err?.message || 'Save failed');
+            useToastStore.getState().addToast('error', err?.message || useI18nStore.getState().t('localAiSaveFailed'));
           });
         return;
       }
@@ -485,6 +508,32 @@ export const AppShell: React.FC = () => {
     let isDisposed = false;
     let attempt = 0;
 
+    const triggerProjectResync = (projectId: string) => {
+      if (resyncInFlightRef.current) {
+        pendingResyncRef.current = true;
+        return;
+      }
+      resyncInFlightRef.current = true;
+      api
+        .getProject(projectId)
+        .then((proj) => {
+          if (useProjectStore.getState().currentProject?.id === proj.id) {
+            useProjectStore.getState().syncProjectFromServer(proj);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          resyncInFlightRef.current = false;
+          if (pendingResyncRef.current) {
+            pendingResyncRef.current = false;
+            const latestProject = useProjectStore.getState().currentProject;
+            if (latestProject?.id) {
+              triggerProjectResync(latestProject.id);
+            }
+          }
+        });
+    };
+
     async function connectWs() {
       if (isDisposed) return;
       await bootstrapTauriSession();
@@ -521,19 +570,8 @@ export const AppShell: React.FC = () => {
               if (msg.data?.results) applyBatchCompleted(msg.data.results);
             } else if (msg.event === 'cue_delta' && msg.data) {
               const result = useProjectStore.getState().applyCueDelta(msg.data);
-              if (result === 'gap' && activeProject && !resyncInFlightRef.current) {
-                resyncInFlightRef.current = true;
-                api
-                  .getProject(activeProject.id)
-                  .then((proj) => {
-                    if (useProjectStore.getState().currentProject?.id === proj.id) {
-                      useProjectStore.getState().syncProjectFromServer(proj);
-                    }
-                  })
-                  .catch(() => {})
-                  .finally(() => {
-                    resyncInFlightRef.current = false;
-                  });
+              if (result === 'gap' && activeProject) {
+                triggerProjectResync(activeProject.id);
               }
             } else if (msg.event === 'batch_done') {
               if (activeProject && msg.data?.project_id && msg.data.project_id !== activeProject.id) return;
@@ -549,19 +587,8 @@ export const AppShell: React.FC = () => {
             } else if (msg.event === 'waveform_peaks_progress' && msg.data) {
               window.dispatchEvent(new CustomEvent('subnova-waveform-peaks-progress', { detail: msg.data }));
             } else if (msg.event === 'project_updated' && msg.data?.project_id) {
-              if (activeProject && msg.data.project_id === activeProject.id && !resyncInFlightRef.current) {
-                resyncInFlightRef.current = true;
-                api
-                  .getProject(activeProject.id)
-                  .then((proj) => {
-                    if (useProjectStore.getState().currentProject?.id === proj.id) {
-                      useProjectStore.getState().syncProjectFromServer(proj);
-                    }
-                  })
-                  .catch(() => {})
-                  .finally(() => {
-                    resyncInFlightRef.current = false;
-                  });
+              if (activeProject && msg.data.project_id === activeProject.id) {
+                triggerProjectResync(activeProject.id);
               }
             } else if (msg.event === 'task_progress' && msg.data) {
               useTaskStore.getState().applyWsTaskProgress(msg.data);
@@ -718,12 +745,12 @@ export const AppShell: React.FC = () => {
             <>
               <div
                 style={{ height: `${topPaneHeightPct}%` }}
-                className="min-h-[220px] grid grid-cols-1 lg:grid-cols-[1fr_1.3fr] gap-2 shrink-0"
+                className="min-h-[180px] min-w-0 grid grid-cols-1 xl:grid-cols-[1.15fr_1fr] gap-2 shrink-0"
               >
-                <div className="h-full overflow-hidden">
+                <div className="h-full overflow-hidden min-w-0 min-h-0">
                   <VideoPlayer />
                 </div>
-                <div className="h-full overflow-hidden hidden lg:block">
+                <div className="h-full overflow-hidden hidden xl:block min-w-0 min-h-0">
                   <WaveformTimeline />
                 </div>
               </div>
@@ -740,7 +767,7 @@ export const AppShell: React.FC = () => {
             </>
           )}
 
-          <div className="flex-1 overflow-hidden min-h-[240px]">
+          <div className="flex-1 overflow-hidden min-h-[180px] min-w-0">
             <BilingualSubtitleGrid onOpenProjectsHub={() => setIsProjectsHubOpen(true)} />
           </div>
         </main>
@@ -875,6 +902,7 @@ export const AppShell: React.FC = () => {
           />
         </Suspense>
       )}
+      <TokenCounterWidget />
       <TaskProgressCenter />
       <ToastContainer />
       <ConfirmDialog />

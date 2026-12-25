@@ -20,6 +20,7 @@ pub struct AppState {
     pub batch_runner: BatchRunnerManager,
     pub active_webview_gpu_disabled: Option<bool>,
     pub probe_local_ai: bool,
+    pub embedded_ai: Option<std::sync::Arc<dyn subnova_core::EmbeddedAiRuntime>>,
     pub shutdown_token: CancellationToken,
 }
 
@@ -51,7 +52,18 @@ impl AppState {
             batch_runner,
             active_webview_gpu_disabled,
             probe_local_ai,
+            embedded_ai: None,
             shutdown_token: CancellationToken::new(),
         }
+    }
+
+    pub fn with_embedded_ai(
+        mut self,
+        embedded_ai: std::sync::Arc<dyn subnova_core::EmbeddedAiRuntime>,
+    ) -> Self {
+        self.translation_queue = self.translation_queue.with_embedded_ai(embedded_ai.clone());
+        self.batch_runner = self.batch_runner.with_embedded_ai(embedded_ai.clone());
+        self.embedded_ai = Some(embedded_ai);
+        self
     }
 }

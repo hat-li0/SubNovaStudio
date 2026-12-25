@@ -12,6 +12,7 @@ pub const LOCAL_PROVIDERS: &[ProviderId] = &[
     ProviderId::Lmstudio,
     ProviderId::Llamacpp,
     ProviderId::Vllm,
+    ProviderId::Embedded,
 ];
 
 pub const _METADATA_SPEAKERS: &[&str] = &[

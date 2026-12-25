@@ -72,6 +72,7 @@ export const TopBar: React.FC<Props> = ({
   const redo = useHistoryStore((s) => s.redo);
   const activeBatch = useBatchStore((s) => s.activeJob);
   const t = useI18nStore((s) => s.t);
+  const locale = useI18nStore((s) => s.locale);
   const toggleLocale = useI18nStore((s) => s.toggleLocale);
   const addToast = useToastStore((s) => s.addToast);
   const runningTasks = useTaskStore((s) => s.tasks.filter((tk) => tk.status === 'running'));
@@ -161,8 +162,8 @@ export const TopBar: React.FC<Props> = ({
         addToast('success', t('saved'));
       }
     } catch (e: any) {
-      useTaskStore.getState().failTask(taskId, e?.message || 'Save failed');
-      addToast('error', e?.message || 'Save failed');
+      useTaskStore.getState().failTask(taskId, e?.message || t('localAiSaveFailed'));
+      addToast('error', e?.message || t('localAiSaveFailed'));
     }
   };
 
@@ -214,7 +215,7 @@ export const TopBar: React.FC<Props> = ({
         <button
           type="button"
           onClick={onOpenProjectsHub}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-xs text-slate-200 transition-colors max-w-[220px]"
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-xs text-slate-200 transition-colors max-w-[150px] lg:max-w-[220px]"
         >
           <span className="font-medium truncate">
             {currentProjectName || t('untitledProject')}
@@ -253,7 +254,7 @@ export const TopBar: React.FC<Props> = ({
             <Cpu className="w-2.5 h-2.5" />
             <span>
               {isLmStudioAuthRequired
-                ? 'LM Studio (Auth)'
+                ? (locale === 'ar' ? 'LM Studio (مطلوب توثيق)' : 'LM Studio (Auth)')
                 : isLocalAiOnline
                 ? t('localAiOn')
                 : t('localAiOff')}
@@ -404,7 +405,7 @@ export const TopBar: React.FC<Props> = ({
           title={t('seriesBibleTitle')}
         >
           <BookOpen className="w-3.5 h-3.5 text-indigo-400" />
-          <span className="hidden lg:inline">{t('seriesBibleBtn')}</span>
+          <span className="hidden xl:inline">{t('seriesBibleBtn')}</span>
           {currentProjectSeriesBibleId && (
             <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-semibold">
               {t('seriesBibleBoundBadge')}
@@ -419,7 +420,7 @@ export const TopBar: React.FC<Props> = ({
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border hover:border-brand-primary/50 text-slate-200 font-medium text-xs transition-colors"
         >
           <Layers className="w-3.5 h-3.5 text-brand-primary" />
-          <span className="hidden sm:inline">{t('batchQueue')}</span>
+          <span className="hidden xl:inline">{t('batchQueue')}</span>
         </button>
 
         {/* Export / Mux Primary CTA */}

@@ -5,6 +5,7 @@ import { api } from '../../services/api';
 import { SubtitleCue } from '../../core/types';
 import { SubtitleOverlayMode } from '../../store/playerStore';
 import { useI18nStore } from '../../store/i18nStore';
+import { useProjectStore } from '../../store/projectStore';
 import { isSourceDefaultFont } from '../../core/arabicFonts';
 import {
   AssQuickTemplate,
@@ -36,6 +37,7 @@ interface AssCanvasOverlayProps {
 }
 
 const DEBOUNCE_MS = 180;
+const TRANSLATING_THROTTLE_MS = 2000;
 const AN_GRID_ROWS = [
   [7, 8, 9],
   [4, 5, 6],
@@ -97,7 +99,13 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
   const instanceRef = useRef<JASSUB | null>(null);
   const lastAssRef = useRef<string>('');
   const readyRef = useRef<boolean>(false);
+  const updateInFlightRef = useRef<boolean>(false);
+  const pendingTrackUpdateRef = useRef<boolean>(false);
+  const lastTrackPushRef = useRef<number>(0);
+  const scheduledTimerRef = useRef<number | null>(null);
+  const wasTranslatingRef = useRef<boolean>(false);
 
+  const isTranslating = useProjectStore((s) => s.activeJob?.status === 'running');
   const locale = useI18nStore((s) => s.locale);
   const t = useI18nStore((s) => s.t);
 
@@ -131,12 +139,78 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
   const effectiveFont = isSourceDefaultFont(arabicFont) ? 'Cairo' : arabicFont;
   const apiMode = toApiPreviewMode(overlayMode);
 
+  const latestParamsRef = useRef({
+    projectId,
+    apiMode,
+    effectiveFont,
+    exportFontSize,
+    enabled,
+    overlayMode,
+  });
+  latestParamsRef.current = {
+    projectId,
+    apiMode,
+    effectiveFont,
+    exportFontSize,
+    enabled,
+    overlayMode,
+  };
+
+  const runTrackUpdate = useCallback(async () => {
+    const p = latestParamsRef.current;
+    if (!p.enabled || !p.projectId || p.overlayMode === 'off') return;
+    const inst = instanceRef.current;
+    if (!inst || !readyRef.current) return;
+
+    if (updateInFlightRef.current) {
+      pendingTrackUpdateRef.current = true;
+      return;
+    }
+
+    updateInFlightRef.current = true;
+    lastTrackPushRef.current = Date.now();
+    try {
+      const preview = await api.getLiveAssPreview(p.projectId, p.apiMode, p.effectiveFont, p.exportFontSize);
+      if (!instanceRef.current || !readyRef.current || !latestParamsRef.current.enabled) return;
+      if (preview.ass_content === lastAssRef.current) return;
+      lastAssRef.current = preview.ass_content;
+      await instanceRef.current.renderer.setTrack(preview.ass_content);
+    } catch (err) {
+      // Non-fatal transient preview fetch/setTrack error; keep last good frame rendered
+      console.warn('[AssCanvasOverlay] setTrack/preview update failed:', err);
+    } finally {
+      updateInFlightRef.current = false;
+      if (pendingTrackUpdateRef.current) {
+        pendingTrackUpdateRef.current = false;
+        void runTrackUpdate();
+      }
+    }
+  }, []);
+
   // Lifecycle: create JASSUB worker once per (video element, projectId, enabled) and destroy cleanly on exit
   useEffect(() => {
+    const destroyActiveInstance = (fallbackInstance?: JASSUB | null) => {
+      readyRef.current = false;
+      updateInFlightRef.current = false;
+      pendingTrackUpdateRef.current = false;
+      if (scheduledTimerRef.current !== null) {
+        window.clearTimeout(scheduledTimerRef.current);
+        scheduledTimerRef.current = null;
+      }
+      onReadyChange(false);
+      const toDestroy = instanceRef.current || fallbackInstance || null;
+      instanceRef.current = null;
+      lastAssRef.current = '';
+      if (toDestroy) {
+        toDestroy.destroy().catch((err) => {
+          console.warn('[AssCanvasOverlay] cleanup destroy failed:', err);
+        });
+      }
+    };
+
     const videoEl = videoRef.current;
     if (!enabled || !projectId || overlayMode === 'off' || !videoEl) {
-      readyRef.current = false;
-      onReadyChange(false);
+      destroyActiveInstance();
       return;
     }
 
@@ -176,19 +250,24 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
         await inst.ready;
 
         if (cancelled) {
-          await inst.destroy().catch(() => {});
+          await inst.destroy().catch((err) => {
+            console.warn('[AssCanvasOverlay] destroy after cancel failed:', err);
+          });
           return;
         }
 
         instanceRef.current = inst;
         readyRef.current = true;
         onReadyChange(true);
-        await inst.resize(true).catch(() => {});
+        await inst.resize(true).catch((err) => {
+          console.warn('[AssCanvasOverlay] initial resize failed:', err);
+        });
       } catch (err) {
         if (cancelled) return;
         readyRef.current = false;
         onReadyChange(false);
         const msg = err instanceof Error ? err.message : String(err);
+        console.warn('[AssCanvasOverlay] JASSUB init failed:', msg);
         onFallback(msg);
       }
     };
@@ -198,44 +277,64 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
     return () => {
       cancelled = true;
       readyRef.current = false;
+      updateInFlightRef.current = false;
+      pendingTrackUpdateRef.current = false;
+      if (scheduledTimerRef.current !== null) {
+        window.clearTimeout(scheduledTimerRef.current);
+        scheduledTimerRef.current = null;
+      }
       onReadyChange(false);
       const toDestroy = instanceRef.current || created;
       instanceRef.current = null;
       lastAssRef.current = '';
       if (toDestroy) {
-        toDestroy.destroy().catch(() => {});
+        toDestroy.destroy().catch((err) => {
+          console.warn('[AssCanvasOverlay] cleanup destroy failed:', err);
+        });
       }
     };
     // Re-instantiate ONLY when videoRef, projectId, or enabled changes (not on cue edits!)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, projectId, videoRef]);
 
-  // Debounced live subtitle track update via setTrack() on existing worker instance
+  // Debounced (180ms) or throttled (2000ms while translating) live subtitle track update via setTrack()
   useEffect(() => {
     if (!enabled || !projectId || overlayMode === 'off') return;
     if (!instanceRef.current || !readyRef.current) return;
 
-    let aborted = false;
-    const timer = window.setTimeout(async () => {
-      const inst = instanceRef.current;
-      if (!inst || !readyRef.current || aborted) return;
-      try {
-        const preview = await api.getLiveAssPreview(projectId, apiMode, effectiveFont, exportFontSize);
-        if (aborted || !instanceRef.current) return;
-        if (preview.ass_content === lastAssRef.current) return;
-        lastAssRef.current = preview.ass_content;
-        await inst.renderer.setTrack(preview.ass_content);
-        await inst.resize(true).catch(() => {});
-      } catch {
-        // Non-fatal transient preview fetch error; keep last good frame rendered
-      }
-    }, DEBOUNCE_MS);
+    if (isTranslating) {
+      if (scheduledTimerRef.current !== null) return;
+      const elapsed = Date.now() - lastTrackPushRef.current;
+      const delay = Math.max(0, TRANSLATING_THROTTLE_MS - elapsed);
+      scheduledTimerRef.current = window.setTimeout(() => {
+        scheduledTimerRef.current = null;
+        void runTrackUpdate();
+      }, delay);
+      return;
+    }
 
-    return () => {
-      aborted = true;
-      window.clearTimeout(timer);
-    };
-  }, [enabled, projectId, apiMode, effectiveFont, exportFontSize, cuesSignature, overlayMode]);
+    if (scheduledTimerRef.current !== null) {
+      window.clearTimeout(scheduledTimerRef.current);
+      scheduledTimerRef.current = null;
+    }
+    scheduledTimerRef.current = window.setTimeout(() => {
+      scheduledTimerRef.current = null;
+      void runTrackUpdate();
+    }, DEBOUNCE_MS);
+  }, [enabled, projectId, apiMode, effectiveFont, exportFontSize, cuesSignature, overlayMode, isTranslating, runTrackUpdate]);
+
+  // Trailing refresh when translation transitions from running -> idle so the final batch always renders
+  useEffect(() => {
+    const wasTranslating = wasTranslatingRef.current;
+    wasTranslatingRef.current = isTranslating;
+    if (wasTranslating && !isTranslating) {
+      if (scheduledTimerRef.current !== null) {
+        window.clearTimeout(scheduledTimerRef.current);
+        scheduledTimerRef.current = null;
+      }
+      void runTrackUpdate();
+    }
+  }, [isTranslating, runTrackUpdate]);
 
   // Recompute rendered video rect on resize & loadedmetadata when visual edit mode is active
   useEffect(() => {

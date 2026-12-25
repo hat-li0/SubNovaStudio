@@ -46,21 +46,21 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
   const commands = [
     {
       id: 'play_pause',
-      title: isPlaying ? 'Pause Video Playback' : 'Play Video Playback',
+      title: isPlaying ? t('cmdPauseVideo') : t('cmdPlayVideo'),
       shortcut: 'Space',
       icon: Play,
       action: () => setIsPlaying(!isPlaying),
     },
     {
       id: 'add_cue',
-      title: 'Add New Subtitle Cue',
+      title: t('cmdAddCue'),
       shortcut: 'Ctrl+N',
       icon: Plus,
       action: () => addCue(activeCueId || undefined),
     },
     {
       id: 'split_cue',
-      title: 'Split Active Cue at Playhead Time',
+      title: t('cmdSplitCue'),
       shortcut: 'Ctrl+\\',
       icon: Scissors,
       action: () => {
@@ -69,21 +69,21 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
     },
     {
       id: 'merge_cues',
-      title: 'Merge Selected Adjacent Cues',
+      title: t('cmdMergeCues'),
       shortcut: 'Ctrl+M',
       icon: Merge,
       action: () => mergeAdjacentCues(),
     },
     {
       id: 'delete_cues',
-      title: 'Delete Selected Subtitle Cues',
+      title: t('cmdDeleteCues'),
       shortcut: 'Del',
       icon: Trash2,
       action: () => deleteSelectedCues(),
     },
     {
       id: 'export',
-      title: 'Export Subtitles or Video Mux',
+      title: t('cmdExportSubOrMux'),
       shortcut: 'Ctrl+E',
       icon: Download,
       action: () => onOpenExportModal(),
@@ -110,7 +110,7 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
     },
     {
       id: 'undo',
-      title: 'Undo Last Action',
+      title: t('cmdUndo'),
       shortcut: 'Ctrl+Z',
       icon: Undo2,
       action: () => {
@@ -123,7 +123,7 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
     },
     {
       id: 'redo',
-      title: 'Redo Action',
+      title: t('cmdRedo'),
       shortcut: 'Ctrl+Y',
       icon: Redo2,
       action: () => {
@@ -208,10 +208,10 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
               setSelectedIndex(0);
             }}
             onKeyDown={handleInputKeyDown}
-            placeholder="Type a command or action..."
+            placeholder={t('cmdPalettePlaceholder')}
             className="flex-1 bg-transparent text-sm text-slate-100 placeholder-slate-500 outline-none"
           />
-          <kbd className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-[10px] font-mono text-slate-400">
+          <kbd className="ltr-isolated px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-[10px] font-mono text-slate-400">
             ESC
           </kbd>
         </div>
@@ -219,7 +219,7 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
         {/* Results List */}
         <div className="max-h-80 overflow-y-auto p-2 flex flex-col gap-1">
           {filtered.length === 0 ? (
-            <div className="text-center py-6 text-slate-500 text-xs">No matching commands</div>
+            <div className="text-center py-6 text-slate-500 text-xs">{t('cmdPaletteNoMatches')}</div>
           ) : (
             filtered.map((cmd, idx) => {
               const Icon = cmd.icon;
@@ -241,7 +241,7 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
                   </div>
                   {cmd.shortcut && (
                     <kbd
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                      className={`ltr-isolated px-1.5 py-0.5 rounded text-[10px] font-mono ${
                         isSelected ? 'bg-indigo-700 text-white' : 'bg-obsidian-hover text-slate-400'
                       }`}
                     >

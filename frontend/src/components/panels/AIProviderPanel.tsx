@@ -1,4 +1,4 @@
-import React, { Suspense, useState, useEffect, useMemo } from 'react';
+import React, { Suspense, useState, useEffect, useMemo, useRef } from 'react';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useProjectStore } from '../../store/projectStore';
 import { useToastStore } from '../../store/toastStore';
@@ -43,7 +43,7 @@ export const AIProviderPanel: React.FC = () => {
   const [isFontBrowserOpen, setIsFontBrowserOpen] = useState(false);
   const setStylePreset = useSettingsStore((s) => s.setStylePreset);
   const setCustomSystemPrompt = useSettingsStore((s) => s.setCustomSystemPrompt);
-  const isLocalProvider = ['ollama', 'lmstudio', 'llamacpp', 'vllm'].includes(config.provider);
+  const isLocalProvider = ['ollama', 'lmstudio', 'llamacpp', 'vllm', 'embedded'].includes(config.provider);
   const setCustomInstruction = useSettingsStore((s) => s.setCustomInstruction);
   const setSkipSongs = useSettingsStore((s) => s.setSkipSongs);
   const setSkipSigns = useSettingsStore((s) => s.setSkipSigns);
@@ -82,8 +82,10 @@ export const AIProviderPanel: React.FC = () => {
   } | null>(null);
 
   const [isEstimating, setIsEstimating] = useState(false);
+  const requestSeqRef = useRef(0);
 
   const refreshModels = async (showErrorToast = false) => {
+    const seq = ++requestSeqRef.current;
     setIsLoadingModels(true);
     const taskId = showErrorToast ? createTaskId('models') : null;
     if (taskId) {
@@ -99,6 +101,7 @@ export const AIProviderPanel: React.FC = () => {
     }
     try {
       const res = await api.getModels(config.provider, config.endpoint_url, config.api_key);
+      if (seq !== requestSeqRef.current) return;
       if (res.models && res.models.length > 0) {
         setAvailableModels(res.models);
         setAvailableModelDetails(res.model_details || []);
@@ -116,6 +119,7 @@ export const AIProviderPanel: React.FC = () => {
         }
       }
     } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
       setAvailableModels([]);
       setAvailableModelDetails([]);
       if (taskId) useTaskStore.getState().failTask(taskId, formatUserError(err));
@@ -123,7 +127,9 @@ export const AIProviderPanel: React.FC = () => {
         useToastStore.getState().addToast('warning', formatUserError(err));
       }
     } finally {
-      setIsLoadingModels(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoadingModels(false);
+      }
     }
   };
 
@@ -302,7 +308,7 @@ export const AIProviderPanel: React.FC = () => {
 
       {/* Style Preset */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">Localization Style Preset</label>
+        <label className="text-[11px] text-slate-400 mb-1 block">{locale === 'ar' ? 'نمط وأسلوب الترجمة' : 'Localization Style Preset'}</label>
         <select
           value={config.style_preset}
           onChange={(e) => setStylePreset(e.target.value as any)}
@@ -504,7 +510,7 @@ export const AIProviderPanel: React.FC = () => {
         <div className="grid grid-cols-3 gap-2">
           <div>
             <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
-              <span>Batch</span>
+              <span>{locale === 'ar' ? 'حجم الدفعة' : 'Batch'}</span>
               <span className="font-mono text-brand-primary ltr-isolated">{config.batch_size}</span>
             </div>
             <input
@@ -520,7 +526,7 @@ export const AIProviderPanel: React.FC = () => {
           </div>
           <div>
             <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
-              <span>Workers</span>
+              <span>{locale === 'ar' ? 'المهام المتوازية' : 'Workers'}</span>
               <span className="font-mono text-signal-cyan ltr-isolated">{config.concurrency}</span>
             </div>
             <input
@@ -534,7 +540,7 @@ export const AIProviderPanel: React.FC = () => {
           </div>
           <div>
             <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
-              <span>Temp</span>
+              <span>{locale === 'ar' ? 'الحرارة' : 'Temp'}</span>
               <span className="font-mono text-brand-primary ltr-isolated">{config.temperature}</span>
             </div>
             <input
@@ -573,7 +579,7 @@ export const AIProviderPanel: React.FC = () => {
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
-                  <span>Penalty</span>
+                  <span>{locale === 'ar' ? 'منع التكرار' : 'Penalty'}</span>
                   <span className="font-mono text-indigo-400">{config.repeat_penalty ?? 1.18}</span>
                 </div>
                 <input
@@ -588,7 +594,7 @@ export const AIProviderPanel: React.FC = () => {
               </div>
               <div>
                 <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
-                  <span>Top-P</span>
+                  <span>{locale === 'ar' ? 'تنوع Top-P' : 'Top-P'}</span>
                   <span className="font-mono text-indigo-400">{config.top_p ?? 0.85}</span>
                 </div>
                 <input
@@ -603,7 +609,7 @@ export const AIProviderPanel: React.FC = () => {
               </div>
               <div>
                 <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
-                  <span>Min-P</span>
+                  <span>{locale === 'ar' ? 'حد Min-P' : 'Min-P'}</span>
                   <span className="font-mono text-indigo-400">{config.min_p ?? 0.05}</span>
                 </div>
                 <input
@@ -692,7 +698,7 @@ export const AIProviderPanel: React.FC = () => {
                   onChange={(e) => setLocalNumCtx(e.target.value === 'auto' ? null : parseInt(e.target.value))}
                   className="w-full bg-obsidian-hover border border-obsidian-border rounded px-1.5 py-1 text-[10px] font-mono text-slate-200 outline-none"
                 >
-                  <option value="auto">Auto (2048 / 4096)</option>
+                  <option value="auto">{locale === 'ar' ? 'تلقائي (2048 / 4096)' : 'Auto (2048 / 4096)'}</option>
                   <option value="2048">{t('aiNumCtx2048')}</option>
                   <option value="4096">{t('aiNumCtx4096')}</option>
                   <option value="8192">{t('aiNumCtx8192')}</option>
@@ -810,7 +816,7 @@ export const AIProviderPanel: React.FC = () => {
 
       {/* Custom Batch Instruction */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">Custom Batch Instruction (Optional)</label>
+        <label className="text-[11px] text-slate-400 mb-1 block">{locale === 'ar' ? 'تعليمات مخصصة للدفعة (اختياري)' : 'Custom Batch Instruction (Optional)'}</label>
         <input
           type="text"
           value={config.custom_instruction || ''}
@@ -825,26 +831,26 @@ export const AIProviderPanel: React.FC = () => {
         <div className="flex items-center justify-between">
           <span className="font-semibold text-slate-300 flex items-center gap-1">
             <Calculator className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Cost & Token Estimator</span>
+            <span>{locale === 'ar' ? 'تقدير التوكن والتكلفة' : 'Cost & Token Estimator'}</span>
           </span>
           <button
             onClick={handleEstimate}
             disabled={isEstimating || !currentProject}
             className="text-[10px] px-2 py-0.5 rounded bg-obsidian-hover hover:bg-slate-800 text-indigo-300 transition-colors"
           >
-            {isEstimating ? 'Estimating...' : 'Calculate'}
+            {isEstimating ? (locale === 'ar' ? 'جارٍ الحساب...' : 'Estimating...') : (locale === 'ar' ? 'احسب' : 'Calculate')}
           </button>
         </div>
         {estimate && (
           <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1 border-t border-obsidian-border">
             <div>
-              <span className="text-slate-500">Tokens:</span>{' '}
+              <span className="text-slate-500">{locale === 'ar' ? 'التوكن:' : 'Tokens:'}</span>{' '}
               <span className="font-mono text-slate-200">{estimate.total_tokens.toLocaleString()}</span>
             </div>
             <div>
-              <span className="text-slate-500">Cost:</span>{' '}
+              <span className="text-slate-500">{locale === 'ar' ? 'التكلفة:' : 'Cost:'}</span>{' '}
               <span className="font-mono text-emerald-400 font-semibold">
-                {estimate.is_free ? '$0.00 (Local)' : `$${estimate.estimated_cost_usd}`}
+                {estimate.is_free ? (locale === 'ar' ? '$0.00 (محلي)' : '$0.00 (Local)') : `$${estimate.estimated_cost_usd}`}
               </span>
             </div>
           </div>
@@ -931,7 +937,7 @@ export const AIProviderPanel: React.FC = () => {
             className="w-full py-2 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-indigo-300 font-medium flex items-center justify-center gap-2 transition-colors text-xs"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Re-translate Selected ({selectedCueIds.length} Cues)</span>
+            <span>{locale === 'ar' ? `إعادة ترجمة المحدد (${selectedCueIds.length} أسطر)` : `Re-translate Selected (${selectedCueIds.length} Cues)`}</span>
           </button>
         )}
 

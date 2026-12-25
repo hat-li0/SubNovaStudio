@@ -8,11 +8,12 @@ members = [
     "crates/subnova-ai",
     "crates/subnova-research",
     "crates/subnova-server",
+    "crates/subnova-local-ai",
     "src-tauri",
 ]
 
 [workspace.package]
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 authors = ["SubNova Studio"]
 license = "GPL-3.0-or-later"
@@ -64,6 +65,20 @@ windows-sys = { version = "0.59", features = [
 ] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 allsorts = "0.15"
+sysinfo = "0.33"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+libloading = "0.9.1"
+sevenz-rust2 = "0.30"
 
 [profile.release]
 lto = true

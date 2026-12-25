@@ -67,8 +67,19 @@ pub struct ModelListResult {
     pub auth_required: Option<bool>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LlmUsageMetrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_per_second: Option<f64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct LlmChatResult {
     pub content: String,
     pub finish_reason: Option<String>,
+    pub usage: Option<LlmUsageMetrics>,
 }

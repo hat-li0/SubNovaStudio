@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { MediaTrack } from '../../core/types';
 import { useProjectStore } from '../../store/projectStore';
+import { useI18nStore } from '../../store/i18nStore';
 import { runTrackExtractionTask } from '../../services/mediaTasks';
 import { Layers, Film, Check, Loader2, Music, X, AlertCircle } from 'lucide-react';
 
@@ -18,6 +19,8 @@ const isBitmapCodec = (codec: string) => {
 
 export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPath, tracks }) => {
   const { currentProject } = useProjectStore();
+  const t = useI18nStore((s) => s.t);
+  const locale = useI18nStore((s) => s.locale);
 
   const [selectedTrackIndex, setSelectedTrackIndex] = useState<number | null>(null);
   const [isExtracting] = useState(false);
@@ -55,7 +58,11 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
     if (selectedTrackIndex === null || !currentProject) return;
     const selectedTrack = subtitleTracks.find((t) => t.index === selectedTrackIndex);
     if (selectedTrack && (selectedTrack.is_bitmap || isBitmapCodec(selectedTrack.codec_name))) {
-      setErrorMessage('Bitmap subtitle streams (PGS/VobSub) cannot be extracted as text. Please select a text track.');
+      setErrorMessage(
+        locale === 'ar'
+          ? 'مسارات الترجمة المصوّرة (PGS/VobSub) لا يمكن استخراجها كنص. يرجى اختيار مسار نصي.'
+          : 'Bitmap subtitle streams (PGS/VobSub) cannot be extracted as text. Please select a text track.'
+      );
       return;
     }
 
@@ -77,7 +84,7 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
         <div className="flex items-center justify-between px-5 py-4 border-b border-obsidian-border bg-obsidian-hover/50">
           <div className="flex items-center gap-2 text-slate-100 font-semibold">
             <Layers className="w-5 h-5 text-indigo-400" />
-            <span>Embedded Subtitle Track Inspector (Zero-OCR)</span>
+            <span>{t('trackInspectorTitle')}</span>
           </div>
           <button onClick={onClose} className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800">
             <X className="w-4 h-4" />
@@ -103,14 +110,18 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
           </div>
 
           <p className="text-xs text-slate-400">
-            Select an embedded subtitle stream detected by ffprobe to import directly into SubNova AST in milliseconds.
+            {locale === 'ar'
+              ? 'اختر مسار ترجمة مدمجاً اكتشفه ffprobe لاستيراده مباشرة إلى SubNova AST خلال أجزاء من الثانية.'
+              : 'Select an embedded subtitle stream detected by ffprobe to import directly into SubNova AST in milliseconds.'}
           </p>
 
           {/* Subtitle Tracks List */}
           <div className="flex flex-col gap-2 max-h-60 overflow-y-auto">
             {subtitleTracks.length === 0 ? (
               <div className="text-center py-6 text-slate-500 text-xs">
-                No embedded text subtitle tracks found in this container.
+                {locale === 'ar'
+                  ? 'لم يتم العثور على مسارات ترجمة نصية مدمجة داخل هذا الملف.'
+                  : 'No embedded text subtitle tracks found in this container.'}
               </div>
             ) : (
               subtitleTracks.map((track) => {
@@ -147,19 +158,25 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
                       <div className="flex flex-col">
                         <div className="flex items-center gap-2">
                           <span className="font-semibold text-xs text-slate-200">
-                            Track #{track.index}: {track.title || 'Subtitle Stream'}
+                            {locale === 'ar'
+                              ? `المسار #${track.index}: ${track.title || 'مسار ترجمة'}`
+                              : `Track #${track.index}: ${track.title || 'Subtitle Stream'}`}
                           </span>
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-obsidian-hover text-indigo-300 font-mono uppercase">
                             {track.language || 'und'}
                           </span>
                           {isBitmap && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-950/80 text-rose-300 border border-rose-800/40 font-mono">
-                              [Bitmap: Requires OCR - Not Supported]
+                              {locale === 'ar'
+                                ? '[مصوّر: يتطلب OCR - غير مدعوم]'
+                                : '[Bitmap: Requires OCR - Not Supported]'}
                             </span>
                           )}
                         </div>
                         <span className="text-[11px] text-slate-500 font-mono">
-                          Codec: {track.codec_name} {track.is_default && '• Default'} {track.is_forced && '• Forced'}
+                          {locale === 'ar' ? 'الترميز:' : 'Codec:'} {track.codec_name}{' '}
+                          {track.is_default && (locale === 'ar' ? '• افتراضي' : '• Default')}{' '}
+                          {track.is_forced && (locale === 'ar' ? '• إجباري' : '• Forced')}
                         </span>
                       </div>
                     </div>
@@ -178,7 +195,11 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
               className="rounded border-obsidian-border bg-obsidian-hover text-indigo-500 focus:ring-0"
             />
             <Music className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Also extract audio stream for interactive WaveSurfer waveform timeline</span>
+            <span>
+              {locale === 'ar'
+                ? 'استخراج المسار الصوتي أيضاً لعرض الموجة الصوتية التفاعلية عبر WaveSurfer'
+                : 'Also extract audio stream for interactive WaveSurfer waveform timeline'}
+            </span>
           </label>
         </div>
 
@@ -188,7 +209,7 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
             onClick={onClose}
             className="px-3 py-1.5 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-xs transition-colors"
           >
-            Cancel
+            {t('confirmCancel')}
           </button>
           <button
             onClick={handleExtract}
@@ -196,7 +217,15 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
             className="px-4 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-medium flex items-center gap-1.5 text-xs transition-colors shadow-sm"
           >
             {isExtracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-            <span>{isExtracting ? 'Extracting via FFmpeg...' : 'Extract Track into Project'}</span>
+            <span>
+              {isExtracting
+                ? locale === 'ar'
+                  ? 'جارٍ الاستخراج عبر FFmpeg...'
+                  : 'Extracting via FFmpeg...'
+                : locale === 'ar'
+                ? 'استخراج المسار إلى المشروع'
+                : 'Extract Track into Project'}
+            </span>
           </button>
         </div>
       </div>

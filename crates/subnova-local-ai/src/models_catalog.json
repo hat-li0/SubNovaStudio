@@ -1,0 +1,208 @@
+{
+  "version": "2026.12.24",
+  "engines": [
+    {
+      "backend": "vulkan",
+      "tag": "b13702",
+      "exe_name": "llama-server.exe",
+      "archives": [
+        {
+          "filename": "llama-b13702-bin-win-vulkan-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13702/llama-b13702-bin-win-vulkan-x64.zip",
+          "size_bytes": 31191653,
+          "sha256": "72be151f754b5e830e946413c37798925c815341a566a3f306ecc0cec10325ba"
+        }
+      ]
+    },
+    {
+      "backend": "cuda",
+      "tag": "b13702",
+      "exe_name": "llama-server.exe",
+      "archives": [
+        {
+          "filename": "llama-b13702-bin-win-cuda-12.4-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13702/llama-b13702-bin-win-cuda-12.4-x64.zip",
+          "size_bytes": 392403036,
+          "sha256": "36f072d90004556afa0ef7382ed87697e48bbb8c9b26f18ad5a6ff6bedb2a2d0"
+        },
+        {
+          "filename": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13702/cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "size_bytes": 391443627,
+          "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+        }
+      ]
+    },
+    {
+      "backend": "cpu_avx2",
+      "tag": "b13702",
+      "exe_name": "llama-server.exe",
+      "archives": [
+        {
+          "filename": "llama-b13702-bin-win-cpu-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13702/llama-b13702-bin-win-cpu-x64.zip",
+          "size_bytes": 27791800,
+          "sha256": "538614a5b60bf6d79094af45a715b248b44ea0cea9253f71d700e2d94bf820d3"
+        }
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "qwen3.5-4b-q4km",
+      "display_name": "Qwen 3.5 4B (Q4_K_M)",
+      "repo_id": "unsloth/Qwen3.5-4B-GGUF",
+      "filename": "Qwen3.5-4B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
+      "size_bytes": 2740937888,
+      "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+      "tier": "tier1_compact",
+      "is_primary_for_tier": true,
+      "min_usable_mb": 3200,
+      "total_layers": 36,
+      "active_weight_gb": 2.55,
+      "estimated_tok_s_hint": "~35–60 tok/s",
+      "quality_badge": "medium",
+      "quality_label_ar": "جودة متوسطة",
+      "quality_label_en": "Medium Quality",
+      "verdict_ar": "سريع وخفيف ومناسب للترجمة اليومية على الأجهزة ذات الذاكرة المحدودة، لكنه أضعف في النكات والتعابير الثقافية الدقيقة.",
+      "verdict_en": "Fast and lightweight for everyday translation on low-VRAM systems, though weaker on humor and subtle cultural idioms.",
+      "upgrade_hint_ar": "لترجمة أكثر دقة وطبيعية، جرّب الترقية إلى نموذج متوازن عند توفر ذاكرة كافية أو استخدم نموذجاً سحابياً.",
+      "upgrade_hint_en": "For more accurate and natural subtitles, upgrade to a balanced model when enough memory is available or use a cloud provider.",
+      "extra_args": [
+        "--chat-template-kwargs",
+        "{\"enable_thinking\":false}"
+      ]
+    },
+    {
+      "id": "gemma-4-e4b-it-q4km",
+      "display_name": "Gemma 4 E4B (Q4_K_M)",
+      "repo_id": "unsloth/gemma-4-E4B-it-GGUF",
+      "filename": "gemma-4-E4B-it-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf",
+      "size_bytes": 4977171584,
+      "sha256": "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
+      "tier": "tier1_compact",
+      "is_primary_for_tier": false,
+      "min_usable_mb": 5200,
+      "total_layers": 42,
+      "active_weight_gb": 4.64,
+      "estimated_tok_s_hint": "~25–45 tok/s",
+      "quality_badge": "medium",
+      "quality_label_ar": "جودة متوسطة",
+      "quality_label_en": "Medium Quality",
+      "verdict_ar": "خيار بديل جيد في الفئة المدمجة بصياغة عربية سلسة، ويتطلب ذاكرة أعلى قليلاً من النموذج الأساسي.",
+      "verdict_en": "A solid compact alternative with smooth Arabic phrasing; requires slightly more memory than the primary model.",
+      "upgrade_hint_ar": "إذا كان جهازك يملك ذاكرة متاحة أعلى، انتقل إلى الفئة المتوازنة للحصول على جودة أفضل.",
+      "upgrade_hint_en": "If your system has more available memory, step up to the balanced tier for higher quality.",
+      "extra_args": [
+        "--chat-template-kwargs",
+        "{\"enable_thinking\":false}"
+      ]
+    },
+    {
+      "id": "gemma-4-12b-it-q4km",
+      "display_name": "Gemma 4 12B (Q4_K_M)",
+      "repo_id": "unsloth/gemma-4-12b-it-GGUF",
+      "filename": "gemma-4-12b-it-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/main/gemma-4-12b-it-Q4_K_M.gguf",
+      "size_bytes": 7121861440,
+      "sha256": "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42",
+      "tier": "tier2_balanced",
+      "is_primary_for_tier": true,
+      "min_usable_mb": 6800,
+      "total_layers": 48,
+      "active_weight_gb": 6.63,
+      "estimated_tok_s_hint": "~20–35 tok/s",
+      "quality_badge": "balanced_pro",
+      "quality_label_ar": "جودة متوازنة ممتازة",
+      "quality_label_en": "Balanced Pro",
+      "verdict_ar": "توازن قوي بين السرعة وجودة الصياغة العربية ومراعاة السياق، ومناسب لمعظم الحلقات والأفلام.",
+      "verdict_en": "Strong balance of speed, Arabic phrasing quality, and context awareness. Fits most episodes and films.",
+      "upgrade_hint_ar": "لأعلى جودة محلية ممكنة في الحوارات المعقدة، تتوفر نماذج الفئة الاحترافية للأجهزة القوية.",
+      "upgrade_hint_en": "For the highest local quality on complex dialogue, pro-tier models are available for high-memory systems.",
+      "extra_args": [
+        "--chat-template-kwargs",
+        "{\"enable_thinking\":false}"
+      ]
+    },
+    {
+      "id": "qwen3.5-9b-q4km",
+      "display_name": "Qwen 3.5 9B (Q4_K_M)",
+      "repo_id": "unsloth/Qwen3.5-9B-GGUF",
+      "filename": "Qwen3.5-9B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf",
+      "size_bytes": 5680522464,
+      "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+      "tier": "tier2_balanced",
+      "is_primary_for_tier": false,
+      "min_usable_mb": 6200,
+      "total_layers": 36,
+      "active_weight_gb": 5.29,
+      "estimated_tok_s_hint": "~25–45 tok/s",
+      "quality_badge": "balanced_pro",
+      "quality_label_ar": "جودة متوازنة ممتازة",
+      "quality_label_en": "Balanced Pro",
+      "verdict_ar": "بديل أسرع في الفئة المتوازنة باستهلاك ذاكرة أقل مع أداء ثابت في الترجمة الحوارية.",
+      "verdict_en": "A faster balanced-tier alternative with lower memory usage and steady performance on dialogue.",
+      "upgrade_hint_ar": "يمكنك تجربة النموذج الأكبر في نفس الفئة عند توفر ذاكرة إضافية للحصول على دقة أعلى في الفروق الدقيقة.",
+      "upgrade_hint_en": "Try the larger model in this tier when extra memory is available for finer nuance.",
+      "extra_args": [
+        "--chat-template-kwargs",
+        "{\"enable_thinking\":false}"
+      ]
+    },
+    {
+      "id": "gemma-4-26b-a4b-it-q4km",
+      "display_name": "Gemma 4 26B-A4B MoE (Q4_K_M)",
+      "repo_id": "unsloth/gemma-4-26B-A4B-it-GGUF",
+      "filename": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+      "size_bytes": 16947541728,
+      "sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+      "tier": "tier3_pro",
+      "is_primary_for_tier": true,
+      "min_usable_mb": 14500,
+      "total_layers": 48,
+      "active_weight_gb": 2.8,
+      "estimated_tok_s_hint": "~30–55 tok/s (MoE)",
+      "quality_badge": "top_local",
+      "quality_label_ar": "أعلى جودة محلية",
+      "quality_label_en": "Top Local",
+      "verdict_ar": "أفضل خيار محلي متاح بفضل بنية الخبراء المتعددة التي تجمع بين دقة عالية وسرعة ممتازة في الترجمة العربية.",
+      "verdict_en": "Top local choice thanks to its Mixture-of-Experts architecture combining high accuracy with fast Arabic translation.",
+      "upgrade_hint_ar": "أنت تستخدم أعلى فئة محلية حالياً؛ يمكنك التبديل للنموذج الكثيف عند الرغبة بمقارنة الأسلوب.",
+      "upgrade_hint_en": "You are already on the top local tier. Switch to the dense model if you want to compare style.",
+      "extra_args": [
+        "--chat-template-kwargs",
+        "{\"enable_thinking\":false}"
+      ]
+    },
+    {
+      "id": "qwen3.5-27b-q4km",
+      "display_name": "Qwen 3.5 27B (Q4_K_M)",
+      "repo_id": "unsloth/Qwen3.5-27B-GGUF",
+      "filename": "Qwen3.5-27B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-27B-GGUF/resolve/main/Qwen3.5-27B-Q4_K_M.gguf",
+      "size_bytes": 16740812704,
+      "sha256": "84b5f7f112156d63836a01a69dc3f11a6ba63b10a23b8ca7a7efaf52d5a2d806",
+      "tier": "tier3_pro",
+      "is_primary_for_tier": false,
+      "min_usable_mb": 14500,
+      "total_layers": 64,
+      "active_weight_gb": 15.59,
+      "estimated_tok_s_hint": "~12–24 tok/s",
+      "quality_badge": "top_local",
+      "quality_label_ar": "أعلى جودة محلية",
+      "quality_label_en": "Top Local",
+      "verdict_ar": "نموذج كثيف عالي الدقة في السياق والتعابير الصعبة، لكنه أبطأ من نموذج الخبراء المتعددة.",
+      "verdict_en": "High-accuracy dense model for context and difficult idioms, though slower than the MoE model.",
+      "upgrade_hint_ar": "إذا كانت الأولوية للسرعة مع جودة قريبة، اختر النموذج الأساسي في الفئة الاحترافية.",
+      "upgrade_hint_en": "If speed matters most with similar quality, pick the primary pro-tier model.",
+      "extra_args": [
+        "--chat-template-kwargs",
+        "{\"enable_thinking\":false}"
+      ]
+    }
+  ]
+}

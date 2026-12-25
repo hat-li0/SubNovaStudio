@@ -7,9 +7,22 @@ src-tauri/gen/schemas/
 # Release artifacts
 release-artifacts/
 
-# Agent workspace artifacts
+# Agent workspace artifacts & AI scratch files
 .agent/
+.agents/
+.antigravity/
+.gemini/
+.claude/
+.cursor/
 graphify-out/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+HANDOFF*.md
+PLAN*.md
+AUDIT*.md
+TODO*.md
+*_report.md
 
 # Frontend dependencies & build outputs
 frontend/node_modules/
@@ -30,25 +43,33 @@ frontend/.vite/
 *.jks
 *.keystore
 
-# Local runtime, logs & SQLite/DB files
+# Local runtime, logs, partial downloads & SQLite/DB files
 *.sqlite
+*.sqlite*
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite3*
 *.db
 *.db-wal
 *.db-shm
+*.wal
+*.shm
+*.part
 *.log
 crash.log
 data/
 
-# Local media & temporary dumps
+# Local media, runtimes, models & temporary dumps
 *.mp4
 *.mkv
 *.avi
 *.mov
 *.wav
 *.mp3
+*.gguf
+*.dll
+*.exe
+*.7z
 tmp/
 temp/
 
@@ -56,10 +77,7 @@ temp/
 .DS_Store
 Thumbs.db
 desktop.ini
-.vscode/*.log
-.vscode/settings.json
-.claude/
-.cursor/
+.vscode/
 *.local.*
 coverage/
 *.bak

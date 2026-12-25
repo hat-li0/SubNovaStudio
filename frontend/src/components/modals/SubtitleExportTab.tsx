@@ -285,7 +285,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
     <div className="flex flex-col gap-4">
       {/* Format Selection */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">Output Subtitle Format</label>
+        <label className="text-[11px] text-slate-400 mb-1 block">{t('exportSubFormatLabel')}</label>
         <div className="grid grid-cols-4 gap-2">
           {['srt', 'ass', 'vtt', 'sub'].map((fmt) => (
             <button
@@ -308,12 +308,12 @@ export const SubtitleExportTab: React.FC<Props> = ({
 
       {/* Dialogue Content Mode */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">Dialogue Content Mode</label>
+        <label className="text-[11px] text-slate-400 mb-1 block">{t('exportDialogueModeLabel')}</label>
         <div className="grid grid-cols-3 gap-2">
           {[
-            { id: 'translated', label: 'Translated (Arabic)' },
-            { id: 'source', label: 'Source (English)' },
-            { id: 'bilingual', label: 'Bilingual (Dual-Sub)' },
+            { id: 'translated', label: t('exportModeTranslated') },
+            { id: 'source', label: t('exportModeSource') },
+            { id: 'bilingual', label: t('exportModeBilingual') },
           ].map((m) => (
             <button
               key={m.id}
@@ -406,20 +406,20 @@ export const SubtitleExportTab: React.FC<Props> = ({
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold text-indigo-300">{t('exportSyncedWithPlayer')}</span>
                 <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-slate-300">
-                  Size {sandboxStyle.exportFontSize}
+                  {t('exportBadgeSize')} {sandboxStyle.exportFontSize}
                 </span>
                 <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-slate-300">
-                  Outline {sandboxStyle.outlineWidth}
+                  {t('exportBadgeOutline')} {sandboxStyle.outlineWidth}
                 </span>
                 <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-slate-300">
-                  Shadow {sandboxStyle.shadowDepth}
+                  {t('exportBadgeShadow')} {sandboxStyle.shadowDepth}
                 </span>
                 <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-slate-300">
-                  MarginV {sandboxStyle.marginV}
+                  {t('exportBadgeMarginV')} {sandboxStyle.marginV}
                 </span>
                 {sandboxStyle.opaqueBox && (
                   <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-slate-300">
-                    Box
+                    {t('exportBadgeBox')}
                   </span>
                 )}
               </div>
@@ -519,14 +519,19 @@ export const SubtitleExportTab: React.FC<Props> = ({
         <div className="p-2.5 rounded bg-emerald-950/60 border border-emerald-800/40 text-emerald-300 text-[11px] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 truncate">
             <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="truncate">Saved to: {subSuccessPath}</span>
+            <span className="truncate">
+              {t('exportSavedToPrefix')}{' '}
+              <span dir="ltr" className="ltr-isolated">
+                {subSuccessPath}
+              </span>
+            </span>
           </div>
           <button
             onClick={() => handleOpenFolder(subSuccessPath)}
             className="px-2 py-0.5 rounded bg-emerald-900/80 hover:bg-emerald-800 text-white text-[10px] shrink-0 flex items-center gap-1"
           >
             <ExternalLink className="w-3 h-3" />
-            <span>Open Folder</span>
+            <span>{t('exportOpenFolderBtn')}</span>
           </button>
         </div>
       )}

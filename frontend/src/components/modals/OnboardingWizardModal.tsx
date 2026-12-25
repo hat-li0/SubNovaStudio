@@ -1,16 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Cpu,
+  Gauge,
   Globe,
   HardDrive,
   Info,
   Key,
   Loader2,
+  Play,
   Server,
   Sparkles,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import {
@@ -20,6 +24,22 @@ import {
   SystemHealth,
   TranslationConfig,
 } from '../../core/types';
+import type {
+  CatalogModel,
+  DownloadProgressEvent,
+  EngineStatusEvent,
+  HardwareCapabilities,
+  ModelRecommendation,
+} from '../../core/localAiTypes';
+import {
+  formatLocalAiError,
+  getRecommendation,
+  isTauriRuntime,
+  onDownloadProgress,
+  onEngineStatus,
+  probeHardware,
+  setupEngineAndModel,
+} from '../local-ai/localAiIpc';
 import { DEFAULT_PROVIDER_ENDPOINTS, useSettingsStore } from '../../store/settingsStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { useToastStore } from '../../store/toastStore';
@@ -37,10 +57,11 @@ interface Props {
 }
 
 type ProviderId = TranslationConfig['provider'];
+type SetupChoice = 'embedded' | 'external';
 
-const LOCAL_PROVIDERS: { id: ProviderId; label: string }[] = [
-  { id: 'ollama', label: 'Ollama (Local)' },
-  { id: 'lmstudio', label: 'LM Studio (Local)' },
+const LOCAL_PROVIDERS: { id: ProviderId; labelAr: string; labelEn: string }[] = [
+  { id: 'ollama', labelAr: 'Ollama (محلي)', labelEn: 'Ollama (Local)' },
+  { id: 'lmstudio', labelAr: 'LM Studio (محلي)', labelEn: 'LM Studio (Local)' },
 ];
 
 const CLOUD_PROVIDERS: { id: ProviderId; label: string }[] = [
@@ -56,12 +77,68 @@ function formatGb(mb: number): string {
   return `${(mb / 1024).toFixed(1)} GB`;
 }
 
+function formatBytesGb(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0.0 GB';
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function formatModelSpeed(
+  model: CatalogModel,
+  locale: 'ar' | 'en',
+  measuredLabel: string,
+  estimatedLabel: string
+): {
+  isMeasured: boolean;
+  label: string;
+  range: string;
+} {
+  if (
+    model.is_speed_measured &&
+    typeof model.measured_tok_s === 'number' &&
+    Number.isFinite(model.measured_tok_s) &&
+    model.measured_tok_s > 0
+  ) {
+    return {
+      isMeasured: true,
+      label: measuredLabel,
+      range: `~${Math.round(model.measured_tok_s)} tok/s`,
+    };
+  }
+  const min = model.estimated_tok_s_min;
+  const max = model.estimated_tok_s_max;
+  let range = model.estimated_tok_s_hint || '--';
+  if (
+    typeof min === 'number' &&
+    typeof max === 'number' &&
+    Number.isFinite(min) &&
+    Number.isFinite(max) &&
+    min > 0 &&
+    max > 0
+  ) {
+    const low = Math.round(Math.min(min, max));
+    const high = Math.round(Math.max(min, max));
+    range = low === high ? `${low} tok/s` : `${low}–${high} tok/s`;
+  }
+  const tierLabel =
+    locale === 'en' && model.speed_tier_en
+      ? model.speed_tier_en
+      : model.speed_tier_ar || estimatedLabel;
+  return {
+    isMeasured: false,
+    label: tierLabel,
+    range,
+  };
+}
+
 export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const { locale, dir, t, toggleLocale } = useI18nStore();
+  const isAr = locale === 'ar';
+  const arTextClass = isAr ? 'arabic-text' : '';
   const {
     config,
     endpoints,
     setProvider,
+    setModel,
     setEndpointUrl,
     setApiKey,
     setAvailableModels,
@@ -72,8 +149,14 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const [loadingProbe, setLoadingProbe] = useState(false);
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [health, setHealth] = useState<SystemHealth | null>(null);
+  const [localHw, setLocalHw] = useState<HardwareCapabilities | null>(null);
+  const [localRec, setLocalRec] = useState<ModelRecommendation | null>(null);
+
+  const [setupChoice, setSetupChoice] = useState<SetupChoice>('embedded');
   const [selectedMode, setSelectedMode] = useState<RecommendedSetupMode>('cloud_byok');
-  const [selectedProvider, setSelectedProvider] = useState<ProviderId>(config.provider || 'ollama');
+  const [selectedProvider, setSelectedProvider] = useState<ProviderId>(
+    config.provider === 'embedded' ? 'ollama' : config.provider || 'ollama'
+  );
   const [endpointInput, setEndpointInput] = useState<string>(
     endpoints[config.provider] || DEFAULT_PROVIDER_ENDPOINTS[config.provider] || ''
   );
@@ -81,20 +164,44 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
 
+  // Embedded 1-click setup state
+  const [isSettingUpEmbedded, setIsSettingUpEmbedded] = useState(false);
+  const [embeddedProgress, setEmbeddedProgress] = useState<DownloadProgressEvent | null>(null);
+  const [embeddedStatus, setEmbeddedStatus] = useState<EngineStatusEvent | null>(null);
+  const [embeddedError, setEmbeddedError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
     setStep(0);
     setTestResult(null);
+    setEmbeddedError(null);
+    setEmbeddedProgress(null);
+    setEmbeddedStatus(null);
+    setIsSettingUpEmbedded(false);
     setLoadingProbe(true);
 
+    const tauri = isTauriRuntime();
     Promise.all([
       api.getHardwareProfile().catch(() => null),
       api.getHealth().catch(() => null),
-    ]).then(([hw, hlth]) => {
+      tauri ? probeHardware().catch(() => null) : Promise.resolve(null),
+      tauri ? getRecommendation(null).catch(() => null) : Promise.resolve(null),
+    ]).then(([hw, hlth, lHw, lRec]) => {
       if (cancelled) return;
       setHardware(hw);
       setHealth(hlth);
+      setLocalHw(lHw);
+      setLocalRec(lRec);
+
+      const canRecommendEmbedded = Boolean(
+        lRec &&
+          lRec.recommended_model &&
+          lRec.tier !== 'tier0_cloud_recommended' &&
+          !lRec.recommend_cloud_fallback
+      );
+      setSetupChoice(canRecommendEmbedded ? 'embedded' : 'external');
+
       if (hw) {
         setSelectedMode(hw.recommended_mode);
         const defaultProv =
@@ -117,19 +224,61 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
   }, [isOpen]);
 
   useEffect(() => {
+    if (!isOpen || !isTauriRuntime()) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+
+    const subscribe = async () => {
+      try {
+        const unProg = await onDownloadProgress((payload) => {
+          if (!disposed) {
+            setEmbeddedProgress(payload);
+            if (payload.error) setEmbeddedError(payload.error);
+          }
+        });
+        const unStat = await onEngineStatus((payload) => {
+          if (!disposed) {
+            setEmbeddedStatus(payload);
+          }
+        });
+        if (disposed) {
+          unProg();
+          unStat();
+          return;
+        }
+        unlisteners.push(unProg, unStat);
+      } catch {
+        // Ignore outside Tauri
+      }
+    };
+
+    void subscribe();
+    return () => {
+      disposed = true;
+      for (const fn of unlisteners) fn();
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isSettingUpEmbedded) {
         markOnboardingCompleted();
         onClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, isSettingUpEmbedded, onClose]);
 
   if (!isOpen) return null;
 
+  const recommendedModel: CatalogModel | null =
+    localRec?.recommended_model ?? localRec?.all_models?.[0] ?? null;
+  const isTier0Cloud = Boolean(
+    localRec &&
+      (localRec.tier === 'tier0_cloud_recommended' || localRec.recommend_cloud_fallback)
+  );
   const isLocalProvider = selectedProvider === 'ollama' || selectedProvider === 'lmstudio';
 
   const handleModeChange = (mode: RecommendedSetupMode) => {
@@ -176,7 +325,12 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
         setAvailableModelDetails(res.model_details);
       }
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Connection failed';
+      const msg =
+        e instanceof Error
+          ? e.message
+          : isAr
+            ? 'فشل الاتصال'
+            : 'Connection failed';
       setTestResult({
         connected: false,
         diagnostic_code: 'unknown_error',
@@ -194,28 +348,78 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
     }
   };
 
-  const handleFinish = async () => {
-    const trimmedEndpoint = endpointInput.trim();
-    const trimmedKey = apiKeyInput.trim();
-    setProvider(selectedProvider);
-    if (trimmedEndpoint) {
-      setEndpointUrl(trimmedEndpoint);
+  const handleOneClickEmbeddedSetup = async () => {
+    if (!recommendedModel || isSettingUpEmbedded) return;
+    setSetupChoice('embedded');
+    setIsSettingUpEmbedded(true);
+    setEmbeddedError(null);
+
+    const store = useSettingsStore.getState();
+    store.setProvider('embedded');
+    store.setModel(recommendedModel.id);
+    if (!store.availableModels.includes(recommendedModel.id)) {
+      store.setAvailableModels([...store.availableModels, recommendedModel.id]);
     }
-    if (trimmedKey) {
-      try {
-        await api.saveProviderKey(selectedProvider, trimmedKey);
-        setApiKey(trimmedKey);
-      } catch {}
+
+    try {
+      const status = await setupEngineAndModel({
+        modelId: recommendedModel.id,
+        backend: localHw?.recommended_backend,
+        ngl: localRec?.suggested_ngl,
+      });
+      if (status) {
+        setEmbeddedStatus(status);
+      }
+      markOnboardingCompleted();
+      useToastStore
+        .getState()
+        .addToast(
+          'success',
+          isAr
+            ? 'تم تجهيز المحرك المدمج وتشغيل النموذج بنجاح'
+            : 'Embedded engine prepared and model started successfully'
+        );
+      window.dispatchEvent(new CustomEvent('subnova-health-refresh'));
+      setStep(2);
+    } catch (err) {
+      setEmbeddedError(formatLocalAiError(err));
+    } finally {
+      setIsSettingUpEmbedded(false);
+    }
+  };
+
+  const handleFinish = async () => {
+    if (setupChoice === 'embedded') {
+      setProvider('embedded');
+      if (recommendedModel) {
+        setModel(recommendedModel.id);
+        const curModels = useSettingsStore.getState().availableModels;
+        if (!curModels.includes(recommendedModel.id)) {
+          setAvailableModels([...curModels, recommendedModel.id]);
+        }
+      }
+    } else {
+      const trimmedEndpoint = endpointInput.trim();
+      const trimmedKey = apiKeyInput.trim();
+      setProvider(selectedProvider);
+      if (trimmedEndpoint) {
+        setEndpointUrl(trimmedEndpoint);
+      }
+      if (trimmedKey) {
+        try {
+          await api.saveProviderKey(selectedProvider, trimmedKey);
+          setApiKey(trimmedKey);
+        } catch {}
+      }
     }
     markOnboardingCompleted();
-    useToastStore
-      .getState()
-      .addToast('success', t('onbSavedToast'));
+    useToastStore.getState().addToast('success', t('onbSavedToast'));
     window.dispatchEvent(new CustomEvent('subnova-health-refresh'));
     onClose();
   };
 
   const handleSkip = () => {
+    if (isSettingUpEmbedded) return;
     markOnboardingCompleted();
     onClose();
   };
@@ -236,6 +440,48 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
     t('onboardingStepReady'),
   ];
 
+  const primaryGpuName =
+    localHw?.primary_gpu?.name || hardware?.gpus?.[0]?.name || null;
+  const primaryGpuVramMb =
+    localHw?.primary_gpu?.dedicated_vram_mb || hardware?.gpus?.[0]?.vram_mb || 0;
+  const speedInfo = recommendedModel
+    ? formatModelSpeed(
+        recommendedModel,
+        locale,
+        t('localAiSpeedMeasured'),
+        t('localAiSpeedEstimated')
+      )
+    : null;
+  const recQualityLabel = localRec
+    ? locale === 'en' && localRec.quality_label_en
+      ? localRec.quality_label_en
+      : localRec.quality_label_ar
+    : '';
+  const recVerdict = localRec
+    ? locale === 'en' && localRec.verdict_en
+      ? localRec.verdict_en
+      : localRec.verdict_ar
+    : '';
+  const selectedQualityLabel = recommendedModel
+    ? locale === 'en'
+      ? localRec?.quality_label_en ||
+        recommendedModel.quality_label_en ||
+        localRec?.quality_label_ar ||
+        recommendedModel.quality_label_ar
+      : localRec?.quality_label_ar || recommendedModel.quality_label_ar
+    : '';
+  const progressLabel = embeddedProgress
+    ? isAr
+      ? embeddedProgress.item_label_ar
+      : embeddedProgress.phase === 'verifying'
+        ? 'Verifying...'
+        : embeddedProgress.phase === 'extracting'
+          ? 'Extracting...'
+          : embeddedProgress.phase === 'self_testing'
+            ? 'Self-testing...'
+            : embeddedProgress.item_id || 'Downloading...'
+    : '';
+
   return (
     <div
       dir={dir}
@@ -244,7 +490,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
       aria-modal="true"
       aria-labelledby="onboarding-wizard-title"
     >
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl overflow-hidden text-slate-100">
+      <div className="w-[95vw] max-w-3xl max-h-[90vh] flex flex-col bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl overflow-hidden text-slate-100">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-obsidian-border shrink-0">
           <div className="min-w-0">
@@ -268,8 +514,9 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
             <button
               type="button"
               onClick={handleSkip}
+              disabled={isSettingUpEmbedded}
               aria-label={t('closeBtn')}
-              className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-obsidian-hover transition-colors"
+              className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-obsidian-hover transition-colors disabled:opacity-50"
             >
               <X className="w-4 h-4" />
             </button>
@@ -285,6 +532,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
               <button
                 key={label}
                 type="button"
+                disabled={isSettingUpEmbedded}
                 onClick={() => setStep(idx as 0 | 1 | 2)}
                 className={`py-2.5 px-3 flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
                   active
@@ -302,7 +550,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 text-xs">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4 text-xs">
           {step === 0 && (
             <div className="space-y-4">
               {loadingProbe ? (
@@ -313,38 +561,47 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
               ) : (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="p-3 rounded-lg bg-obsidian-canvas border border-obsidian-border space-y-1">
+                    <div className="p-3.5 rounded-lg bg-obsidian-canvas border border-obsidian-border space-y-1">
                       <div className="flex items-center gap-1.5 text-slate-400">
                         <HardDrive className="w-3.5 h-3.5 text-brand-primary shrink-0" />
                         <span>{t('onboardingRamLabel')}</span>
                       </div>
-                      <div className="text-sm font-semibold text-slate-100 tabular-nums">
-                        {hardware ? formatGb(hardware.total_ram_mb) : '--'}
+                      <div className="text-sm font-semibold text-slate-100 ltr-isolated tabular-nums">
+                        {localHw
+                          ? formatGb(localHw.total_ram_mb)
+                          : hardware
+                            ? formatGb(hardware.total_ram_mb)
+                            : '--'}
                       </div>
-                      {hardware && (
+                      {(localHw || hardware) && (
                         <div className="text-[11px] text-slate-400 tabular-nums">
-                          {t('onbAvailableRam', { size: formatGb(hardware.available_ram_mb) })}
+                          {t('onbAvailableRam', {
+                            size: formatGb(
+                              localHw?.available_ram_mb ?? hardware?.available_ram_mb ?? 0
+                            ),
+                          })}
                         </div>
                       )}
                     </div>
 
-                    <div className="p-3 rounded-lg bg-obsidian-canvas border border-obsidian-border space-y-1 min-w-0">
+                    <div className="p-3.5 rounded-lg bg-obsidian-canvas border border-obsidian-border space-y-1 min-w-0">
                       <div className="flex items-center gap-1.5 text-slate-400">
                         <Cpu className="w-3.5 h-3.5 text-brand-primary shrink-0" />
                         <span>{t('onboardingGpuLabel')}</span>
                       </div>
-                      {hardware && hardware.gpus.length > 0 ? (
+                      {primaryGpuName ? (
                         <div className="space-y-0.5">
-                          {hardware.gpus.slice(0, 2).map((gpu, i) => (
-                            <div key={`${gpu.name}-${i}`} className="text-slate-100 font-medium truncate" title={gpu.name}>
-                              {gpu.name}
-                              {gpu.vram_mb ? (
-                                <span className="text-slate-400 ms-1.5 tabular-nums">
-                                  ({formatGb(gpu.vram_mb)})
-                                </span>
-                              ) : null}
+                          <div
+                            className="text-slate-100 font-medium truncate ltr-isolated"
+                            title={primaryGpuName}
+                          >
+                            {primaryGpuName}
+                          </div>
+                          {primaryGpuVramMb > 0 && (
+                            <div className="text-[11px] text-signal-cyan ltr-isolated tabular-nums font-medium">
+                              VRAM: {formatGb(primaryGpuVramMb)}
                             </div>
-                          ))}
+                          )}
                         </div>
                       ) : (
                         <div className="text-slate-400">{t('onboardingNoGpu')}</div>
@@ -352,11 +609,50 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     </div>
                   </div>
 
-                  {/* Recommendation Banner */}
-                  {hardware && (
+                  {/* Embedded Local AI Recommendation Summary when available */}
+                  {localRec && (
+                    <div
+                      className="p-4 rounded-lg bg-obsidian-canvas border border-brand-primary/35 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="flex items-center gap-1.5 text-slate-100 font-semibold">
+                          <Sparkles className="w-4 h-4 text-brand-primary shrink-0" />
+                          <span>
+                            {isAr
+                              ? 'تقييم المحرك المدمج لجهازك'
+                              : 'Embedded Engine Assessment'}
+                          </span>
+                        </span>
+                        <span className="rounded-md border border-brand-primary/40 bg-brand-primary/15 px-2 py-0.5 text-[11px] font-semibold text-brand-primary">
+                          {recQualityLabel}
+                        </span>
+                      </div>
+                      <p className={`text-slate-300 leading-relaxed ${arTextClass}`}>
+                        {recVerdict}
+                      </p>
+                      {recommendedModel && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-slate-300">
+                          <span>
+                            {isAr ? 'النموذج المرشح:' : 'Recommended model:'}{' '}
+                            <span className="ltr-isolated font-semibold text-slate-100">
+                              {recommendedModel.display_name}
+                            </span>
+                          </span>
+                          <span className="ltr-isolated tabular-nums text-slate-400">
+                            {formatBytesGb(recommendedModel.size_bytes)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Legacy Recommendation Banner (fallback when browser preview) */}
+                  {!localRec && hardware && (
                     <div className="p-3.5 rounded-lg bg-indigo-950/35 border border-indigo-500/40 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-slate-300 font-medium">{t('onboardingRecommendedLabel')}</span>
+                        <span className="text-slate-300 font-medium">
+                          {t('onboardingRecommendedLabel')}
+                        </span>
                         <span className="text-indigo-300 font-semibold">
                           {hardware.recommended_mode === 'local_gpu'
                             ? t('onboardingModeLocal')
@@ -368,24 +664,6 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           ? hardware.recommendation_reason_ar
                           : hardware.recommendation_reason_en}
                       </p>
-                      <div className="flex items-center gap-4 pt-1 text-[11px] text-slate-400 flex-wrap">
-                        <span>
-                          Ollama:{' '}
-                          <span className={hardware.ollama_reachable ? 'text-emerald-400' : 'text-slate-500'}>
-                            {hardware.ollama_reachable
-                              ? t('onbServiceOnline')
-                              : t('onbServiceOffline')}
-                          </span>
-                        </span>
-                        <span>
-                          LM Studio:{' '}
-                          <span className={hardware.lmstudio_reachable ? 'text-emerald-400' : 'text-slate-500'}>
-                            {hardware.lmstudio_reachable
-                              ? t('onbServiceOnline')
-                              : t('onbServiceOffline')}
-                          </span>
-                        </span>
-                      </div>
                     </div>
                   )}
 
@@ -408,129 +686,402 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
           {step === 1 && (
             <div className="space-y-4">
-              {/* Segmented Mode Control */}
-              <div
-                role="tablist"
-                aria-label={t('onboardingStepProvider')}
-                className="grid grid-cols-2 p-1 rounded-lg bg-obsidian-canvas border border-obsidian-border gap-1"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedMode === 'local_gpu'}
-                  onClick={() => handleModeChange('local_gpu')}
-                  className={`py-2 px-3 rounded-md font-medium transition-colors ${
-                    selectedMode === 'local_gpu'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
+              {/* Two Choice Cards */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {/* Card 1: Embedded Engine */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSetupChoice('embedded')}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSetupChoice('embedded');
+                    }
+                  }}
+                  className={`flex flex-col justify-between gap-3 rounded-xl border p-4 text-start transition-colors cursor-pointer ${
+                    setupChoice === 'embedded'
+                      ? 'border-brand-primary bg-obsidian-canvas ring-1 ring-brand-primary/40'
+                      : 'border-obsidian-border bg-obsidian-canvas/60 hover:border-obsidian-subtle'
                   }`}
                 >
-                  {t('onboardingModeLocal')}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedMode === 'cloud_byok'}
-                  onClick={() => handleModeChange('cloud_byok')}
-                  className={`py-2 px-3 rounded-md font-medium transition-colors ${
-                    selectedMode === 'cloud_byok'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {t('onboardingModeCloud')}
-                </button>
-              </div>
-
-              {/* Provider Selector */}
-              <div className="space-y-1.5">
-                <label className="block text-slate-300 font-medium">
-                  {t('onbSelectProvider')}
-                </label>
-                <select
-                  value={selectedProvider}
-                  onChange={(e) => handleProviderChange(e.target.value as ProviderId)}
-                  className="w-full px-3 py-2 rounded-md bg-obsidian-canvas border border-obsidian-border text-slate-100 outline-none focus:border-brand-primary"
-                >
-                  {(selectedMode === 'local_gpu' ? LOCAL_PROVIDERS : CLOUD_PROVIDERS).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Endpoint or API Key */}
-              {isLocalProvider ? (
-                <div className="space-y-1.5">
-                  <label className="flex items-center gap-1.5 text-slate-300 font-medium">
-                    <Server className="w-3.5 h-3.5 text-brand-primary" />
-                    <span>{t('onbLocalEndpoint')}</span>
-                  </label>
-                  <input
-                    type="text"
-                    dir="ltr"
-                    value={endpointInput}
-                    onChange={(e) => setEndpointInput(e.target.value)}
-                    placeholder={DEFAULT_PROVIDER_ENDPOINTS[selectedProvider] || 'http://127.0.0.1:11434'}
-                    className="w-full px-3 py-2 rounded-md bg-obsidian-canvas border border-obsidian-border text-slate-100 outline-none focus:border-brand-primary font-mono"
-                  />
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  <label className="flex items-center gap-1.5 text-slate-300 font-medium">
-                    <Key className="w-3.5 h-3.5 text-brand-primary" />
-                    <span>{t('onbApiKeyLabel')}</span>
-                  </label>
-                  <input
-                    type="password"
-                    dir="ltr"
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder="sk-... / AIza..."
-                    className="w-full px-3 py-2 rounded-md bg-obsidian-canvas border border-obsidian-border text-slate-100 outline-none focus:border-brand-primary font-mono"
-                  />
-                </div>
-              )}
-
-              {/* Test Connection */}
-              <div className="space-y-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleTestConnection}
-                  disabled={isTesting}
-                  className="w-full py-2 px-3 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-100 font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-                >
-                  {isTesting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{isTesting ? t('onboardingTesting') : t('onboardingTestConn')}</span>
-                </button>
-
-                {testResult && (
-                  <div
-                    className={`p-3 rounded-lg border flex items-start gap-2.5 ${
-                      testResult.connected
-                        ? 'bg-emerald-950/50 border-emerald-700/50 text-emerald-200'
-                        : 'bg-rose-950/50 border-rose-700/50 text-rose-200'
-                    }`}
-                  >
-                    {testResult.connected ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    ) : (
-                      <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                    )}
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="font-medium break-words">
-                        {locale === 'ar' ? testResult.message_ar : testResult.message_en}
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-primary/15 text-brand-primary">
+                          <Zap className="h-4 w-4" aria-hidden="true" />
+                        </div>
+                        <h3 className={`text-sm font-bold text-slate-100 ${arTextClass}`}>
+                          {isAr
+                            ? 'المحرك المدمج (موصى به — جاهز بضغطة زر)'
+                            : 'Embedded Engine (Recommended — 1-Click Setup)'}
+                        </h3>
                       </div>
-                      <div className="text-[11px] opacity-80 tabular-nums">
-                        {testResult.connected
-                          ? t('onbModelsDetected', { count: testResult.models_count, ms: testResult.latency_ms })
-                          : `${testResult.diagnostic_code} (${testResult.latency_ms} ms)`}
+                    </div>
+
+                    <p className={`text-xs text-slate-300 leading-relaxed ${arTextClass}`}>
+                      {isAr
+                        ? 'يعمل مباشرة داخل التطبيق دون الحاجة لتثبيت برامج خارجية أو مفاتيح API.'
+                        : 'Runs directly inside the app with no external software or API keys required.'}
+                    </p>
+
+                    {/* Hardware & Recommended Model Details */}
+                    <div className="space-y-1.5 rounded-lg border border-obsidian-border bg-obsidian-card/80 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-400">
+                          {isAr ? 'البطاقة الرسومية:' : 'GPU:'}
+                        </span>
+                        <span className="ltr-isolated truncate font-medium text-slate-200 max-w-[190px]">
+                          {primaryGpuName
+                            ? primaryGpuVramMb > 0
+                              ? `${primaryGpuName} (${formatGb(primaryGpuVramMb)})`
+                              : primaryGpuName
+                            : isAr
+                              ? 'المعالج فقط (CPU)'
+                              : 'CPU only'}
+                        </span>
+                      </div>
+
+                      {recommendedModel ? (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-400">
+                              {isAr ? 'النموذج المختار:' : 'Selected model:'}
+                            </span>
+                            <span className="ltr-isolated font-semibold text-slate-100 truncate">
+                              {recommendedModel.display_name}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <span className="rounded border border-signal-cyan/40 bg-signal-cyan/15 px-2 py-0.5 text-[11px] font-semibold text-signal-cyan">
+                              {selectedQualityLabel}
+                            </span>
+                            {speedInfo && (
+                              <span
+                                className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                                  speedInfo.isMeasured
+                                    ? 'text-signal-emerald'
+                                    : 'text-slate-300'
+                                }`}
+                              >
+                                <Gauge className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span>{speedInfo.label}</span>
+                                <span className="ltr-isolated tabular-nums font-semibold">
+                                  {speedInfo.range}
+                                </span>
+                                {!speedInfo.isMeasured && (
+                                  <span className="text-slate-400">
+                                    ({t('localAiSpeedEstimated')})
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <div className={`text-slate-400 ${arTextClass}`}>
+                          {isTauriRuntime()
+                            ? isAr
+                              ? 'سيتم اختيار النموذج الأنسب من الإعدادات.'
+                              : 'The best-fit model will be selected from Settings.'
+                            : isAr
+                              ? 'متاح داخل تطبيق سطح المكتب SubNova Studio.'
+                              : 'Available in the SubNova Studio desktop app.'}
+                        </div>
+                      )}
+                    </div>
+
+                    {isTier0Cloud && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5 text-[11px] text-amber-200">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-400" />
+                        <span className={arTextClass}>
+                          {isAr
+                            ? 'موارد جهازك محدودة للتشغيل المحلي؛ نوصي باختيار المزوّد السحابي لسرعة وجودة أعلى.'
+                            : 'Your hardware is limited for local inference; we recommend a cloud provider for better speed and quality.'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Direct 1-click setup CTA */}
+                  {recommendedModel && isTauriRuntime() && (
+                    <div className="space-y-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={isSettingUpEmbedded}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleOneClickEmbeddedSetup();
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-brand-primary px-3.5 py-2 text-xs font-bold text-obsidian-canvas transition-colors hover:bg-brand-hover disabled:opacity-60"
+                      >
+                        {isSettingUpEmbedded ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            <span>
+                              {isAr
+                                ? 'جاري تجهيز المحرك وتنزيل النموذج...'
+                                : 'Setting up engine and downloading model...'}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              {isAr
+                                ? 'تجهيز وتشغيل المحرك الآن'
+                                : 'Setup & Start Engine Now'}
+                            </span>
+                          </>
+                        )}
+                      </button>
+
+                      {embeddedProgress && isSettingUpEmbedded && (
+                        <div className="space-y-1 rounded-lg border border-obsidian-border bg-obsidian-card p-2.5">
+                          <div className="flex items-center justify-between text-[11px] text-slate-300">
+                            <span className="truncate">{progressLabel}</span>
+                            <span className="ltr-isolated tabular-nums font-semibold text-brand-primary">
+                              {Math.round(embeddedProgress.percent)}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-obsidian-hover">
+                            <div
+                              className="h-full bg-brand-primary transition-all duration-200"
+                              style={{ width: `${Math.min(100, Math.max(0, embeddedProgress.percent))}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {embeddedError && (
+                        <div
+                          role="alert"
+                          className={`rounded-lg border border-signal-rose/40 bg-signal-rose/10 p-2 text-[11px] text-rose-200 ${arTextClass}`}
+                        >
+                          {embeddedError}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Card 2: External or Cloud Provider */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSetupChoice('external')}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSetupChoice('external');
+                    }
+                  }}
+                  className={`flex flex-col justify-between gap-3 rounded-xl border p-4 text-start transition-colors cursor-pointer ${
+                    setupChoice === 'external'
+                      ? 'border-signal-cyan bg-obsidian-canvas ring-1 ring-signal-cyan/40'
+                      : 'border-obsidian-border bg-obsidian-canvas/60 hover:border-obsidian-subtle'
+                  }`}
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-signal-cyan/15 text-signal-cyan">
+                        <Server className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <h3 className={`text-sm font-bold text-slate-100 ${arTextClass}`}>
+                        {isAr
+                          ? 'مزوّد خارجي أو كلاود (LM Studio / Ollama / Gemini)'
+                          : 'External or Cloud Provider (LM Studio / Ollama / Gemini)'}
+                      </h3>
+                    </div>
+
+                    <p className={`text-xs text-slate-300 leading-relaxed ${arTextClass}`}>
+                      {isAr
+                        ? 'مسار مباشر للمستخدمين المتقدمين أو الأجهزة ذات الذاكرة المحدودة للربط مع خادم محلي جاهز أو واجهات السحابة.'
+                        : 'Direct path for advanced users or memory-constrained PCs to connect to an external local server or cloud APIs.'}
+                    </p>
+
+                    <div className="space-y-1.5 rounded-lg border border-obsidian-border bg-obsidian-card/80 p-3 text-[11px] text-slate-300">
+                      <div className="flex items-center justify-between">
+                        <span className="ltr-isolated">Ollama</span>
+                        <span
+                          className={
+                            hardware?.ollama_reachable ? 'text-signal-emerald font-semibold' : 'text-slate-500'
+                          }
+                        >
+                          {hardware?.ollama_reachable
+                            ? t('onbServiceOnline')
+                            : t('onbServiceOffline')}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="ltr-isolated">LM Studio</span>
+                        <span
+                          className={
+                            hardware?.lmstudio_reachable ? 'text-signal-emerald font-semibold' : 'text-slate-500'
+                          }
+                        >
+                          {hardware?.lmstudio_reachable
+                            ? t('onbServiceOnline')
+                            : t('onbServiceOffline')}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>{isAr ? 'واجهات السحابة' : 'Cloud APIs'}</span>
+                        <span className="ltr-isolated text-signal-cyan">Gemini / OpenAI / Claude</span>
                       </div>
                     </div>
                   </div>
-                )}
+
+                  <div className="text-[11px] font-semibold text-signal-cyan">
+                    {setupChoice === 'external'
+                      ? isAr
+                        ? 'تم الاختيار — أكمل الإعدادات بالأسفل'
+                        : 'Selected — complete setup below'
+                      : isAr
+                        ? 'اضغط لاختيار مزوّد خارجي أو سحابي'
+                        : 'Click to choose an external or cloud provider'}
+                  </div>
+                </div>
               </div>
+
+              {/* External / Cloud Configuration Flow */}
+              {setupChoice === 'external' && (
+                <div className="space-y-4 rounded-xl border border-obsidian-border bg-obsidian-canvas/70 p-4">
+                  {/* Segmented Mode Control */}
+                  <div
+                    role="tablist"
+                    aria-label={t('onboardingStepProvider')}
+                    className="grid grid-cols-2 p-1 rounded-lg bg-obsidian-card border border-obsidian-border gap-1"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={selectedMode === 'local_gpu'}
+                      onClick={() => handleModeChange('local_gpu')}
+                      className={`py-2 px-3 rounded-md font-medium transition-colors ${
+                        selectedMode === 'local_gpu'
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {t('onboardingModeLocal')}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={selectedMode === 'cloud_byok'}
+                      onClick={() => handleModeChange('cloud_byok')}
+                      className={`py-2 px-3 rounded-md font-medium transition-colors ${
+                        selectedMode === 'cloud_byok'
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {t('onboardingModeCloud')}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* Provider Selector */}
+                    <div className="space-y-1.5">
+                      <label className="block text-slate-300 font-medium">
+                        {t('onbSelectProvider')}
+                      </label>
+                      <select
+                        value={selectedProvider}
+                        onChange={(e) => handleProviderChange(e.target.value as ProviderId)}
+                        className="w-full px-3 py-2 rounded-md bg-obsidian-card border border-obsidian-border text-slate-100 outline-none focus:border-brand-primary"
+                      >
+                        {(selectedMode === 'local_gpu' ? LOCAL_PROVIDERS : CLOUD_PROVIDERS).map(
+                          (p) => (
+                            <option key={p.id} value={p.id}>
+                              {'label' in p ? p.label : isAr ? p.labelAr : p.labelEn}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    </div>
+
+                    {/* Endpoint or API Key */}
+                    {isLocalProvider ? (
+                      <div className="space-y-1.5">
+                        <label className="flex items-center gap-1.5 text-slate-300 font-medium">
+                          <Server className="w-3.5 h-3.5 text-brand-primary" />
+                          <span>{t('onbLocalEndpoint')}</span>
+                        </label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={endpointInput}
+                          onChange={(e) => setEndpointInput(e.target.value)}
+                          placeholder={
+                            DEFAULT_PROVIDER_ENDPOINTS[selectedProvider] ||
+                            'http://127.0.0.1:11434'
+                          }
+                          className="w-full px-3 py-2 rounded-md bg-obsidian-card border border-obsidian-border text-slate-100 outline-none focus:border-brand-primary font-mono"
+                        />
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <label className="flex items-center gap-1.5 text-slate-300 font-medium">
+                          <Key className="w-3.5 h-3.5 text-brand-primary" />
+                          <span>{t('onbApiKeyLabel')}</span>
+                        </label>
+                        <input
+                          type="password"
+                          dir="ltr"
+                          value={apiKeyInput}
+                          onChange={(e) => setApiKeyInput(e.target.value)}
+                          placeholder="sk-... / AIza..."
+                          className="w-full px-3 py-2 rounded-md bg-obsidian-card border border-obsidian-border text-slate-100 outline-none focus:border-brand-primary font-mono"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Test Connection */}
+                  <div className="space-y-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleTestConnection}
+                      disabled={isTesting}
+                      className="w-full py-2 px-3 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-100 font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                    >
+                      {isTesting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>{isTesting ? t('onboardingTesting') : t('onboardingTestConn')}</span>
+                    </button>
+
+                    {testResult && (
+                      <div
+                        className={`p-3 rounded-lg border flex items-start gap-2.5 ${
+                          testResult.connected
+                            ? 'bg-emerald-950/50 border-emerald-700/50 text-emerald-200'
+                            : 'bg-rose-950/50 border-rose-700/50 text-rose-200'
+                        }`}
+                      >
+                        {testResult.connected ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                        )}
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="font-medium break-words">
+                            {locale === 'ar' ? testResult.message_ar : testResult.message_en}
+                          </div>
+                          <div className="text-[11px] opacity-80 tabular-nums">
+                            {testResult.connected
+                              ? t('onbModelsDetected', {
+                                  count: testResult.models_count,
+                                  ms: testResult.latency_ms,
+                                })
+                              : `${testResult.diagnostic_code} (${testResult.latency_ms} ms)`}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -541,7 +1092,9 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   <Sparkles className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-100">{t('onboardingReadyTitle')}</h3>
+                  <h3 className="text-sm font-semibold text-slate-100">
+                    {t('onboardingReadyTitle')}
+                  </h3>
                   <p className="text-xs text-slate-400 mt-0.5">{t('onboardingReadyDesc')}</p>
                 </div>
               </div>
@@ -550,15 +1103,41 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-400">{t('onboardingRecommendedLabel')}</span>
                   <span className="text-slate-100 font-medium">
-                    {selectedMode === 'local_gpu' ? t('onboardingModeLocal') : t('onboardingModeCloud')}
+                    {setupChoice === 'embedded'
+                      ? isAr
+                        ? 'المحرك المدمج (SubNova Embedded)'
+                        : 'SubNova Embedded Engine'
+                      : selectedMode === 'local_gpu'
+                        ? t('onboardingModeLocal')
+                        : t('onboardingModeCloud')}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-400">{t('onboardingStepProvider')}</span>
-                  <span className="text-brand-primary font-mono font-semibold uppercase">
-                    {selectedProvider}
+                  <span className="text-brand-primary font-mono font-semibold uppercase ltr-isolated">
+                    {setupChoice === 'embedded' ? 'EMBEDDED' : selectedProvider}
                   </span>
                 </div>
+                {setupChoice === 'embedded' && recommendedModel && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">
+                      {isAr ? 'النموذج النشط' : 'Active model'}
+                    </span>
+                    <span className="text-emerald-300 font-semibold ltr-isolated">
+                      {recommendedModel.display_name}
+                    </span>
+                  </div>
+                )}
+                {embeddedStatus?.state === 'ready' && (
+                  <div className="flex items-center gap-1.5 text-emerald-300 text-[11px] pt-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {isAr
+                        ? 'المحرك المدمج يعمل وجاهز للترجمة فوراً.'
+                        : 'The embedded engine is running and ready to translate.'}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -568,8 +1147,9 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
         <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-obsidian-border bg-obsidian-hover/30 shrink-0 flex-wrap">
           <button
             type="button"
+            disabled={isSettingUpEmbedded}
             onClick={handleSkip}
-            className="px-3 py-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800 text-xs transition-colors"
+            className="px-3 py-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800 text-xs transition-colors disabled:opacity-50"
           >
             {t('onboardingSkip')}
           </button>
@@ -578,8 +1158,9 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
             {step > 0 && (
               <button
                 type="button"
+                disabled={isSettingUpEmbedded}
                 onClick={() => setStep((s) => (s > 0 ? ((s - 1) as 0 | 1 | 2) : s))}
-                className="px-3 py-1.5 rounded-md border border-obsidian-border bg-obsidian-canvas hover:bg-obsidian-hover text-slate-200 text-xs transition-colors"
+                className="px-3 py-1.5 rounded-md border border-obsidian-border bg-obsidian-canvas hover:bg-obsidian-hover text-slate-200 text-xs transition-colors disabled:opacity-50"
               >
                 {t('onboardingBack')}
               </button>
@@ -587,16 +1168,18 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
             {step < 2 ? (
               <button
                 type="button"
+                disabled={isSettingUpEmbedded}
                 onClick={() => setStep((s) => (s < 2 ? ((s + 1) as 0 | 1 | 2) : s))}
-                className="px-4 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs transition-colors"
+                className="px-4 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs transition-colors disabled:opacity-50"
               >
                 {t('onboardingNext')}
               </button>
             ) : (
               <button
                 type="button"
+                disabled={isSettingUpEmbedded}
                 onClick={handleFinish}
-                className="px-4 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs transition-colors"
+                className="px-4 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs transition-colors disabled:opacity-50"
               >
                 {t('onboardingFinish')}
               </button>

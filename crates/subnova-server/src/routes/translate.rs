@@ -100,6 +100,7 @@ fn parse_provider_id(raw: &str) -> Result<ProviderId, ApiError> {
         "lmstudio" => Ok(ProviderId::Lmstudio),
         "llamacpp" => Ok(ProviderId::Llamacpp),
         "vllm" => Ok(ProviderId::Vllm),
+        "embedded" => Ok(ProviderId::Embedded),
         "openai" => Ok(ProviderId::Openai),
         "gemini" => Ok(ProviderId::Gemini),
         "claude" => Ok(ProviderId::Claude),
@@ -206,6 +207,32 @@ async fn fetch_models_internal(
 ) -> Result<ModelListResult, ApiError> {
     let provider = parse_provider_id(provider_raw)?;
     let key = resolve_api_key(&provider, api_key.as_deref(), &state.vault);
+
+    if provider == ProviderId::Embedded {
+        let Some(rt) = state.embedded_ai.as_ref() else {
+            return Ok(ModelListResult {
+                provider: "embedded".to_string(),
+                models: Vec::new(),
+                model_details: Vec::new(),
+                error: Some("Embedded AI runtime is not available".to_string()),
+                auth_required: Some(false),
+            });
+        };
+        let status = rt.status_snapshot().await;
+        let mut models = rt.list_installed_model_ids();
+        if let Some(active) = status.active_model_id.clone() {
+            if !models.contains(&active) {
+                models.insert(0, active);
+            }
+        }
+        return Ok(ModelListResult {
+            provider: "embedded".to_string(),
+            models,
+            model_details: Vec::new(),
+            error: None,
+            auth_required: Some(false),
+        });
+    }
 
     if is_local_provider(&provider) {
         let adapter = LocalAIAdapter::new(provider, endpoint_url, key).map_err(|e| match e {
@@ -324,7 +351,7 @@ pub fn classify_connection_error(
     let lower = raw.to_ascii_lowercase();
     let is_local = matches!(
         provider.trim().to_ascii_lowercase().as_str(),
-        "" | "ollama" | "lmstudio" | "llamacpp" | "vllm"
+        "" | "ollama" | "lmstudio" | "llamacpp" | "vllm" | "embedded"
     );
 
     if auth_required

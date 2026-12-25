@@ -49,16 +49,42 @@ pub async fn probe_gpu_encoders() -> GpuEncoderCapabilities {
                 .stderr(Stdio::null());
             apply_no_window(&mut cmd);
 
-            let res = tokio::time::timeout(Duration::from_secs(10), cmd.output()).await;
+            let Ok(mut child) = cmd.spawn() else {
+                return GpuEncoderCapabilities {
+                    available: vec!["libx264".to_string()],
+                    recommended: "libx264".to_string(),
+                };
+            };
+            let _job_guard = ProcessJobGuard::attach(&child);
+            let stdout_pipe = child.stdout.take();
+
+            let probe_fut = async {
+                let mut stdout_bytes = Vec::new();
+                if let Some(mut so) = stdout_pipe {
+                    use tokio::io::AsyncReadExt;
+                    let _ = so.read_to_end(&mut stdout_bytes).await;
+                }
+                let status = child.wait().await;
+                (status, stdout_bytes)
+            };
+
+            let res = tokio::time::timeout(Duration::from_secs(10), probe_fut).await;
             match res {
-                Ok(Ok(out)) if out.status.success() => {
-                    let stdout = String::from_utf8_lossy(&out.stdout);
+                Ok((Ok(status), stdout_bytes)) if status.success() => {
+                    let stdout = String::from_utf8_lossy(&stdout_bytes);
                     parse_gpu_encoders_output(&stdout)
                 }
-                _ => GpuEncoderCapabilities {
+                Ok(_) => GpuEncoderCapabilities {
                     available: vec!["libx264".to_string()],
                     recommended: "libx264".to_string(),
                 },
+                Err(_) => {
+                    kill_process_tree(&mut child).await;
+                    GpuEncoderCapabilities {
+                        available: vec!["libx264".to_string()],
+                        recommended: "libx264".to_string(),
+                    }
+                }
             }
         })
         .await

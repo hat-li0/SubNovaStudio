@@ -262,13 +262,14 @@ function saveConfigToStorage(config: TranslationConfig) {
   } catch {}
 }
 
-const LOCAL_PROVIDERS = ['ollama', 'lmstudio', 'llamacpp', 'vllm'];
+const LOCAL_PROVIDERS = ['ollama', 'lmstudio', 'llamacpp', 'vllm', 'embedded'];
 
 export const DEFAULT_PROVIDER_ENDPOINTS: Record<string, string> = {
   ollama: 'http://127.0.0.1:11434',
   lmstudio: 'http://127.0.0.1:1234/v1',
   llamacpp: 'http://127.0.0.1:8080/v1',
   vllm: 'http://127.0.0.1:8000/v1',
+  embedded: '',
   openai: 'https://api.openai.com/v1',
   deepseek: 'https://api.deepseek.com/v1',
   groq: 'https://api.groq.com/openai/v1',
