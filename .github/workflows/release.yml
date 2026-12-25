@@ -309,13 +309,39 @@ jobs:
             return ($idBytes | ForEach-Object { $_.ToString('X2') }) -join ''
           }
 
+          function Get-ResponseUtf8Text {
+            param([Parameter(Mandatory = $true)]$Response)
+            $text = $null
+            if ($Response.Content -is [byte[]]) {
+              $text = [System.Text.Encoding]::UTF8.GetString($Response.Content)
+            }
+            elseif ($null -ne $Response.RawContentStream) {
+              $stream = $Response.RawContentStream
+              if ($stream.CanSeek) {
+                $stream.Position = 0
+              }
+              $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8, $true, 1024, $true)
+              try {
+                $text = $reader.ReadToEnd()
+              }
+              finally {
+                $reader.Dispose()
+              }
+            }
+            else {
+              $text = "$($Response.Content)"
+            }
+            return $text.TrimStart([char]0xFEFF)
+          }
+
           $version = "$env:RELEASE_VERSION".Trim()
           $tagUrl = "https://github.com/${{ github.repository }}/releases/download/v${version}/latest.json"
           $latestUrl = "https://github.com/${{ github.repository }}/releases/latest/download/latest.json"
 
           $maxAttempts = 6
           $delaySeconds = 5
-          $latestBody = $null
+          $latestJson = $null
+          $remoteVersion = $null
           $lastError = $null
 
           for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
@@ -324,12 +350,37 @@ jobs:
               $tagResp = Invoke-WebRequest -Uri $tagUrl -Method Get -MaximumRedirection 10 -UseBasicParsing -Headers @{ 'User-Agent' = 'SubNova-Release-Gate' }
               $latestResp = Invoke-WebRequest -Uri $latestUrl -Method Get -MaximumRedirection 10 -UseBasicParsing -Headers @{ 'User-Agent' = 'SubNova-Release-Gate' }
 
-              if ([int]$tagResp.StatusCode -eq 200 -and [int]$latestResp.StatusCode -eq 200) {
-                $latestBody = $latestResp.Content
-                Write-Host "Both updater URLs returned HTTP 200."
-                break
+              if ([int]$tagResp.StatusCode -ne 200 -or [int]$latestResp.StatusCode -ne 200) {
+                $lastError = "Unexpected status codes: tag=$([int]$tagResp.StatusCode), latest=$([int]$latestResp.StatusCode)"
               }
-              $lastError = "Unexpected status codes: tag=$([int]$tagResp.StatusCode), latest=$([int]$latestResp.StatusCode)"
+              else {
+                $latestBody = Get-ResponseUtf8Text -Response $latestResp
+                if ([string]::IsNullOrWhiteSpace($latestBody)) {
+                  $lastError = 'Decoded latest.json body was empty.'
+                }
+                else {
+                  $snippet = ($latestBody -replace '[\r\n]+', ' ').Trim()
+                  if ($snippet.Length -gt 200) {
+                    $snippet = $snippet.Substring(0, 200) + '...'
+                  }
+                  try {
+                    $parsedJson = $latestBody | ConvertFrom-Json
+                    $candidateVersion = "$($parsedJson.version)".Trim() -replace '^v', ''
+                    if ($candidateVersion -ne $version) {
+                      $lastError = "Updater version mismatch: expected '$version', got '$candidateVersion' (payload snippet: $snippet)"
+                    }
+                    else {
+                      $latestJson = $parsedJson
+                      $remoteVersion = $candidateVersion
+                      Write-Host "Both updater URLs returned HTTP 200 and matched version $remoteVersion."
+                      break
+                    }
+                  }
+                  catch {
+                    $lastError = "Failed to parse latest.json: $($_.Exception.Message) (payload snippet: $snippet)"
+                  }
+                }
+              }
             }
             catch {
               $lastError = $_.Exception.Message
@@ -341,15 +392,8 @@ jobs:
             }
           }
 
-          if ([string]::IsNullOrWhiteSpace($latestBody)) {
-            Write-Error "Post-publish updater gate failed: could not fetch HTTP 200 from both '$tagUrl' and '$latestUrl'. Last error: $lastError"
-            exit 1
-          }
-
-          $latestJson = $latestBody | ConvertFrom-Json
-          $remoteVersion = "$($latestJson.version)".Trim() -replace '^v', ''
-          if ($remoteVersion -ne $version) {
-            Write-Error "Updater version mismatch: expected '$version', got '$remoteVersion'."
+          if ($null -eq $latestJson) {
+            Write-Error "Post-publish updater gate failed after $maxAttempts attempts for '$tagUrl' and '$latestUrl'. Last error: $lastError"
             exit 1
           }
 
