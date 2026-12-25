@@ -682,7 +682,11 @@ pub fn parse_whisper_json_full_cues(json_str: &str) -> MediaResult<Vec<SubtitleC
                          prob_count: &mut u32| {
                 let w = cur_word.trim();
                 if !w.is_empty() {
-                    let probability = (*prob_count > 0).then(|| *prob_sum / (*prob_count as f32));
+                    let probability = if *prob_count > 0 {
+                        Some(*prob_sum / (*prob_count as f32))
+                    } else {
+                        None
+                    };
                     words.push(WordTiming {
                         word: w.to_string(),
                         start_ms: cur_start.max(0),
