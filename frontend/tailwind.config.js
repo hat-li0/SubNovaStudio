@@ -8,29 +8,59 @@ export default {
   theme: {
     extend: {
       colors: {
+        studio: {
+          canvas: 'rgb(var(--bg-canvas-rgb) / <alpha-value>)',
+          surface: 'rgb(var(--bg-surface-rgb) / <alpha-value>)',
+          elevated: 'rgb(var(--bg-elevated-rgb) / <alpha-value>)',
+          hover: 'rgb(var(--bg-hover-rgb) / <alpha-value>)',
+          'border-subtle': 'var(--border-subtle)',
+          border: 'var(--border-default)',
+          'border-strong': 'var(--border-strong)',
+          primary: 'rgb(var(--text-primary-rgb) / <alpha-value>)',
+          secondary: 'rgb(var(--text-secondary-rgb) / <alpha-value>)',
+          muted: 'rgb(var(--text-muted-rgb) / <alpha-value>)',
+        },
+        accent: {
+          primary: 'rgb(var(--accent-primary-rgb) / <alpha-value>)',
+          hover: 'rgb(var(--accent-hover-rgb) / <alpha-value>)',
+          soft: 'var(--accent-soft)',
+          ink: '#06131C',
+        },
+        status: {
+          success: 'rgb(var(--status-success-rgb) / <alpha-value>)',
+          warning: 'rgb(var(--status-warning-rgb) / <alpha-value>)',
+          danger: 'rgb(var(--status-danger-rgb) / <alpha-value>)',
+        },
+        // Backward-compatible aliases mapped to DESIGN.md CSS variables
         obsidian: {
-          canvas: "#080A0E",
-          card: "#0F1218",
-          hover: "#171C26",
-          border: "#232A38",
-          subtle: "#2F384B",
+          canvas: 'rgb(var(--bg-canvas-rgb) / <alpha-value>)',
+          card: 'rgb(var(--bg-surface-rgb) / <alpha-value>)',
+          elevated: 'rgb(var(--bg-elevated-rgb) / <alpha-value>)',
+          hover: 'rgb(var(--bg-hover-rgb) / <alpha-value>)',
+          border: 'var(--border-default)',
+          subtle: 'var(--border-strong)',
         },
         brand: {
-          primary: "#F59E0B",
-          hover: "#D97706",
-          glow: "rgba(245, 158, 11, 0.16)",
+          primary: 'rgb(var(--accent-primary-rgb) / <alpha-value>)',
+          hover: 'rgb(var(--accent-hover-rgb) / <alpha-value>)',
+          glow: 'var(--accent-soft)',
         },
         signal: {
-          cyan: "#06B6D4",
-          emerald: "#10B981",
-          rose: "#F43F5E",
-        }
+          cyan: 'rgb(var(--accent-primary-rgb) / <alpha-value>)',
+          emerald: 'rgb(var(--status-success-rgb) / <alpha-value>)',
+          rose: 'rgb(var(--status-danger-rgb) / <alpha-value>)',
+        },
+      },
+      borderRadius: {
+        panel: '10px',
+        control: '6px',
+        badge: '4px',
       },
       fontFamily: {
-        sans: ['Cairo', 'Inter', '"IBM Plex Sans Arabic"', '"Segoe UI"', 'system-ui', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'monospace'],
-        arabic: ['Cairo', '"IBM Plex Sans Arabic"', '"Segoe UI"', 'system-ui', 'sans-serif'],
-      }
+        sans: ['"IBM Plex Sans Arabic"', 'Cairo', '"Segoe UI"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', '"Cascadia Code"', 'monospace'],
+        arabic: ['"IBM Plex Sans Arabic"', 'Cairo', '"Segoe UI"', 'system-ui', 'sans-serif'],
+      },
     },
   },
   plugins: [],

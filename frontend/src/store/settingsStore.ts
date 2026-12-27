@@ -323,6 +323,7 @@ const defaultConfig: TranslationConfig = {
   gemma4_fast_profile: 'auto',
   skip_songs: true,
   skip_signs: false,
+  bidi_rlm_anchor: true,
   arabic_font_name: DEFAULT_ARABIC_FONT,
 };
 
@@ -454,6 +455,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     } else if (provider === 'vllm') {
       defaultEndpoint = 'http://127.0.0.1:8000/v1';
       model = 'default';
+      batchSize = 6;
+      concurrency = 1;
+    } else if (provider === 'embedded') {
+      defaultEndpoint = '';
+      model = cur.provider === 'embedded' ? cur.model : '';
       batchSize = 6;
       concurrency = 1;
     }

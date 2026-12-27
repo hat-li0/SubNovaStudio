@@ -445,14 +445,6 @@ pub(crate) fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{200F}' | '\u{200E}' | '\u{202A}' | '\u{202B}' | '\u{202C}')
 }
 
-fn is_neutral_edge_punct(c: char) -> bool {
-    matches!(c, '.' | '!' | '؟' | '?' | '،' | '؛' | '…' | ':' | '-')
-}
-
-fn is_neutral_trailing_punct(c: char) -> bool {
-    matches!(c, '.' | '!' | '؟' | '?' | '،' | '؛' | '…' | ':')
-}
-
 fn strip_tags_bidi_and_punct(word: &str) -> String {
     let no_tags = any_ass_tag_re()
         .map_or(std::borrow::Cow::Borrowed(word), |re| re.replace_all(word, ""));
@@ -733,7 +725,26 @@ pub fn restore_formatting(
     sanitize_ass_tags(&format!("{}{}{}", meta.leading_tags, work, meta.trailing_tags))
 }
 
+fn is_sentence_end_punct(c: char) -> bool {
+    matches!(c, '.' | '!' | '؟' | '?' | '،' | '؛' | '…')
+}
+
+fn leading_sntag_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"^(?:__SNTAG[A-Z]*_\d+__)+")
+}
+
+fn trailing_sntag_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    subnova_core::static_regex(&RE, r"(?:__SNTAG[A-Z]*_\d+__)+$")
+}
+
 /// Canonicalizes Arabic BiDi controls on TagGuardian-masked text line-by-line.
+///
+/// Preserves valid `anchor_arabic_bidi` output (single leading `\u{200F}` on Arabic lines,
+/// plus trailing `\u{200F}` after sentence-end punctuation, between leading/trailing
+/// TagGuardian placeholders) with zero fixes, while canonicalizing unanchored mixed-LTR
+/// lines with `RLE`/`PDF` and collapsing duplicate or unbalanced BiDi controls.
 ///
 /// Guarantees strict idempotency: `canonicalize_arabic_bidi(&canonical).1 == 0` always.
 pub fn canonicalize_arabic_bidi(masked: &str) -> (String, usize) {
@@ -757,12 +768,45 @@ pub fn canonicalize_arabic_bidi(masked: &str) -> (String, usize) {
             continue;
         }
 
-        let stripped: String = line.chars().filter(|&c| !is_bidi_control(c)).collect();
+        let lead_end = leading_sntag_re()
+            .and_then(|re| re.find(line))
+            .map(|m| m.end())
+            .unwrap_or(0);
+        let trail_start = if lead_end < line.len() {
+            trailing_sntag_re()
+                .and_then(|re| re.find(&line[lead_end..]))
+                .map(|m| lead_end + m.start())
+                .unwrap_or(line.len())
+        } else {
+            line.len()
+        };
+        let lead_ph = &line[..lead_end];
+        let trail_ph = &line[trail_start..];
+        let mid = &line[lead_end..trail_start];
+
+        let stripped: String = mid.chars().filter(|&c| !is_bidi_control(c)).collect();
         let lead_ws_len = stripped.len() - stripped.trim_start().len();
         let trail_ws_start = stripped.trim_end().len();
         let lead_ws = &stripped[..lead_ws_len];
         let core = &stripped[lead_ws_len..trail_ws_start];
         let trail_ws = &stripped[trail_ws_start..];
+
+        let ends_with_sentence_punct = core
+            .chars()
+            .last()
+            .is_some_and(is_sentence_end_punct);
+
+        // Already valid `anchor_arabic_bidi` output: single leading RLM on Arabic lines
+        // plus trailing RLM after sentence-end punctuation (no extra BiDi controls).
+        let anchored_form = if ends_with_sentence_punct {
+            format!("{lead_ph}{lead_ws}{RLM}{core}{RLM}{trail_ws}{trail_ph}")
+        } else {
+            format!("{lead_ph}{lead_ws}{RLM}{core}{trail_ws}{trail_ph}")
+        };
+        if line == anchored_form {
+            out_lines.push(line.to_string());
+            continue;
+        }
 
         let core_no_ph = sntag_placeholder_re()
             .map_or(std::borrow::Cow::Borrowed(core), |re| {
@@ -772,23 +816,15 @@ pub fn canonicalize_arabic_bidi(masked: &str) -> (String, usize) {
         let has_mixed_ltr = core_visible
             .chars()
             .any(|c| c.is_ascii_alphabetic() || c.is_ascii_digit());
-        let ends_with_trailing_neutral = core_visible
-            .chars()
-            .last()
-            .is_some_and(is_neutral_trailing_punct);
-        let has_edge_neutral = core_visible.chars().next().is_some_and(is_neutral_edge_punct)
-            || core_visible.chars().last().is_some_and(is_neutral_edge_punct);
 
         let rebuilt = if has_mixed_ltr {
-            if ends_with_trailing_neutral {
-                format!("{lead_ws}{RLE}{core}{RLM}{PDF}{trail_ws}")
+            if ends_with_sentence_punct {
+                format!("{lead_ph}{lead_ws}{RLE}{core}{RLM}{PDF}{trail_ws}{trail_ph}")
             } else {
-                format!("{lead_ws}{RLE}{core}{PDF}{trail_ws}")
+                format!("{lead_ph}{lead_ws}{RLE}{core}{PDF}{trail_ws}{trail_ph}")
             }
-        } else if has_edge_neutral {
-            format!("{lead_ws}{RLM}{core}{RLM}{trail_ws}")
         } else {
-            stripped
+            anchored_form
         };
 
         if rebuilt != line {
@@ -853,7 +889,7 @@ pub fn anchor_arabic_bidi(text: &str) -> String {
         }
         let trimmed_mid = mid.trim_end();
         if let Some(last) = trimmed_mid.chars().last() {
-            if matches!(last, '.' | '!' | '؟' | '?' | '،' | '؛' | '…') {
+            if is_sentence_end_punct(last) {
                 let trailing_ws = &mid[trimmed_mid.len()..];
                 mid = format!("{trimmed_mid}{rlm}{trailing_ws}");
             }
@@ -1063,6 +1099,11 @@ mod tests {
         assert_eq!(c1, "\u{202B}وصل __SNTAG_0__Goku!\u{200F}\u{202C}");
         assert_eq!(canonicalize_arabic_bidi(&c1).1, 0);
 
+        let anchored_mixed = "\u{200F}وصل __SNTAG_0__Goku!\u{200F}";
+        let (cm, fm) = canonicalize_arabic_bidi(anchored_mixed);
+        assert_eq!(fm, 0);
+        assert_eq!(cm, anchored_mixed);
+
         let pure_punct = "مرحبا بكم!";
         let (c2, f2) = canonicalize_arabic_bidi(pure_punct);
         assert_eq!(f2, 1);
@@ -1072,12 +1113,17 @@ mod tests {
         let clean = "\u{200F}\u{200F}مرحبا بكم__SNTAG_0__";
         let (c3, f3) = canonicalize_arabic_bidi(clean);
         assert_eq!(f3, 1);
-        assert_eq!(c3, "مرحبا بكم__SNTAG_0__");
+        assert_eq!(c3, "\u{200F}مرحبا بكم__SNTAG_0__");
         assert_eq!(canonicalize_arabic_bidi(&c3).1, 0);
 
-        let english = "Hello world 123!";
-        let (c4, f4) = canonicalize_arabic_bidi(english);
+        let anchored_tagged = "__SNTAG_0__\u{200F}مرحبا!\u{200F}__SNTAG_1__";
+        let (c4, f4) = canonicalize_arabic_bidi(anchored_tagged);
         assert_eq!(f4, 0);
-        assert_eq!(c4, english);
+        assert_eq!(c4, anchored_tagged);
+
+        let english = "Hello world 123!";
+        let (c5, f5) = canonicalize_arabic_bidi(english);
+        assert_eq!(f5, 0);
+        assert_eq!(c5, english);
     }
 }

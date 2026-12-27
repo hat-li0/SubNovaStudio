@@ -271,6 +271,8 @@ pub fn restore_and_repair_ass_tags(
     }
 
     // 3. Re-insert missing original tags at safe boundaries so none are lost.
+    let no_placeholders_present = seen.is_empty();
+    let last_idx = protected.tokens.len().saturating_sub(1);
     let mut missing_tags_repaired = 0usize;
     let mut prepend_buf = String::new();
     let mut append_buf = String::new();
@@ -299,6 +301,17 @@ pub fn restore_and_repair_ass_tags(
             } else {
                 restored_tag_count += 1;
                 seen.insert(idx);
+                continue;
+            }
+        } else if no_placeholders_present {
+            // When translated text came from tag-stripped LLM output (no __SNTAG_ placeholders),
+            // only keep leading visual/positioning/opening blocks and a final closing style tag.
+            // Do not append orphaned mid-line inline override blocks onto the start/end of the line.
+            if idx == 0 || is_leading_visual_tag(token) {
+                prepend_buf.push_str(token);
+            } else if idx == last_idx && is_closing_style_tag(token) {
+                append_buf.push_str(token);
+            } else {
                 continue;
             }
         } else if is_leading_visual_tag(token) {
@@ -441,5 +454,19 @@ mod tests {
         assert!(report.missing_tags_repaired >= 1);
         assert!(report.unclosed_braces_repaired >= 1);
         assert!(report.is_lossless);
+    }
+
+    #[test]
+    fn tag_stripped_output_keeps_leading_and_final_closing_without_orphaned_inline_overrides() {
+        let src = r"{\an8\pos(640,120)}Hello {\fnArial\fs24\c&H00FFFF&\b1\i1}world{\i0}";
+        let protected = protect_ass_tags(src);
+        let (restored, report) = restore_and_repair_ass_tags(&protected, "مرحبا بالعالم");
+        assert_eq!(restored, r"{\an8\pos(640,120)}مرحبا بالعالم{\i0}");
+        assert!(!restored.contains(r"\fnArial"));
+        assert!(!restored.contains(r"\fs24"));
+        assert!(!restored.contains(r"\c&H00FFFF&"));
+        assert!(!restored.contains(r"\b1"));
+        assert!(!restored.contains(r"\i1"));
+        assert!(!report.is_lossless);
     }
 }

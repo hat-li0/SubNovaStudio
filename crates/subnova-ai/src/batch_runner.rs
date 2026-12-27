@@ -1,8 +1,7 @@
 use crate::cloud::{resolve_api_key, ClaudeAdapter, CloudOpenAIAdapter, GeminiAdapter};
-use crate::continuity::EpisodeContinuityTracker;
 use crate::gemma4_profile::{
-    build_gemma4_system_prompt, build_gemma4_user_prompt, parse_gemma4_numbered_response,
-    should_use_gemma4_profile,
+    build_gemma4_system_prompt_for_config, build_gemma4_user_prompt_with_next,
+    parse_gemma4_numbered_response, should_use_gemma4_profile,
 };
 use crate::json_repairer::repair_and_parse_translations;
 use crate::local::LocalAIAdapter;
@@ -922,7 +921,6 @@ impl BatchRunnerManager {
         }
 
         let batch_size = cfg.batch_size.max(1);
-        let mut continuity = EpisodeContinuityTracker::new(glossary);
         for chunk_indices in remaining_indices.chunks(batch_size) {
             if !self.wait_if_paused(ctrl).await {
                 return Err((BatchEpisodeStatus::Pending, "Cancelled".to_string()));
@@ -960,7 +958,7 @@ impl BatchRunnerManager {
             let mut problem_tries = 0usize;
             let mut translated_map: Option<HashMap<i64, String>> = None;
 
-            let effective_glossary = continuity.merge_with_user_glossary(glossary);
+            let effective_glossary: &[GlossaryEntry] = glossary;
             while problem_tries < MAX_PROBLEM_RETRIES {
                 if !self.wait_if_paused(ctrl).await {
                     return Err((BatchEpisodeStatus::Pending, "Cancelled".to_string()));
@@ -969,7 +967,7 @@ impl BatchRunnerManager {
                     .translate_batch_with_bisection(
                         &cfg,
                         local_adapter.as_ref(),
-                        &effective_glossary,
+                        effective_glossary,
                         &chunk_items,
                         &prev_ctx,
                     )
@@ -983,7 +981,7 @@ impl BatchRunnerManager {
                                 .translate_one_by_one(
                                     &cfg,
                                     local_adapter.as_ref(),
-                                    &effective_glossary,
+                                    effective_glossary,
                                     &chunk_items,
                                     &prev_ctx,
                                 )
@@ -1022,10 +1020,8 @@ impl BatchRunnerManager {
             };
 
             let mut db_updates = Vec::new();
-            let mut observed_pairs: Vec<(String, String)> = Vec::new();
-            for (cue_orig, clean, meta) in &chunk_items {
+            for (cue_orig, _clean, meta) in &chunk_items {
                 if let Some(raw_tr) = map.get(&cue_orig.id) {
-                    observed_pairs.push((clean.clone(), raw_tr.clone()));
                     let mut restored =
                         postprocess_translation(raw_tr, &cue_orig.text, meta, job.bidi_rlm_anchor);
                     let protected_src =
@@ -1044,7 +1040,6 @@ impl BatchRunnerManager {
                     db_updates.push((cue_orig.id, restored));
                 }
             }
-            continuity.observe_batch(&observed_pairs);
             ep.completed_cues = cues
                 .iter()
                 .filter(|c| !c.translated_text.trim().is_empty())
@@ -1371,15 +1366,14 @@ impl BatchRunnerManager {
             );
             (None, up, false)
         } else if use_g4 && !cfg.isolated_retry {
-            let sp = build_gemma4_system_prompt(
+            let sp = build_gemma4_system_prompt_for_config(cfg, active_glossary);
+            let up = build_gemma4_user_prompt_with_next(
                 &cfg.model,
-                &cfg.source_lang,
-                &cfg.target_lang,
-                active_glossary,
-                cfg.custom_instruction.as_deref(),
+                &cues_for_prompt,
+                prev_ctx,
+                &[],
+                &batch_glossary,
             );
-            let up =
-                build_gemma4_user_prompt(&cfg.model, &cues_for_prompt, prev_ctx, &batch_glossary);
             (Some(sp), up, false)
         } else {
             let sp = build_system_prompt(cfg, active_glossary, is_small_local);
@@ -1433,7 +1427,7 @@ impl BatchRunnerManager {
                     .await?
                     .content,
                 ProviderId::Gemini => GeminiAdapter::new(cfg.endpoint_url.as_deref(), key)?
-                    .chat(&cfg.model, &sys, &user_prompt, cfg.temperature)
+                    .chat_with_options(&cfg.model, &sys, &user_prompt, cfg.temperature, expect_json)
                     .await?
                     .content,
                 _ => CloudOpenAIAdapter::new(
@@ -1441,7 +1435,7 @@ impl BatchRunnerManager {
                     cfg.endpoint_url.as_deref(),
                     key,
                 )?
-                .chat(&cfg.model, &sys, &user_prompt, cfg.temperature)
+                .chat_with_options(&cfg.model, &sys, &user_prompt, cfg.temperature, expect_json)
                 .await?
                 .content,
             }

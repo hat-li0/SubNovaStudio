@@ -193,65 +193,68 @@ export const TopBar: React.FC<Props> = ({
   };
 
   return (
-    <header className="h-12 bg-obsidian-canvas border-b border-obsidian-border px-3 flex items-center justify-between gap-2 select-none shrink-0">
+    <header className="min-h-[44px] sm:min-h-0 sm:h-10 bg-studio-surface border-b border-studio-border-subtle px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 select-none shrink-0 overflow-x-hidden">
       {/* Start: Brand, Project Switcher & Telemetry */}
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-2 min-w-0 shrink">
         <button
           type="button"
           onClick={onOpenProjectsHub}
-          className="flex items-center gap-2 group shrink-0"
+          className="flex items-center gap-2 group shrink-0 min-h-[40px] sm:min-h-0"
           aria-label={t('openProjectsHub')}
         >
-          <div className="w-7 h-7 rounded-lg bg-brand-primary flex items-center justify-center shadow-md shadow-brand-primary/25 text-slate-950">
+          <div className="w-7 h-7 rounded-control bg-accent-primary flex items-center justify-center text-accent-ink">
             <Clapperboard className="w-4 h-4" />
           </div>
-          <span className="font-bold text-sm tracking-tight text-white group-hover:text-brand-primary transition-colors hidden sm:inline">
+          <span className="font-semibold text-sm tracking-tight text-studio-primary group-hover:text-accent-primary transition-colors hidden sm:inline whitespace-nowrap">
             {t('appTitle')}
           </span>
         </button>
 
-        <div className="h-4 w-px bg-obsidian-border shrink-0" />
+        <div className="h-4 w-px bg-studio-border shrink-0" />
 
         <button
           type="button"
           onClick={onOpenProjectsHub}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-xs text-slate-200 transition-colors max-w-[150px] lg:max-w-[220px]"
+          className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 min-h-[40px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-xs text-studio-primary transition-colors max-w-[125px] sm:max-w-[160px] lg:max-w-[200px] min-w-0 overflow-hidden whitespace-nowrap"
         >
           <span className="font-medium truncate">
             {currentProjectName || t('untitledProject')}
           </span>
-          <span className="text-[10px] text-slate-400 font-mono ltr-isolated shrink-0">
+          <span
+            dir="ltr"
+            className="text-[10px] text-studio-secondary font-mono tabular-nums ltr-isolated shrink-0"
+          >
             ({cuesCount})
           </span>
         </button>
 
         {/* System Health Indicators */}
-        <div className="hidden lg:flex items-center gap-1.5">
+        <div className="hidden 2xl:flex items-center gap-1.5 shrink-0">
           <div
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-badge text-[11px] border whitespace-nowrap shrink-0 ${
               health?.ffmpeg?.available
-                ? 'bg-emerald-950/40 border-emerald-800/40 text-emerald-400'
-                : 'bg-rose-950/40 border-rose-800/40 text-rose-400'
+                ? 'bg-status-success/10 border-status-success/35 text-status-success'
+                : 'bg-status-danger/10 border-status-danger/35 text-status-danger'
             }`}
             title={health?.ffmpeg?.version}
           >
-            {health?.ffmpeg?.available ? <CheckCircle2 className="w-2.5 h-2.5" /> : <AlertCircle className="w-2.5 h-2.5" />}
+            {health?.ffmpeg?.available ? <CheckCircle2 className="w-2.5 h-2.5 shrink-0" /> : <AlertCircle className="w-2.5 h-2.5 shrink-0" />}
             <span>{health?.ffmpeg?.available ? t('ffmpegReady') : t('ffmpegMissing')}</span>
           </div>
 
           <button
             type="button"
             onClick={() => { if (isLmStudioAuthRequired) onOpenSettingsModal(); }}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-badge text-[11px] border transition-colors whitespace-nowrap shrink-0 ${
               isLmStudioAuthRequired
-                ? 'bg-amber-950/40 border-amber-600/50 text-amber-300 hover:bg-amber-900/40 cursor-pointer'
+                ? 'bg-status-warning/15 border-status-warning/45 text-status-warning hover:bg-status-warning/20 cursor-pointer'
                 : isLocalAiOnline
-                ? 'bg-cyan-950/40 border-signal-cyan/40 text-signal-cyan'
-                : 'bg-obsidian-card border-obsidian-border text-slate-500'
+                ? 'bg-accent-soft border-accent-primary/35 text-accent-primary'
+                : 'bg-studio-elevated border-studio-border text-studio-secondary'
             }`}
             title={isLmStudioAuthRequired ? t('topBarLmStudioAuthTooltip') : undefined}
           >
-            <Cpu className="w-2.5 h-2.5" />
+            <Cpu className="w-2.5 h-2.5 shrink-0" />
             <span>
               {isLmStudioAuthRequired
                 ? (locale === 'ar' ? 'LM Studio (مطلوب توثيق)' : 'LM Studio (Auth)')
@@ -263,16 +266,21 @@ export const TopBar: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Center: Command Palette & Live Batch Mini Pill */}
-      <div className="flex items-center gap-2">
+      {/* Center: Command Palette & Live Batch Mini Badge */}
+      <div className="hidden sm:flex items-center gap-2 min-w-0 shrink-0">
         <button
           type="button"
           onClick={onOpenCommandPalette}
-          className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-slate-400 text-xs transition-colors"
+          aria-label={t('commandPalette')}
+          title={t('commandPalette')}
+          className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-secondary text-xs transition-colors whitespace-nowrap shrink-0"
         >
-          <Search className="w-3.5 h-3.5" />
-          <span>{t('commandPalette')}</span>
-          <kbd className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-[10px] font-mono text-slate-300 ltr-isolated">
+          <Search className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden 2xl:inline">{t('commandPalette')}</span>
+          <kbd
+            dir="ltr"
+            className="px-1.5 py-0.5 rounded-badge bg-studio-hover border border-studio-border text-[10px] font-mono text-studio-primary tabular-nums ltr-isolated shrink-0"
+          >
             Ctrl+K
           </kbd>
         </button>
@@ -281,7 +289,8 @@ export const TopBar: React.FC<Props> = ({
           <button
             type="button"
             onClick={onOpenBatchModal}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-signal-cyan/15 border border-signal-cyan/40 text-signal-cyan text-[11px] font-mono ltr-isolated"
+            dir="ltr"
+            className="flex items-center gap-1.5 px-2 py-0.5 rounded-badge bg-accent-soft border border-accent-primary/40 text-accent-primary text-[11px] font-mono tabular-nums ltr-isolated"
           >
             <Loader2 className="w-3 h-3 animate-spin" />
             <span>
@@ -294,7 +303,7 @@ export const TopBar: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => useTaskStore.getState().expandTask(runningTasks[0].id)}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-primary/15 border border-brand-primary/40 text-brand-primary text-[11px] font-medium hover:bg-brand-primary/25 transition-colors max-w-[220px]"
+            className="flex items-center gap-1.5 px-2 py-0.5 rounded-badge bg-accent-soft border border-accent-primary/40 text-accent-primary text-[11px] font-medium hover:bg-accent-primary/20 transition-colors max-w-[200px]"
             title={t('expandTask')}
           >
             <Loader2 className="w-3 h-3 animate-spin shrink-0" />
@@ -304,7 +313,10 @@ export const TopBar: React.FC<Props> = ({
                 : runningTasks[0].title}
             </span>
             {runningTasks[0].percent !== null && (
-              <span className="font-mono text-[10px] shrink-0 ltr-isolated">
+              <span
+                dir="ltr"
+                className="font-mono text-[10px] shrink-0 tabular-nums ltr-isolated"
+              >
                 {Math.round(runningTasks[0].percent)}%
               </span>
             )}
@@ -313,16 +325,16 @@ export const TopBar: React.FC<Props> = ({
       </div>
 
       {/* End: Studio Controls */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         {/* Undo / Redo */}
-        <div className="flex items-center gap-0.5 bg-obsidian-card p-0.5 rounded-md border border-obsidian-border">
+        <div className="hidden sm:flex items-center gap-0.5 bg-studio-elevated p-0.5 rounded-control border border-studio-border">
           <button
             type="button"
             onClick={handleUndo}
             disabled={!canUndo}
             aria-label={t('undo')}
             title={`${t('undo')} (Ctrl+Z)`}
-            className="p-1.5 rounded hover:bg-obsidian-hover disabled:opacity-30 text-slate-300 transition-colors"
+            className="p-1 rounded-control hover:bg-studio-hover disabled:opacity-30 text-studio-primary transition-colors"
           >
             <Undo2 className="w-3.5 h-3.5" />
           </button>
@@ -332,7 +344,7 @@ export const TopBar: React.FC<Props> = ({
             disabled={!canRedo}
             aria-label={t('redo')}
             title={`${t('redo')} (Ctrl+Y)`}
-            className="p-1.5 rounded hover:bg-obsidian-hover disabled:opacity-30 text-slate-300 transition-colors"
+            className="p-1 rounded-control hover:bg-studio-hover disabled:opacity-30 text-studio-primary transition-colors"
           >
             <Redo2 className="w-3.5 h-3.5" />
           </button>
@@ -343,11 +355,12 @@ export const TopBar: React.FC<Props> = ({
           type="button"
           onClick={handleManualSave}
           disabled={isSaving}
+          aria-label={t('save')}
           title={`${t('save')} (Ctrl+S)`}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs transition-colors ${
+          className={`flex items-center justify-center gap-1.5 px-2 sm:px-2.5 py-1 min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 rounded-control border text-xs transition-colors ${
             isDirty
-              ? 'bg-amber-950/40 border-brand-primary/60 text-brand-primary'
-              : 'bg-obsidian-card hover:bg-obsidian-hover border-obsidian-border text-slate-200'
+              ? 'bg-status-warning/15 border-status-warning/50 text-status-warning'
+              : 'bg-studio-elevated hover:bg-studio-hover border-studio-border text-studio-primary'
           }`}
         >
           <Save className="w-3.5 h-3.5" />
@@ -363,12 +376,12 @@ export const TopBar: React.FC<Props> = ({
           disabled={!canClearCache}
           aria-label={t('clearSessionCache')}
           title={t('clearSessionCacheTooltip')}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-obsidian-card hover:bg-obsidian-hover disabled:opacity-40 disabled:cursor-not-allowed border border-obsidian-border text-slate-200 text-xs transition-colors"
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover disabled:opacity-40 disabled:cursor-not-allowed border border-studio-border text-studio-primary text-xs transition-colors"
         >
           {isClearingCache ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-status-warning" />
           ) : (
-            <Eraser className="w-3.5 h-3.5 text-amber-400" />
+            <Eraser className="w-3.5 h-3.5 text-status-warning" />
           )}
           <span className="hidden xl:inline">{t('clearSessionCache')}</span>
         </button>
@@ -380,9 +393,9 @@ export const TopBar: React.FC<Props> = ({
           disabled={!currentProjectId}
           aria-label={t('topBarSnapshotsAria')}
           title={t('topBarSnapshotsTitle')}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-obsidian-card hover:bg-obsidian-hover disabled:opacity-40 disabled:cursor-not-allowed border border-obsidian-border text-slate-200 text-xs transition-colors"
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover disabled:opacity-40 disabled:cursor-not-allowed border border-studio-border text-studio-primary text-xs transition-colors"
         >
-          <History className="w-3.5 h-3.5 text-cyan-400" />
+          <History className="w-3.5 h-3.5 text-accent-primary" />
           <span className="hidden xl:inline">{t('topBarSnapshotsLabel')}</span>
         </button>
 
@@ -390,10 +403,10 @@ export const TopBar: React.FC<Props> = ({
         <button
           type="button"
           onClick={onOpenWhisperModal}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border hover:border-indigo-500/50 text-slate-200 font-medium text-xs transition-colors"
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border hover:border-accent-primary/50 text-studio-primary font-medium text-xs transition-colors"
           title={t('whisperTitle')}
         >
-          <Mic className="w-3.5 h-3.5 text-emerald-400" />
+          <Mic className="w-3.5 h-3.5 text-status-success" />
           <span className="hidden xl:inline">{t('whisperOpenBtn')}</span>
         </button>
 
@@ -401,13 +414,13 @@ export const TopBar: React.FC<Props> = ({
         <button
           type="button"
           onClick={onOpenSeriesBibleModal}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border hover:border-indigo-500/50 text-slate-200 font-medium text-xs transition-colors"
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border hover:border-accent-primary/50 text-studio-primary font-medium text-xs transition-colors"
           title={t('seriesBibleTitle')}
         >
-          <BookOpen className="w-3.5 h-3.5 text-indigo-400" />
+          <BookOpen className="w-3.5 h-3.5 text-accent-primary" />
           <span className="hidden xl:inline">{t('seriesBibleBtn')}</span>
           {currentProjectSeriesBibleId && (
-            <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-semibold">
+            <span className="px-1.5 py-0.5 rounded-badge bg-status-success/15 border border-status-success/40 text-status-success text-[10px] font-semibold">
               {t('seriesBibleBoundBadge')}
             </span>
           )}
@@ -417,9 +430,9 @@ export const TopBar: React.FC<Props> = ({
         <button
           type="button"
           onClick={onOpenBatchModal}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border hover:border-brand-primary/50 text-slate-200 font-medium text-xs transition-colors"
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border hover:border-accent-primary/50 text-studio-primary font-medium text-xs transition-colors"
         >
-          <Layers className="w-3.5 h-3.5 text-brand-primary" />
+          <Layers className="w-3.5 h-3.5 text-accent-primary" />
           <span className="hidden xl:inline">{t('batchQueue')}</span>
         </button>
 
@@ -427,10 +440,12 @@ export const TopBar: React.FC<Props> = ({
         <button
           type="button"
           onClick={onOpenExportModal}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-brand-primary hover:bg-brand-hover text-slate-950 font-bold text-xs shadow-md shadow-brand-primary/20 transition-colors"
+          aria-label={t('exportMux')}
+          title={t('exportMux')}
+          className="flex items-center justify-center gap-1.5 px-2.5 py-1 min-h-[40px] sm:min-h-0 rounded-control bg-accent-primary hover:bg-accent-hover text-accent-ink font-semibold text-xs transition-colors"
         >
-          <Download className="w-3.5 h-3.5" />
-          <span>{t('exportMux')}</span>
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden sm:inline">{t('exportMux')}</span>
         </button>
 
         {/* Focus Mode Toggle */}
@@ -439,10 +454,10 @@ export const TopBar: React.FC<Props> = ({
           onClick={onToggleFocusMode}
           aria-label={focusMode ? t('exitFocusMode') : t('focusMode')}
           title={focusMode ? t('exitFocusMode') : t('focusMode')}
-          className={`p-1.5 rounded-md border transition-colors ${
+          className={`hidden md:inline-flex items-center justify-center p-1.5 rounded-control border transition-colors ${
             focusMode
-              ? 'bg-brand-primary/20 border-brand-primary text-brand-primary'
-              : 'border-transparent hover:bg-obsidian-hover text-slate-400 hover:text-white'
+              ? 'bg-accent-soft border-accent-primary text-accent-primary'
+              : 'border-transparent hover:bg-studio-hover text-studio-secondary hover:text-studio-primary'
           }`}
         >
           {focusMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -454,9 +469,9 @@ export const TopBar: React.FC<Props> = ({
           onClick={toggleLocale}
           aria-label={t('switchLang')}
           title={t('switchLang')}
-          className="flex items-center gap-1 px-2 py-1.5 rounded-md bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-[11px] font-semibold text-slate-300 transition-colors"
+          className="flex items-center justify-center gap-1 px-2 py-1 min-h-[40px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-[11px] font-semibold text-studio-primary transition-colors"
         >
-          <Languages className="w-3.5 h-3.5 text-signal-cyan" />
+          <Languages className="w-3.5 h-3.5 text-accent-primary" />
           <span>{t('switchLang')}</span>
         </button>
 
@@ -466,7 +481,7 @@ export const TopBar: React.FC<Props> = ({
           onClick={onOpenSupportModal}
           aria-label={t('supportTopBarTooltip')}
           title={t('supportTopBarTooltip')}
-          className="p-1.5 rounded-md hover:bg-obsidian-hover text-rose-400/80 hover:text-rose-300 transition-colors"
+          className="hidden md:inline-flex items-center justify-center p-1.5 rounded-control hover:bg-studio-hover text-status-danger/80 hover:text-status-danger transition-colors"
         >
           <Heart className="w-4 h-4" />
         </button>
@@ -477,7 +492,7 @@ export const TopBar: React.FC<Props> = ({
           onClick={onOpenSettingsModal}
           aria-label={t('settings')}
           title={t('settings')}
-          className="p-1.5 rounded-md hover:bg-obsidian-hover text-slate-400 hover:text-white transition-colors"
+          className="flex items-center justify-center p-1.5 min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 rounded-control hover:bg-studio-hover text-studio-secondary hover:text-studio-primary transition-colors"
         >
           <Settings className="w-4 h-4" />
         </button>

@@ -16,10 +16,10 @@ export const ToastContainer: React.FC = () => {
     >
       {toasts.map((toast) => {
         const styles = {
-          success: 'bg-emerald-950/95 border-emerald-700/70 text-emerald-100',
-          error: 'bg-rose-950/95 border-rose-700/70 text-rose-100',
-          warning: 'bg-amber-950/95 border-amber-700/70 text-amber-100',
-          info: 'bg-obsidian-card/95 border-obsidian-subtle text-slate-100',
+          success: 'bg-studio-elevated border-status-success/50 text-studio-primary',
+          error: 'bg-studio-elevated border-status-danger/50 text-studio-primary',
+          warning: 'bg-studio-elevated border-status-warning/50 text-studio-primary',
+          info: 'bg-studio-elevated border-studio-border-strong text-studio-primary',
         }[toast.type];
 
         const Icon = {
@@ -30,17 +30,17 @@ export const ToastContainer: React.FC = () => {
         }[toast.type];
 
         const iconColor = {
-          success: 'text-emerald-400',
-          error: 'text-rose-400',
-          warning: 'text-amber-400',
-          info: 'text-signal-cyan',
+          success: 'text-status-success',
+          error: 'text-status-danger',
+          warning: 'text-status-warning',
+          info: 'text-accent-primary',
         }[toast.type];
 
         return (
           <div
             key={toast.id}
             role={toast.type === 'error' ? 'alert' : 'status'}
-            className={`pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-lg border shadow-2xl text-xs ${styles}`}
+            className={`pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-panel border text-xs ${styles}`}
           >
             <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${iconColor}`} />
             <div className="flex-1 leading-relaxed whitespace-pre-line break-words min-w-0">
@@ -51,7 +51,7 @@ export const ToastContainer: React.FC = () => {
                     key={idx}
                     dir="ltr"
                     style={{ unicodeBidi: 'isolate' }}
-                    className="mt-1 font-mono text-[11px] bg-black/25 px-2 py-1 rounded break-all select-all text-left"
+                    className="mt-1 font-mono text-xs bg-studio-canvas px-2 py-1 rounded-badge break-all select-all text-start"
                   >
                     {line}
                   </div>

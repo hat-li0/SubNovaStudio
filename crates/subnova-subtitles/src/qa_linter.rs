@@ -1157,4 +1157,38 @@ mod tests {
         assert_eq!(diacritic_issues[0].code, "arabic_diacritics_ambiguity");
         assert!(!diacritic_issues[0].auto_fixable);
     }
+
+    #[test]
+    fn anchored_arabic_bidi_produces_zero_bidi_qc_warnings() {
+        use crate::formatting::anchor_arabic_bidi;
+
+        let samples = vec![
+            r"{\an8}مرحبا!",
+            r"{\an8}مرحبا بكم{\i0}",
+            r"{\pos(640,120)}وصل Goku!",
+            "مرحبا بكم في عالم جديد",
+        ];
+        let cues: Vec<SubtitleCue> = samples
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| SubtitleCue {
+                id: i as i64 + 1,
+                start_ms: (i as i64) * 3000,
+                end_ms: (i as i64) * 3000 + 2500,
+                text: "Hello world".to_string(),
+                translated_text: anchor_arabic_bidi(s),
+                ..Default::default()
+            })
+            .collect();
+
+        let issues = scan_qc_issues_with_options(&cues, &[], 25.0, 42, QcScanOptions::default());
+        let bidi_issues: Vec<_> = issues
+            .iter()
+            .filter(|i| i.category == QcIssueCategory::ArabicRtlBidi)
+            .collect();
+        assert!(
+            bidi_issues.is_empty(),
+            "Expected zero ArabicRtlBidi warnings for anchored output, got: {bidi_issues:?}"
+        );
+    }
 }

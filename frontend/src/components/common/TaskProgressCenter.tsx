@@ -100,20 +100,20 @@ export const TaskProgressCenter: React.FC = () => {
           aria-labelledby="task-progress-modal-title"
           className="fixed inset-0 z-[70] bg-black/75 flex items-center justify-center p-4"
         >
-          <div className="bg-obsidian-card border border-obsidian-border rounded-2xl w-full max-w-md shadow-lg overflow-hidden flex flex-col">
+          <div className="bg-studio-elevated border border-studio-border rounded-panel w-full max-w-md overflow-hidden flex flex-col">
             {/* Header */}
-            <div className="flex items-center justify-between px-5 py-4 border-b border-obsidian-border bg-obsidian-hover/50">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-studio-border-subtle bg-studio-surface">
               <div className="flex items-center gap-2.5 min-w-0">
                 {(() => {
                   const Icon = getTaskIcon(modalTask.kind);
                   return (
-                    <div className="w-8 h-8 rounded-lg bg-brand-primary/15 border border-brand-primary/40 flex items-center justify-center text-brand-primary shrink-0">
+                    <div className="w-8 h-8 rounded-control bg-accent-soft border border-accent-primary/30 flex items-center justify-center text-accent-primary shrink-0">
                       {modalTask.status === 'running' ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
                       ) : modalTask.status === 'completed' ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        <CheckCircle2 className="w-4 h-4 text-status-success" />
                       ) : modalTask.status === 'failed' ? (
-                        <AlertCircle className="w-4 h-4 text-rose-400" />
+                        <AlertCircle className="w-4 h-4 text-status-danger" />
                       ) : (
                         <Icon className="w-4 h-4" />
                       )}
@@ -121,10 +121,10 @@ export const TaskProgressCenter: React.FC = () => {
                   );
                 })()}
                 <div className="flex flex-col min-w-0">
-                  <h3 id="task-progress-modal-title" className="text-sm font-bold text-slate-100 truncate">
+                  <h3 id="task-progress-modal-title" className="text-[15px] font-semibold tracking-tight text-studio-primary truncate">
                     {modalTask.title}
                   </h3>
-                  <span className="text-[10px] text-slate-400 font-mono ltr-isolated">
+                  <span className="text-xs text-studio-secondary font-mono tabular-nums ltr-isolated" dir="ltr">
                     {t('elapsedTime')}: {formatElapsed(modalTask.startedAt, modalTask.finishedAt)}
                   </span>
                 </div>
@@ -133,7 +133,7 @@ export const TaskProgressCenter: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => dismissTask(modalTask.id)}
-                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+                  className="p-1.5 rounded-control text-studio-secondary hover:text-studio-primary hover:bg-studio-hover transition-colors"
                   aria-label={t('closeBtn')}
                 >
                   <X className="w-4 h-4" />
@@ -146,7 +146,7 @@ export const TaskProgressCenter: React.FC = () => {
               {modalTask.filename && (
                 <div
                   dir="ltr"
-                  className="px-2.5 py-1.5 rounded-md bg-obsidian-canvas border border-obsidian-border font-mono text-[11px] text-slate-300 truncate ltr-isolated text-left"
+                  className="px-2.5 py-1.5 rounded-control bg-studio-canvas border border-studio-border-subtle font-mono text-xs text-studio-secondary truncate ltr-isolated text-start"
                 >
                   {modalTask.filename}
                 </div>
@@ -154,27 +154,27 @@ export const TaskProgressCenter: React.FC = () => {
 
               {/* Stage + Percent */}
               <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-200 font-medium truncate">{modalTask.stage}</span>
-                <span className="font-mono text-[11px] text-brand-primary font-bold shrink-0 ltr-isolated">
+                <span className="text-studio-primary font-medium truncate">{modalTask.stage}</span>
+                <span dir="ltr" className="font-mono text-xs text-accent-primary font-semibold shrink-0 ltr-isolated tabular-nums">
                   {modalTask.percent !== null ? `${Math.round(modalTask.percent)}%` : t('inProgress')}
                 </span>
               </div>
 
               {/* Progress Bar */}
-              <div className="w-full h-2.5 rounded-full bg-obsidian-hover overflow-hidden border border-obsidian-border/60">
+              <div className="w-full h-2 rounded-full bg-studio-hover overflow-hidden border border-studio-border-subtle">
                 {modalTask.percent !== null ? (
                   <div
                     style={{ width: `${Math.min(100, Math.max(0, modalTask.percent))}%` }}
-                    className={`h-full transition-all duration-300 rounded-full ${
+                    className={`h-full transition-[width] duration-200 rounded-full ${
                       modalTask.status === 'failed'
-                        ? 'bg-rose-500'
+                        ? 'bg-status-danger'
                         : modalTask.status === 'completed'
-                        ? 'bg-emerald-500'
-                        : 'bg-gradient-to-r from-brand-primary via-amber-400 to-signal-cyan'
+                        ? 'bg-status-success'
+                        : 'bg-accent-primary'
                     }`}
                   />
                 ) : (
-                  <div className="h-full rounded-full bg-gradient-to-r from-brand-primary via-amber-400 to-signal-cyan subnova-indeterminate-bar" />
+                  <div className="h-full rounded-full bg-accent-primary subnova-indeterminate-bar" />
                 )}
               </div>
 
@@ -249,7 +249,7 @@ export const TaskProgressCenter: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => dismissTask(modalTask.id)}
-                  className="px-4 py-1.5 rounded-lg bg-brand-primary hover:bg-brand-hover text-slate-950 font-bold text-xs transition-colors"
+                  className="px-4 py-1.5 rounded-control bg-accent-primary hover:bg-accent-hover text-accent-ink font-semibold text-xs transition-colors"
                 >
                   {t('closeBtn')}
                 </button>
@@ -270,7 +270,7 @@ export const TaskProgressCenter: React.FC = () => {
             return (
               <div
                 key={task.id}
-                className="pointer-events-auto bg-obsidian-card/95 border border-obsidian-border rounded-xl p-3 shadow-2xl flex flex-col gap-2 text-xs"
+                className="pointer-events-auto bg-studio-elevated border border-studio-border rounded-panel p-3 flex flex-col gap-2 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -327,20 +327,20 @@ export const TaskProgressCenter: React.FC = () => {
                   )}
                 </div>
 
-                <div className="w-full h-1.5 rounded-full bg-obsidian-hover overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-studio-hover overflow-hidden">
                   {task.percent !== null ? (
                     <div
                       style={{ width: `${Math.min(100, Math.max(0, task.percent))}%` }}
-                      className={`h-full transition-all duration-300 rounded-full ${
+                      className={`h-full transition-[width] duration-200 rounded-full ${
                         task.status === 'failed'
-                          ? 'bg-rose-500'
+                          ? 'bg-status-danger'
                           : task.status === 'completed'
-                          ? 'bg-emerald-500'
-                          : 'bg-brand-primary'
+                          ? 'bg-status-success'
+                          : 'bg-accent-primary'
                       }`}
                     />
                   ) : (
-                    <div className="h-full rounded-full bg-brand-primary subnova-indeterminate-bar" />
+                    <div className="h-full rounded-full bg-accent-primary subnova-indeterminate-bar" />
                   )}
                 </div>
               </div>

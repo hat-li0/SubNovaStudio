@@ -142,7 +142,8 @@ async fn test_oracle_41_43_translation_job_isolated_retry_and_session_cache_rout
                             "endpoint_url": format!("{}/v1", mock_llm.uri()),
                             "model": "qwen2.5-7b",
                             "batch_size": 5,
-                            "use_translation_cache": true
+                            "use_translation_cache": true,
+                            "bidi_rlm_anchor": false
                         }
                     })
                     .to_string(),

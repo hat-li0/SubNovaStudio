@@ -48,7 +48,39 @@ fn is_arabic_stopword(w: &str) -> bool {
             | "أنا" | "نحن" | "أنت" | "انت" | "كان" | "كانت" | "يكون" | "تكون" | "ليس" | "ليست"
             | "كل" | "بعض" | "غير" | "بين" | "بعد" | "قبل" | "حتى" | "إذا" | "اذا" | "لو" | "أو"
             | "ثم" | "لكن" | "ولكن" | "يا" | "أيها" | "أيتها" | "التي" | "الذي" | "الذين" | "لقد"
+            | "هل" | "ماذا" | "لماذا" | "كيف" | "متى" | "أين" | "اين" | "كم" | "أي" | "اي"
+            | "أليس" | "اليس" | "ألا" | "الا" | "بل" | "إذن" | "اذن" | "إنما" | "انما"
+            | "بأن" | "بان" | "لأن" | "لان" | "لعل" | "ليت" | "عسى"
     )
+}
+
+fn is_sentence_initial(src: &str, match_start: usize) -> bool {
+    let prefix = src[..match_start].trim_end();
+    if prefix.is_empty() {
+        return true;
+    }
+    matches!(
+        prefix.chars().last(),
+        Some('.' | '!' | '?' | '…' | ':' | '—' | '-' | '(' | '[' | '"' | '\'' | '“' | '‘' | '\n' | '\r')
+    )
+}
+
+fn select_unique_top_candidate(
+    counts: &HashMap<String, usize>,
+    min_count: usize,
+) -> Option<String> {
+    let mut ranked: Vec<(&String, usize)> = counts.iter().map(|(k, &v)| (k, v)).collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let (top_term, top_cnt) = ranked.first()?;
+    if *top_cnt < min_count {
+        return None;
+    }
+    if let Some(&(_, second_cnt)) = ranked.get(1) {
+        if second_cnt >= *top_cnt {
+            return None;
+        }
+    }
+    Some((*top_term).clone())
 }
 
 fn has_arabic(s: &str) -> bool {
@@ -109,6 +141,7 @@ pub struct EpisodeContinuityTracker {
     locked_index: HashMap<String, usize>,
     observations: HashMap<String, HashMap<String, usize>>,
     gender_observations: HashMap<String, (usize, usize)>,
+    mid_sentence_proper: HashSet<String>,
 }
 
 impl EpisodeContinuityTracker {
@@ -138,6 +171,7 @@ impl EpisodeContinuityTracker {
             locked_index: HashMap::new(),
             observations: HashMap::new(),
             gender_observations: HashMap::new(),
+            mid_sentence_proper: HashSet::new(),
         }
     }
 
@@ -176,6 +210,24 @@ impl EpisodeContinuityTracker {
     }
 
     pub fn observe_batch(&mut self, pairs: &[(String, String)]) {
+        // Pre-scan mid-sentence capitalized proper nouns across the batch so
+        // sentence-initial occurrences are only counted once confirmed mid-sentence.
+        if let Some(re) = single_proper_re() {
+            for (clean_src, clean_tr) in pairs {
+                if clean_src.trim().is_empty() || !has_arabic(clean_tr) {
+                    continue;
+                }
+                for caps in re.captures_iter(clean_src) {
+                    if let Some(m) = caps.get(1) {
+                        let word = m.as_str().trim();
+                        if !is_english_stopword(word) && !is_sentence_initial(clean_src, m.start()) {
+                            self.mid_sentence_proper.insert(word.to_ascii_lowercase());
+                        }
+                    }
+                }
+            }
+        }
+
         for (clean_src, clean_tr) in pairs {
             if clean_src.trim().is_empty() || !has_arabic(clean_tr) {
                 continue;
@@ -184,6 +236,7 @@ impl EpisodeContinuityTracker {
 
             // 1. Multi-word Title Case entities (e.g., "Survey Corps", "Wall Maria")
             let mut covered_words: HashSet<String> = HashSet::new();
+            let mut multi_entities: Vec<String> = Vec::new();
             if let Some(re) = multi_word_entity_re() {
                 for caps in re.captures_iter(clean_src) {
                     let mut parts: Vec<&str> = caps[1].split_whitespace().collect();
@@ -197,31 +250,64 @@ impl EpisodeContinuityTracker {
                     for p in &parts {
                         covered_words.insert(p.to_ascii_lowercase());
                     }
-                    let key = phrase.to_ascii_lowercase();
-                    if self.user_terms.contains(&key) {
+                    multi_entities.push(phrase);
+                }
+            }
+
+            // Collect non-stopword single-word proper nouns in this cue.
+            let mut single_entities: Vec<(String, usize)> = Vec::new();
+            if let Some(re) = single_proper_re() {
+                for caps in re.captures_iter(clean_src) {
+                    let Some(m) = caps.get(1) else {
+                        continue;
+                    };
+                    let word = m.as_str().trim();
+                    let w_lower = word.to_ascii_lowercase();
+                    if is_english_stopword(word) || covered_words.contains(&w_lower) {
                         continue;
                     }
-                    let cands = extract_candidate_arabic_targets(clean_tr, true);
-                    if let Some(first_cand) = cands.first() {
-                        let counts = self.observations.entry(key.clone()).or_default();
-                        let c = counts.entry(first_cand.clone()).or_insert(0);
-                        *c += 1;
-                        self.observe_locked_term(&phrase, first_cand, None);
+                    single_entities.push((word.to_string(), m.start()));
+                }
+            }
+
+            let cue_entity_count = multi_entities.len() + single_entities.len();
+            let allow_gender = cue_entity_count <= 1;
+
+            for phrase in multi_entities {
+                let key = phrase.to_ascii_lowercase();
+                if self.user_terms.contains(&key) {
+                    continue;
+                }
+                let cands = extract_candidate_arabic_targets(clean_tr, true);
+                if cands.is_empty() {
+                    continue;
+                }
+                let counts = self.observations.entry(key.clone()).or_default();
+                let mut seen_in_cue = HashSet::new();
+                for cand in cands {
+                    if seen_in_cue.insert(cand.clone()) {
+                        *counts.entry(cand).or_insert(0) += 1;
+                    }
+                }
+                if !self.locked_index.contains_key(&key) {
+                    if let Some(best_tgt) = select_unique_top_candidate(counts, 2) {
+                        self.observe_locked_term(&phrase, &best_tgt, None);
                     }
                 }
             }
 
             // 2. Recurring single-word proper nouns
-            if let Some(re) = single_proper_re() {
-                for caps in re.captures_iter(clean_src) {
-                    let word = caps[1].trim();
-                    let w_lower = word.to_ascii_lowercase();
-                    if is_english_stopword(word)
-                        || covered_words.contains(&w_lower)
-                        || self.user_terms.contains(&w_lower)
-                    {
-                        continue;
-                    }
+            for (word, match_start) in single_entities {
+                let w_lower = word.to_ascii_lowercase();
+                if self.user_terms.contains(&w_lower) {
+                    continue;
+                }
+                if is_sentence_initial(clean_src, match_start)
+                    && !self.mid_sentence_proper.contains(&w_lower)
+                {
+                    continue;
+                }
+                if allow_gender {
                     if let Some(g) = inferred_gender {
                         let entry = self.gender_observations.entry(w_lower.clone()).or_default();
                         if g == "female" {
@@ -230,40 +316,39 @@ impl EpisodeContinuityTracker {
                             entry.1 += 1;
                         }
                     }
-                    let resolved_gender = self.gender_observations.get(&w_lower).and_then(|&(f, m)| {
-                        if f > 0 && m == 0 {
-                            Some("female")
-                        } else if m > 0 && f == 0 {
-                            Some("male")
-                        } else {
-                            None
-                        }
-                    });
-                    if let Some(&idx) = self.locked_index.get(&w_lower) {
-                        if self.locked_terms[idx].gender.is_none() && resolved_gender.is_some() {
-                            self.locked_terms[idx].gender = resolved_gender.map(str::to_string);
-                        }
-                        continue;
+                }
+                let resolved_gender = self.gender_observations.get(&w_lower).and_then(|&(f, m)| {
+                    if f > 0 && m == 0 {
+                        Some("female")
+                    } else if m > 0 && f == 0 {
+                        Some("male")
+                    } else {
+                        None
                     }
-                    let cands = extract_candidate_arabic_targets(clean_tr, false);
-                    if cands.is_empty() {
-                        continue;
+                });
+                if let Some(&idx) = self.locked_index.get(&w_lower) {
+                    if allow_gender
+                        && self.locked_terms[idx].gender.is_none()
+                        && resolved_gender.is_some()
+                    {
+                        self.locked_terms[idx].gender = resolved_gender.map(str::to_string);
                     }
-                    let counts = self.observations.entry(w_lower.clone()).or_default();
-                    let mut seen_in_cue = HashSet::new();
-                    for cand in cands {
-                        if seen_in_cue.insert(cand.clone()) {
-                            let cnt = counts.entry(cand).or_insert(0);
-                            *cnt += 1;
-                        }
+                    continue;
+                }
+                let cands = extract_candidate_arabic_targets(clean_tr, false);
+                if cands.is_empty() {
+                    continue;
+                }
+                let counts = self.observations.entry(w_lower.clone()).or_default();
+                let mut seen_in_cue = HashSet::new();
+                for cand in cands {
+                    if seen_in_cue.insert(cand.clone()) {
+                        let cnt = counts.entry(cand).or_insert(0);
+                        *cnt += 1;
                     }
-                    let maybe_lock = counts
-                        .iter()
-                        .max_by_key(|(_, &v)| v)
-                        .and_then(|(tgt, &cnt)| if cnt >= 2 { Some(tgt.clone()) } else { None });
-                    if let Some(best_tgt) = maybe_lock {
-                        self.observe_locked_term(word, &best_tgt, resolved_gender);
-                    }
+                }
+                if let Some(best_tgt) = select_unique_top_candidate(counts, 2) {
+                    self.observe_locked_term(&word, &best_tgt, resolved_gender);
                 }
             }
         }
@@ -537,5 +622,58 @@ mod tests {
         assert!(cands.iter().any(|c| c.term == "Survey Corps" && c.occurrences >= 2));
         assert!(cands.iter().all(|c| !c.term.eq_ignore_ascii_case("Titan")));
         assert!(cands.iter().all(|c| c.term != "RareTerm"));
+    }
+
+    #[test]
+    fn arabic_interrogative_stopword_hal_is_filtered() {
+        assert!(is_arabic_stopword("هل"));
+        assert!(is_arabic_stopword("ماذا"));
+        assert!(is_arabic_stopword("لماذا"));
+        assert!(is_arabic_stopword("كيف"));
+    }
+
+    #[test]
+    fn multi_word_entity_does_not_lock_on_first_occurrence() {
+        let mut tracker = EpisodeContinuityTracker::new(&[]);
+        tracker.observe_batch(&[(
+            "we visit Wall Maria today".to_string(),
+            "زر سور ماريا اليوم".to_string(),
+        )]);
+        assert!(tracker.locked_terms().is_empty());
+
+        tracker.observe_batch(&[(
+            "they defend Wall Maria now".to_string(),
+            "دافع عن سور ماريا الآن".to_string(),
+        )]);
+        let locked = tracker.locked_terms();
+        assert_eq!(locked.len(), 1, "{locked:?}");
+        assert_eq!(locked[0].term, "Wall Maria");
+        assert_eq!(locked[0].target, "سور ماريا");
+    }
+
+    #[test]
+    fn single_word_sentence_initial_and_multi_entity_gender_rules() {
+        let mut tracker = EpisodeContinuityTracker::new(&[]);
+        // Sentence-initial only should NOT lock
+        tracker.observe_batch(&[
+            ("Maybe tomorrow".to_string(), "ربما غدا".to_string()),
+            ("Maybe later".to_string(), "ربما لاحقا".to_string()),
+        ]);
+        assert!(tracker.locked_terms().is_empty());
+
+        // Mid-sentence proper noun locks, and gender is only attached when <= 1 entity per cue
+        tracker.observe_batch(&[
+            (
+                "we ask Mikasa about Eren".to_string(),
+                "هي سألت ميكاسا عن إيرين".to_string(),
+            ),
+            (
+                "then tell Mikasa now".to_string(),
+                "أخبر ميكاسا الآن".to_string(),
+            ),
+        ]);
+        let mikasa = tracker.locked_terms().iter().find(|e| e.term == "Mikasa");
+        assert!(mikasa.is_some(), "{:?}", tracker.locked_terms());
+        assert_eq!(mikasa.and_then(|m| m.gender.as_deref()), None);
     }
 }

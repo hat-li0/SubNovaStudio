@@ -174,6 +174,31 @@ pub fn compute_glossary_hash(glossary: &[GlossaryEntry], glossary_injection: boo
     hex[..16].to_string()
 }
 
+pub fn compute_prompt_context_hash(config: &TranslationConfig) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("{:?}", config.style_preset).as_bytes());
+    hasher.update(b"\x1f");
+    hasher.update(
+        config
+            .custom_system_prompt
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .as_bytes(),
+    );
+    hasher.update(b"\x1f");
+    hasher.update(
+        config
+            .custom_instruction
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .as_bytes(),
+    );
+    let hex = format!("{:x}", hasher.finalize());
+    hex[..16].to_string()
+}
+
 pub fn make_session_dedup_key(
     clean_text: &str,
     speaker: Option<&str>,
@@ -187,6 +212,16 @@ pub fn make_session_dedup_key(
         Some(s) => format!("{clean_text}||spk:{s}||gl:{glossary_hash}"),
         None => format!("{clean_text}||gl:{glossary_hash}"),
     }
+}
+
+pub fn make_session_dedup_key_with_context(
+    clean_text: &str,
+    speaker: Option<&str>,
+    glossary_hash: &str,
+    context_hash: &str,
+) -> String {
+    let base = make_session_dedup_key(clean_text, speaker, glossary_hash);
+    format!("{base}||ctx:{context_hash}")
 }
 
 fn term_matches_text(haystack_lower: &str, needle: &str) -> bool {
@@ -573,15 +608,34 @@ pub fn build_system_prompt(
     let target_lang = &config.target_lang;
     let is_tg = is_translategemma_model(&config.model);
 
+    let custom_instruction_str = config
+        .custom_instruction
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("\n\nSPECIAL DIRECTIVE FOR THIS BATCH: {s}"))
+        .unwrap_or_default();
+
     if config.isolated_retry {
         let json_contract = if is_small_local || is_tg {
             "{\"translations\": [{\"id\": 1, \"translation\": \"...\"}]}"
         } else {
             "[{\"id\": 1, \"translation\": \"...\"}]"
         };
+        let style_desc = if matches!(config.style_preset, StylePreset::Custom) {
+            config
+                .custom_system_prompt
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Natural Modern Standard Arabic")
+        } else {
+            style_preset_description(&config.style_preset)
+        };
         return format!(
-            "Translate this single {source_lang} subtitle line into concise, natural Modern Standard {target_lang} (الفصحى السلسة). \
-             Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes.\n\n\
+            "Translate this single {source_lang} subtitle line into concise, natural Modern Standard {target_lang} (الفصحى السلسة).\n\
+             Style: {style_desc}\n\
+             Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes.{custom_instruction_str}\n\n\
              Return ONLY valid JSON:\n{json_contract}"
         );
     }
@@ -592,13 +646,6 @@ pub fn build_system_prompt(
         &[]
     };
     let glossary_str = build_glossary_block(active_glossary, is_small_local, is_tg);
-    let custom_instruction_str = config
-        .custom_instruction
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("\n\nSPECIAL DIRECTIVE FOR THIS BATCH: {s}"))
-        .unwrap_or_default();
 
     if is_small_local || is_tg {
         let tg_style = if matches!(config.style_preset, StylePreset::Custom) {

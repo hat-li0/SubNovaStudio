@@ -14,6 +14,7 @@ export const GlossaryManager: React.FC = () => {
   const openStudio = useWorksStore((s) => s.openStudio);
   const openResearch = useWorksStore((s) => s.openResearch);
   const t = useI18nStore((s) => s.t);
+  const isAr = useI18nStore((s) => s.locale) === 'ar';
 
   const glossary = currentProject?.glossary || [];
 
@@ -21,6 +22,7 @@ export const GlossaryManager: React.FC = () => {
   const [target, setTarget] = useState('');
   const [notes, setNotes] = useState('');
   const [gender, setGender] = useState<string>('term');
+  const [keepOriginal, setKeepOriginal] = useState(false);
   const [editingOriginalTerm, setEditingOriginalTerm] = useState<string | null>(null);
   const [searchQ, setSearchQ] = useState('');
   const [isRecognizing, setIsRecognizing] = useState(false);
@@ -67,6 +69,7 @@ export const GlossaryManager: React.FC = () => {
     setTarget('');
     setNotes('');
     setGender('term');
+    setKeepOriginal(false);
     setEditingOriginalTerm(null);
   };
 
@@ -79,6 +82,7 @@ export const GlossaryManager: React.FC = () => {
       notes: notes.trim() || undefined,
       gender: gender !== 'term' ? gender : undefined,
       category: isChar ? 'character' : gender === 'forbidden' ? 'forbidden' : 'term',
+      keep_original: keepOriginal || undefined,
     };
     const removeKey = (editingOriginalTerm || term.trim()).toLowerCase();
     const updated = [
@@ -96,6 +100,7 @@ export const GlossaryManager: React.FC = () => {
     setTarget(entry.target);
     setNotes(entry.notes || '');
     setGender(entry.gender || 'term');
+    setKeepOriginal(Boolean(entry.keep_original));
   };
 
   const handleRemove = (termToRemove: string) => {
@@ -217,6 +222,15 @@ export const GlossaryManager: React.FC = () => {
             />
           </div>
         </div>
+        <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none mt-0.5">
+          <input
+            type="checkbox"
+            checked={keepOriginal}
+            onChange={(e) => setKeepOriginal(e.target.checked)}
+            className="rounded border-obsidian-border bg-obsidian-hover accent-brand-primary"
+          />
+          <span>{isAr ? 'إبقاء المصطلح الأصلي دون ترجمة' : 'Keep original term untranslated'}</span>
+        </label>
         <div className="flex items-center justify-end gap-2 mt-1">
           {editingOriginalTerm && (
             <button
@@ -283,6 +297,11 @@ export const GlossaryManager: React.FC = () => {
                   {entry.gender === 'forbidden' && (
                     <span className="px-1.5 py-0.2 text-[9px] rounded bg-rose-950/70 text-rose-300 border border-rose-700/40">
                       {t('glossaryBadgeForbidden')}
+                    </span>
+                  )}
+                  {entry.keep_original && (
+                    <span className="px-1.5 py-0.2 text-[9px] rounded bg-amber-950/70 text-amber-300 border border-amber-700/40">
+                      {isAr ? 'إبقاء الأصل' : 'Keep Original'}
                     </span>
                   )}
                 </div>

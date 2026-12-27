@@ -342,7 +342,7 @@ pub struct TranslationConfig {
     pub skip_signs: bool,
     #[serde(default = "default_true")]
     pub skip_songs: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub bidi_rlm_anchor: bool,
     #[serde(default = "default_true")]
     pub use_translation_cache: bool,

@@ -334,6 +334,7 @@ Dialogue: 0,0:00:13.00,0:00:15.00,Default,,0,0,0,,{\\p1\\pos(100,200)}m 0 0 l 10
         &cues,
         &SerializeOptions {
             mode: ExportMode::Translated,
+            bidi_rlm_anchor: false,
             font_name: "Cairo".to_string(),
             preserve_source_style: true,
             raw_ass_header: parsed.raw_ass_header,
@@ -404,6 +405,7 @@ Dialogue: 0,0:00:13.00,0:00:15.00,ED_Eng2,,0,0,0,,Beyond the wall
         &cues,
         &SerializeOptions {
             mode: ExportMode::Translated,
+            bidi_rlm_anchor: false,
             font_name: "Cairo".to_string(),
             preserve_source_style: true,
             raw_ass_header: parsed.raw_ass_header,
@@ -460,6 +462,7 @@ fn test_source_default_font_preserves_original_ass_fonts_and_falls_back_for_srt(
         &cues,
         &SerializeOptions {
             mode: ExportMode::Translated,
+            bidi_rlm_anchor: false,
             font_name: "__source_default__".to_string(),
             preserve_source_style: true,
             raw_ass_header: Some(raw_header),
@@ -474,6 +477,7 @@ fn test_source_default_font_preserves_original_ass_fonts_and_falls_back_for_srt(
         &cues,
         &SerializeOptions {
             mode: ExportMode::Translated,
+            bidi_rlm_anchor: false,
             font_name: "__source_default__".to_string(),
             preserve_source_style: false,
             raw_ass_header: None,

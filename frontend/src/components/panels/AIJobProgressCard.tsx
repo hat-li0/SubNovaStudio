@@ -52,26 +52,34 @@ export const AIJobProgressCard: React.FC<Props> = ({
     }
   })();
 
+  const progressBarClass = (() => {
+    if (activeJob.status === 'failed') return 'bg-status-danger';
+    if (activeJob.status === 'paused' || isPartialCompleted) return 'bg-status-warning';
+    if (activeJob.status === 'completed') return 'bg-status-success';
+    if (activeJob.status === 'running') return 'bg-accent-primary';
+    return 'bg-studio-muted';
+  })();
+
   return (
-    <div className="bg-obsidian-canvas p-3 rounded-md border border-indigo-900/60 flex flex-col gap-2">
-      <div className="flex items-center justify-between text-xs">
-        <span className="font-semibold text-slate-200 flex items-center gap-1">
+    <div className="bg-studio-canvas p-3 rounded-panel border border-studio-border flex flex-col gap-2">
+      <div className="flex items-center justify-between text-xs gap-2">
+        <span className="font-semibold text-studio-primary flex items-center gap-1">
           <span>{t('jobLabel')}</span>
-          <span className="ltr-isolated font-mono">#{activeJob.id}</span>
+          <span dir="ltr" className="ltr-isolated font-mono tabular-nums">#{activeJob.id}</span>
         </span>
         <span
-          className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+          className={`px-2 py-0.5 rounded-badge text-[11px] font-medium border ${
             activeJob.status === 'running'
-              ? 'bg-emerald-950 text-emerald-400 animate-pulse'
+              ? 'bg-accent-soft border-accent-primary/35 text-accent-primary animate-pulse'
               : activeJob.status === 'paused'
-              ? 'bg-amber-950 text-amber-300'
+              ? 'bg-status-warning/15 border-status-warning/35 text-status-warning'
               : isPartialCompleted
-              ? 'bg-amber-950 text-amber-300 border border-amber-700/50'
+              ? 'bg-status-warning/15 border-status-warning/40 text-status-warning'
               : activeJob.status === 'completed'
-              ? 'bg-indigo-950 text-indigo-300'
+              ? 'bg-status-success/15 border-status-success/35 text-status-success'
               : activeJob.status === 'failed'
-              ? 'bg-rose-950 text-rose-300'
-              : 'bg-slate-800 text-slate-400'
+              ? 'bg-status-danger/15 border-status-danger/35 text-status-danger'
+              : 'bg-studio-elevated border-studio-border text-studio-secondary'
           }`}
         >
           {statusLabel}
@@ -79,25 +87,25 @@ export const AIJobProgressCard: React.FC<Props> = ({
       </div>
 
       {/* Progress Bar */}
-      <div className="w-full bg-obsidian-hover rounded-full h-2 overflow-hidden">
+      <div className="w-full bg-studio-elevated rounded-full h-2 overflow-hidden">
         <div
           style={{ width: `${percent}%` }}
-          className="bg-indigo-500 h-full transition-[width] duration-300 rounded-full"
+          className={`${progressBarClass} h-full transition-[width] duration-300 rounded-full`}
         />
       </div>
 
-      <div className="flex items-center justify-between text-[11px] text-slate-400">
+      <div className="flex items-center justify-between text-[11px] text-studio-secondary gap-2">
         <span className="flex items-center gap-1">
-          <span className="font-mono ltr-isolated">
+          <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-studio-primary">
             {translatedCount} / {activeJob.total_cues}
           </span>
           <span>{t('jobCuesUnit')}</span>
-          <span className="font-mono ltr-isolated">({percent}%)</span>
+          <span dir="ltr" className="font-mono tabular-nums ltr-isolated">({percent}%)</span>
         </span>
         <div className="flex items-center gap-2">
           <span className="flex items-center gap-1">
             <span>{t('jobBatchLabel')}</span>
-            <span className="font-mono ltr-isolated">
+            <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-studio-primary">
               {activeJob.current_batch} / {activeJob.total_batches}
             </span>
           </span>
@@ -105,29 +113,29 @@ export const AIJobProgressCard: React.FC<Props> = ({
       </div>
 
       {/* Honest 3-way Breakdown */}
-      <div className="grid grid-cols-3 gap-1 text-[10px] text-center">
-        <div className="px-1.5 py-1 rounded bg-emerald-950/40 border border-emerald-800/40 text-emerald-300">
-          <div className="text-[9px] text-slate-400">{t('jobActuallyTranslated')}</div>
-          <div className="font-mono font-bold ltr-isolated">{translatedCount}</div>
+      <div className="grid grid-cols-3 gap-1.5 text-center">
+        <div className="px-1.5 py-1.5 rounded-control bg-status-success/10 border border-status-success/30 text-status-success">
+          <div className="text-[11px] text-studio-secondary">{t('jobActuallyTranslated')}</div>
+          <div dir="ltr" className="font-mono font-bold tabular-nums ltr-isolated text-xs">{translatedCount}</div>
         </div>
-        <div className="px-1.5 py-1 rounded bg-slate-900/70 border border-slate-700/50 text-slate-300">
-          <div className="text-[9px] text-slate-400">{t('jobIntentionallySkipped')}</div>
-          <div className="font-mono font-bold ltr-isolated">{skippedCount}</div>
+        <div className="px-1.5 py-1.5 rounded-control bg-studio-elevated border border-studio-border text-studio-primary">
+          <div className="text-[11px] text-studio-secondary">{t('jobIntentionallySkipped')}</div>
+          <div dir="ltr" className="font-mono font-bold tabular-nums ltr-isolated text-xs">{skippedCount}</div>
         </div>
         <div
-          className={`px-1.5 py-1 rounded border ${
+          className={`px-1.5 py-1.5 rounded-control border ${
             untranslatedCount > 0
-              ? 'bg-rose-950/60 border-rose-700/60 text-rose-300'
-              : 'bg-slate-900/70 border-slate-700/50 text-slate-400'
+              ? 'bg-status-danger/15 border-status-danger/40 text-status-danger'
+              : 'bg-studio-elevated border-studio-border text-studio-secondary'
           }`}
         >
-          <div className="text-[9px] text-slate-400">{t('jobRemainingUntranslated')}</div>
-          <div className="font-mono font-bold ltr-isolated">{untranslatedCount}</div>
+          <div className="text-[11px] text-studio-secondary">{t('jobRemainingUntranslated')}</div>
+          <div dir="ltr" className="font-mono font-bold tabular-nums ltr-isolated text-xs">{untranslatedCount}</div>
         </div>
       </div>
 
       {activeJob.error_message && (
-        <div className="p-2 rounded bg-rose-950/60 border border-rose-800/50 text-rose-300 text-[11px] leading-relaxed">
+        <div className="p-2 rounded-control bg-status-danger/15 border border-status-danger/40 text-status-danger text-[11px] leading-relaxed">
           {activeJob.error_message}
         </div>
       )}
@@ -138,9 +146,9 @@ export const AIJobProgressCard: React.FC<Props> = ({
             <button
               type="button"
               onClick={onRetryUntranslated}
-              className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded bg-amber-950/80 hover:bg-amber-900/80 text-amber-200 border border-amber-700/50 text-[11px] font-semibold transition-colors"
+              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 min-h-[44px] sm:min-h-0 rounded-control bg-status-warning/15 hover:bg-status-warning/25 text-status-warning border border-status-warning/40 text-xs font-semibold transition-colors"
             >
-              <RotateCcw className="w-3 h-3 shrink-0" />
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
               <span>{t('jobRetryRemainingOnly')}</span>
             </button>
           )}
@@ -149,9 +157,9 @@ export const AIJobProgressCard: React.FC<Props> = ({
               type="button"
               onClick={onFilterUntranslated}
               title={t('jobShowUntranslatedTitle')}
-              className="flex items-center justify-center gap-1 py-1.5 px-2 rounded bg-obsidian-hover hover:bg-slate-800 text-slate-200 border border-obsidian-border text-[11px] transition-colors"
+              className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover text-studio-primary border border-studio-border text-xs transition-colors"
             >
-              <Filter className="w-3 h-3 text-amber-400 shrink-0" />
+              <Filter className="w-3.5 h-3.5 text-status-warning shrink-0" />
               <span>{t('jobShowUntranslatedBtn')}</span>
             </button>
           )}
@@ -162,36 +170,40 @@ export const AIJobProgressCard: React.FC<Props> = ({
       <div className="flex items-center gap-2 pt-1">
         {activeJob.status === 'running' ? (
           <button
+            type="button"
             onClick={onPause}
-            className="flex-1 flex items-center justify-center gap-1 py-1 rounded bg-amber-950/70 hover:bg-amber-900/80 text-amber-300 border border-amber-800/40 text-xs transition-colors"
+            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-status-warning/15 hover:bg-status-warning/25 text-status-warning border border-status-warning/40 text-xs font-medium transition-colors"
           >
-            <Pause className="w-3 h-3" />
+            <Pause className="w-3.5 h-3.5" />
             <span>{t('jobPause')}</span>
           </button>
         ) : activeJob.status === 'paused' ? (
           <button
+            type="button"
             onClick={onResume}
-            className="flex-1 flex items-center justify-center gap-1 py-1 rounded bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-800/40 text-xs transition-colors"
+            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-status-success/15 hover:bg-status-success/25 text-status-success border border-status-success/40 text-xs font-medium transition-colors"
           >
-            <Play className="w-3 h-3" />
+            <Play className="w-3.5 h-3.5" />
             <span>{t('jobResume')}</span>
           </button>
         ) : null}
 
         {isRunningOrPaused ? (
           <button
+            type="button"
             onClick={onCancel}
-            className="flex-1 flex items-center justify-center gap-1 py-1 rounded bg-rose-950/70 hover:bg-rose-900/80 text-rose-300 border border-rose-800/40 text-xs transition-colors"
+            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-status-danger/15 hover:bg-status-danger/25 text-status-danger border border-status-danger/40 text-xs font-medium transition-colors"
           >
-            <XCircle className="w-3 h-3" />
+            <XCircle className="w-3.5 h-3.5" />
             <span>{t('jobCancel')}</span>
           </button>
         ) : onDismiss ? (
           <button
+            type="button"
             onClick={onDismiss}
-            className="flex-1 flex items-center justify-center gap-1 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs transition-colors"
+            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover text-studio-primary border border-studio-border text-xs font-medium transition-colors"
           >
-            <X className="w-3 h-3" />
+            <X className="w-3.5 h-3.5" />
             <span>{t('jobClose')}</span>
           </button>
         ) : null}

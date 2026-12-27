@@ -257,20 +257,20 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
   return (
     <section
       aria-label={isAr ? 'إدارة النماذج المحلية المثبتة' : 'Manage installed local models'}
-      className={`rounded-xl border border-obsidian-border bg-obsidian-card text-slate-100 ${
+      className={`rounded-panel border border-studio-border bg-studio-surface text-studio-primary ${
         compact ? 'p-3.5 space-y-3' : 'p-5 space-y-4'
       }`}
     >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-obsidian-border pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-studio-border pb-3">
         <div className="space-y-1">
-          <h2 className={`text-base font-bold text-slate-100 ${arTextClass}`}>
+          <h2 className={`text-base font-bold text-studio-primary ${arTextClass}`}>
             {isAr ? 'إدارة النماذج المثبتة' : 'Installed Models'}
           </h2>
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <HardDrive className="h-3.5 w-3.5 shrink-0 text-signal-cyan" aria-hidden="true" />
+          <div className="flex items-center gap-2 text-xs text-studio-secondary">
+            <HardDrive className="h-3.5 w-3.5 shrink-0 text-accent-primary" aria-hidden="true" />
             <span>{t('localAiManagedStorage')}:</span>
-            <span className="ltr-isolated tabular-nums font-semibold text-slate-200">
+            <span dir="ltr" className="ltr-isolated tabular-nums font-mono font-semibold text-studio-primary">
               {formatSizeGb(managedStorageBytes)}
             </span>
           </div>
@@ -283,7 +283,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
             disabled={isLoading || isBusy}
             aria-label={isAr ? 'تحديث قائمة النماذج' : 'Refresh model list'}
             title={isAr ? 'تحديث قائمة النماذج' : 'Refresh model list'}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-obsidian-border bg-obsidian-canvas text-slate-300 transition-colors duration-150 ease-out hover:border-obsidian-subtle hover:bg-obsidian-hover hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+            className="inline-flex min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] items-center justify-center rounded-control border border-studio-border bg-studio-elevated text-studio-secondary transition-colors duration-150 ease-out hover:border-studio-border-strong hover:bg-studio-hover hover:text-studio-primary disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
           >
             <RefreshCw
               className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
@@ -295,7 +295,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
             type="button"
             onClick={() => void handleImportModel()}
             disabled={isBusy}
-            className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand-primary px-3.5 text-sm font-bold text-obsidian-canvas transition-colors duration-150 ease-out hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-obsidian-card"
+            className="inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-2 rounded-control bg-accent-primary px-3.5 text-sm font-bold text-accent-ink transition-colors duration-150 ease-out hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-offset-2 focus-visible:ring-offset-studio-surface"
           >
             {isImporting ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -312,10 +312,10 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center gap-2.5 rounded-lg border border-brand-primary/40 bg-brand-primary/10 px-3.5 py-2.5 text-sm text-amber-100"
+          className="flex items-center gap-2.5 rounded-control border border-accent-primary/40 bg-accent-soft px-3.5 py-2.5 text-sm text-studio-primary"
         >
           <Loader2
-            className="h-4 w-4 shrink-0 animate-spin text-brand-primary"
+            className="h-4 w-4 shrink-0 animate-spin text-accent-primary"
             aria-hidden="true"
           />
           <span className={`font-semibold ${arTextClass}`}>
@@ -330,21 +330,21 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
       {resolvedFeedback && (
         <div
           role={resolvedFeedback.tone === 'error' ? 'alert' : 'status'}
-          className={`flex items-start justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-sm ${
+          className={`flex items-start justify-between gap-3 rounded-control border px-3.5 py-2.5 text-sm ${
             resolvedFeedback.tone === 'success'
-              ? 'border-signal-emerald/35 bg-signal-emerald/10 text-emerald-100'
-              : 'border-signal-rose/40 bg-signal-rose/10 text-rose-100'
+              ? 'border-status-success/35 bg-status-success/10 text-studio-primary'
+              : 'border-status-danger/40 bg-status-danger/10 text-studio-primary'
           }`}
         >
           <div className="flex items-start gap-2.5 min-w-0">
             {resolvedFeedback.tone === 'success' ? (
               <CheckCircle2
-                className="mt-0.5 h-4 w-4 shrink-0 text-signal-emerald"
+                className="mt-0.5 h-4 w-4 shrink-0 text-status-success"
                 aria-hidden="true"
               />
             ) : (
               <AlertTriangle
-                className="mt-0.5 h-4 w-4 shrink-0 text-signal-rose"
+                className="mt-0.5 h-4 w-4 shrink-0 text-status-danger"
                 aria-hidden="true"
               />
             )}
@@ -353,7 +353,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
                 {resolvedFeedback.title}
               </p>
               {resolvedFeedback.detail && (
-                <p className={`text-xs text-slate-200/90 break-words ${arTextClass}`}>
+                <p className={`text-xs text-studio-secondary break-words ${arTextClass}`}>
                   {resolvedFeedback.detail}
                 </p>
               )}
@@ -364,7 +364,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
             type="button"
             onClick={() => setFeedback(null)}
             aria-label={isAr ? 'إغلاق التنبيه' : 'Dismiss notification'}
-            className="rounded p-1 text-slate-300 transition-colors duration-150 ease-out hover:bg-obsidian-hover hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+            className="rounded-control p-1.5 text-studio-secondary transition-colors duration-150 ease-out hover:bg-studio-hover hover:text-studio-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -375,10 +375,10 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
       {loadErrorMessage && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-lg border border-signal-rose/40 bg-signal-rose/10 px-3.5 py-3 text-sm text-rose-100"
+          className="flex items-start gap-2.5 rounded-control border border-status-danger/40 bg-status-danger/10 px-3.5 py-3 text-sm text-studio-primary"
         >
           <AlertTriangle
-            className="mt-0.5 h-4 w-4 shrink-0 text-signal-rose"
+            className="mt-0.5 h-4 w-4 shrink-0 text-status-danger"
             aria-hidden="true"
           />
           <p className={arTextClass}>{loadErrorMessage}</p>
@@ -387,8 +387,8 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
 
       {/* Loading State */}
       {isLoading ? (
-        <div className="flex items-center justify-center gap-2.5 py-8 text-sm text-slate-400">
-          <Loader2 className="h-4 w-4 animate-spin text-brand-primary" aria-hidden="true" />
+        <div className="flex items-center justify-center gap-2.5 py-8 text-sm text-studio-secondary">
+          <Loader2 className="h-4 w-4 animate-spin text-accent-primary" aria-hidden="true" />
           <span>
             {isAr
               ? 'جاري تحميل قائمة النماذج المثبتة...'
@@ -396,13 +396,13 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
           </span>
         </div>
       ) : models.length === 0 && !loadErrorMessage ? (
-        <div className="rounded-lg border border-dashed border-obsidian-border bg-obsidian-canvas/60 px-4 py-7 text-center space-y-1.5">
-          <p className={`text-sm font-semibold text-slate-200 ${arTextClass}`}>
+        <div className="rounded-panel border border-dashed border-studio-border bg-studio-canvas/60 px-4 py-7 text-center space-y-1.5">
+          <p className={`text-sm font-semibold text-studio-primary ${arTextClass}`}>
             {isAr
               ? 'لا توجد نماذج محلية مثبتة حالياً'
               : 'No local models installed yet'}
           </p>
-          <p className={`text-xs text-slate-400 ${arTextClass}`}>
+          <p className={`text-xs text-studio-secondary ${arTextClass}`}>
             {isAr
               ? 'يمكنك تثبيت نموذج من الكتالوج أو استيراد ملف GGUF محفوظ على جهازك مباشرة.'
               : 'Install a model from the catalog or import a GGUF file saved on your PC.'}
@@ -420,48 +420,48 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
             return (
               <li
                 key={entry.id}
-                className={`rounded-lg border transition-colors duration-150 ease-out ${
+                className={`rounded-panel border transition-colors duration-150 ease-out ${
                   entry.is_active
-                    ? 'border-signal-emerald/45 bg-obsidian-canvas'
+                    ? 'border-status-success/45 bg-studio-canvas'
                     : !entry.file_exists
-                      ? 'border-signal-rose/35 bg-obsidian-canvas/80'
-                      : 'border-obsidian-border bg-obsidian-canvas/70 hover:border-obsidian-subtle'
+                      ? 'border-status-danger/35 bg-studio-canvas/80'
+                      : 'border-studio-border bg-studio-canvas/70 hover:border-studio-border-strong'
                 } ${compact ? 'p-3' : 'p-4'}`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   {/* Model Info */}
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-bold text-slate-100 ltr-isolated break-all">
+                      <h3 dir="ltr" className="text-sm font-bold font-mono text-studio-primary ltr-isolated break-all">
                         {entry.display_name}
                       </h3>
 
-                      <span className="ltr-isolated tabular-nums text-xs font-semibold text-slate-300">
+                      <span dir="ltr" className="ltr-isolated tabular-nums font-mono text-xs font-semibold text-studio-secondary">
                         {formatSizeGb(entry.size_bytes)}
                       </span>
 
                       {/* Source Badge */}
                       {entry.source === 'catalog' ? (
-                        <span className="inline-flex items-center rounded-md border border-signal-cyan/30 bg-signal-cyan/10 px-2 py-0.5 text-xs font-semibold text-signal-cyan">
+                        <span className="inline-flex items-center rounded-badge border border-accent-primary/30 bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent-primary">
                           {t('localAiSourceCatalog')}
                         </span>
                       ) : (
-                        <span className="inline-flex items-center rounded-md border border-brand-primary/35 bg-brand-primary/10 px-2 py-0.5 text-xs font-semibold text-brand-primary">
+                        <span className="inline-flex items-center rounded-badge border border-studio-border-strong bg-studio-elevated px-2 py-0.5 text-xs font-semibold text-studio-primary">
                           {t('localAiSourceImported')}
                         </span>
                       )}
 
                       {/* Active Badge */}
                       {entry.is_active && (
-                        <span className="inline-flex items-center gap-1.5 rounded-md border border-signal-emerald/50 bg-signal-emerald/20 px-2.5 py-0.5 text-xs font-bold text-emerald-200">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-signal-emerald" aria-hidden="true" />
+                        <span className="inline-flex items-center gap-1.5 rounded-badge border border-status-success/45 bg-status-success/15 px-2.5 py-0.5 text-xs font-bold text-status-success">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-status-success" aria-hidden="true" />
                           <span>{t('localAiActiveNowBadge')}</span>
                         </span>
                       )}
 
                       {/* Missing File Warning */}
                       {!entry.file_exists && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-signal-rose/40 bg-signal-rose/15 px-2 py-0.5 text-xs font-semibold text-signal-rose">
+                        <span className="inline-flex items-center gap-1 rounded-badge border border-status-danger/40 bg-status-danger/15 px-2 py-0.5 text-xs font-semibold text-status-danger">
                           <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                           <span>{t('localAiFileMissing')}</span>
                         </span>
@@ -469,14 +469,15 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
                     </div>
 
                     {compatibilityHint && (
-                      <p className={`text-xs text-slate-300 ${arTextClass}`}>
+                      <p className={`text-xs text-studio-secondary ${arTextClass}`}>
                         {compatibilityHint}
                       </p>
                     )}
 
                     {!compact && entry.path && (
                       <p
-                        className="truncate text-xs text-slate-400 ltr-isolated"
+                        dir="ltr"
+                        className="truncate text-xs font-mono tabular-nums text-studio-secondary ltr-isolated"
                         title={entry.path}
                       >
                         {entry.path}
@@ -490,10 +491,10 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
                       type="button"
                       onClick={() => void handleActivate(entry)}
                       disabled={!canActivate}
-                      className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+                      className={`inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-control border px-3 text-xs font-bold transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
                         entry.is_active
-                          ? 'border-signal-emerald/30 bg-signal-emerald/10 text-signal-emerald cursor-default'
-                          : 'border-obsidian-subtle bg-obsidian-card text-slate-100 hover:border-brand-primary/60 hover:bg-obsidian-hover disabled:cursor-not-allowed disabled:opacity-45'
+                          ? 'border-status-success/35 bg-status-success/10 text-status-success cursor-default'
+                          : 'border-studio-border-strong bg-studio-elevated text-studio-primary hover:border-accent-primary/60 hover:bg-studio-hover disabled:cursor-not-allowed disabled:opacity-45'
                       }`}
                     >
                       {isActivating ? (
@@ -523,7 +524,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
                       }
                       disabled={isBusy}
                       aria-expanded={isConfirmingDelete}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-obsidian-border bg-obsidian-card px-2.5 text-xs font-semibold text-slate-300 transition-colors duration-150 ease-out hover:border-signal-rose/50 hover:bg-signal-rose/10 hover:text-signal-rose disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal-rose"
+                      className="inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-control border border-studio-border bg-studio-elevated px-2.5 text-xs font-semibold text-studio-secondary transition-colors duration-150 ease-out hover:border-status-danger/50 hover:bg-status-danger/10 hover:text-status-danger disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-status-danger"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{t('localAiDeleteBtn')}</span>
@@ -536,15 +537,15 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
                   <div
                     role="region"
                     aria-label={isAr ? 'تأكيد حذف النموذج' : 'Confirm model deletion'}
-                    className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-signal-rose/35 bg-signal-rose/10 px-3 py-2.5 text-xs"
+                    className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-control border border-status-danger/35 bg-status-danger/10 px-3 py-2.5 text-xs"
                   >
-                    <p className={`text-rose-100 ${arTextClass}`}>
+                    <p className={`text-studio-primary ${arTextClass}`}>
                       {entry.source === 'catalog' ? (
                         <>
                           {isAr
                             ? 'سيُحذف الملف من القرص وتُحرّر مساحة '
                             : 'This will delete the file from disk and free '}
-                          <span className="ltr-isolated tabular-nums font-bold text-slate-50">
+                          <span dir="ltr" className="ltr-isolated tabular-nums font-mono font-bold text-studio-primary">
                             {formatSizeGb(entry.size_bytes)}
                           </span>
                         </>
@@ -560,7 +561,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
                         disabled={isDeleting}
-                        className="inline-flex h-7 items-center rounded-md border border-obsidian-subtle bg-obsidian-card px-2.5 font-semibold text-slate-200 transition-colors duration-150 ease-out hover:bg-obsidian-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+                        className="inline-flex min-h-[44px] sm:min-h-[36px] items-center rounded-control border border-studio-border-strong bg-studio-elevated px-2.5 font-semibold text-studio-primary transition-colors duration-150 ease-out hover:bg-studio-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
                       >
                         {t('confirmCancel')}
                       </button>
@@ -568,7 +569,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
                         type="button"
                         onClick={() => void handleConfirmDelete(entry)}
                         disabled={isDeleting}
-                        className="inline-flex h-7 items-center gap-1.5 rounded-md bg-signal-rose px-3 font-bold text-white transition-colors duration-150 ease-out hover:bg-rose-600 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal-rose"
+                        className="inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-control bg-status-danger px-3 font-bold text-white transition-colors duration-150 ease-out hover:bg-status-danger/90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-status-danger"
                       >
                         {isDeleting && (
                           <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />

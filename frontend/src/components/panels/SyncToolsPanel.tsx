@@ -314,19 +314,19 @@ export const SyncToolsPanel: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-obsidian-card p-4 text-xs text-slate-300 gap-4 overflow-y-auto select-none">
-      <div className="flex items-center gap-1.5 font-semibold text-slate-200 border-b border-obsidian-border pb-2">
-        <Sliders className="w-4 h-4 text-indigo-400" />
+    <div className="flex flex-col h-full bg-studio-surface p-4 text-xs text-studio-primary gap-4 overflow-y-auto overflow-x-hidden select-none">
+      <div className="flex items-center gap-1.5 font-semibold text-studio-primary border-b border-studio-border pb-2">
+        <Sliders className="w-4 h-4 text-accent-primary" />
         <span>{locale === 'ar' ? 'أدوات التوقيت والمزامنة' : 'Timing & Synchronization Suite'}</span>
       </div>
 
       {/* Status Alert Banner */}
       {statusMsg && (
         <div
-          className={`p-2 rounded flex items-center gap-2 text-xs border ${
+          className={`p-2.5 rounded-control flex items-center gap-2 text-xs border ${
             statusMsg.isError
-              ? 'bg-rose-950/70 border-rose-800/60 text-rose-300'
-              : 'bg-emerald-950/70 border-emerald-800/60 text-emerald-300'
+              ? 'bg-status-danger/15 border-status-danger/40 text-status-danger'
+              : 'bg-status-success/15 border-status-success/40 text-status-success'
           }`}
         >
           {statusMsg.isError ? <AlertCircle className="w-3.5 h-3.5 shrink-0" /> : <CheckCircle className="w-3.5 h-3.5 shrink-0" />}
@@ -335,10 +335,10 @@ export const SyncToolsPanel: React.FC = () => {
       )}
 
       {/* 0. Audio Auto-Sync */}
-      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2.5">
+      <div className="bg-studio-canvas p-3 rounded-panel border border-studio-border flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-slate-300 flex items-center gap-1.5">
-            <Wand2 className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="font-semibold text-studio-primary flex items-center gap-1.5">
+            <Wand2 className="w-3.5 h-3.5 text-accent-primary" />
             <span>{t('audioSyncTitle')}</span>
           </span>
           {audioSyncResult && (() => {
@@ -348,45 +348,45 @@ export const SyncToolsPanel: React.FC = () => {
                 : Math.round(audioSyncResult.confidence);
             const badgeCls =
               confPct >= 70
-                ? 'bg-emerald-950/70 border-emerald-700/50 text-emerald-300'
+                ? 'bg-status-success/15 border-status-success/40 text-status-success'
                 : confPct >= 40
-                ? 'bg-amber-950/70 border-amber-700/50 text-amber-300'
-                : 'bg-rose-950/70 border-rose-700/50 text-rose-300';
+                ? 'bg-status-warning/15 border-status-warning/40 text-status-warning'
+                : 'bg-status-danger/15 border-status-danger/40 text-status-danger';
             return (
-              <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold tabular-nums ${badgeCls}`}>
-                {t('audioSyncConfidenceLabel')}: {confPct}%
+              <span className={`px-2 py-0.5 rounded-badge border text-[11px] font-semibold tabular-nums ${badgeCls}`}>
+                {t('audioSyncConfidenceLabel')}: <span dir="ltr" className="font-mono ltr-isolated tabular-nums">{confPct}%</span>
               </span>
             );
           })()}
         </div>
 
         {!mediaPath ? (
-          <p className="text-[11px] text-slate-500">{t('audioSyncNoMedia')}</p>
+          <p className="text-[11px] text-studio-secondary">{t('audioSyncNoMedia')}</p>
         ) : (
           <>
-            <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+            <label className="inline-flex items-center gap-2 text-xs text-studio-primary cursor-pointer">
               <input
                 type="checkbox"
                 checked={allowDrift}
                 onChange={(e) => setAllowDrift(e.target.checked)}
                 disabled={isAutoSyncRunning}
-                className="rounded border-obsidian-border bg-obsidian-hover accent-emerald-500 cursor-pointer"
+                className="rounded border-studio-border bg-studio-elevated accent-accent-primary cursor-pointer"
               />
               <span>{t('audioSyncAllowDrift')}</span>
             </label>
 
             {audioSyncResult && (
-              <div className="grid grid-cols-2 gap-2 p-2 rounded bg-obsidian-card border border-obsidian-border text-[11px]">
+              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-control bg-studio-surface border border-studio-border text-[11px]">
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-[10px] text-slate-500">{t('audioSyncOffsetLabel')}</span>
-                  <span className="font-mono text-slate-100 tabular-nums ltr-isolated text-start">
+                  <span className="text-[11px] text-studio-secondary">{t('audioSyncOffsetLabel')}</span>
+                  <span dir="ltr" className="font-mono text-studio-primary tabular-nums ltr-isolated text-start">
                     {audioSyncResult.offset_ms >= 0 ? '+' : ''}
                     {Math.round(audioSyncResult.offset_ms)} ms
                   </span>
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-[10px] text-slate-500">{t('audioSyncDriftLabel')}</span>
-                  <span className="font-mono text-slate-100 tabular-nums ltr-isolated text-start">
+                  <span className="text-[11px] text-studio-secondary">{t('audioSyncDriftLabel')}</span>
+                  <span dir="ltr" className="font-mono text-studio-primary tabular-nums ltr-isolated text-start">
                     {audioSyncResult.drift_scale.toFixed(5)}x
                   </span>
                 </div>
@@ -398,7 +398,7 @@ export const SyncToolsPanel: React.FC = () => {
                 type="button"
                 onClick={() => handleAudioAutoSync(true)}
                 disabled={isAutoSyncRunning || isApplying || !currentProject}
-                className="py-1.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium transition-colors text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
+                className="py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium transition-colors text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
               >
                 {isAutoSyncRunning && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{isAutoSyncRunning ? t('audioSyncRunning') : t('audioSyncPreviewBtn')}</span>
@@ -407,7 +407,7 @@ export const SyncToolsPanel: React.FC = () => {
                 type="button"
                 onClick={() => handleAudioAutoSync(false)}
                 disabled={isAutoSyncRunning || isApplying || !currentProject}
-                className="py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition-colors text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
+                className="py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-accent-primary hover:bg-accent-hover text-accent-ink font-bold transition-colors text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
               >
                 {isAutoSyncRunning ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -422,32 +422,37 @@ export const SyncToolsPanel: React.FC = () => {
       </div>
 
       {/* 1. Global Time Shift */}
-      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
-        <span className="font-semibold text-slate-300 flex items-center gap-1">
-          <Clock className="w-3.5 h-3.5 text-indigo-400" />
+      <div className="bg-studio-canvas p-3 rounded-panel border border-studio-border flex flex-col gap-2">
+        <span className="font-semibold text-studio-primary flex items-center gap-1.5">
+          <Clock className="w-3.5 h-3.5 text-accent-primary" />
           <span>{locale === 'ar' ? 'إزاحة التوقيت الشاملة' : 'Global Time Shift'}</span>
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             type="number"
+            dir="ltr"
             min={1}
             value={shiftMs}
             onChange={(e) => setShiftMs(Math.max(1, parseInt(e.target.value) || 0))}
-            className="w-24 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+            className="w-24 bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono tabular-nums ltr-isolated text-xs outline-none focus:border-accent-primary"
           />
-          <span className="text-slate-500 font-mono">ms</span>
-          <div className="flex items-center gap-1.5 ml-auto">
+          <span dir="ltr" className="text-studio-secondary font-mono tabular-nums ltr-isolated">ms</span>
+          <div className="flex items-center gap-1.5 ms-auto">
             <button
+              type="button"
               onClick={() => handleShift(-1)}
               disabled={isApplying}
-              className="px-2.5 py-1 rounded bg-obsidian-hover hover:bg-slate-800 text-slate-200 border border-obsidian-border font-mono transition-colors disabled:opacity-50"
+              dir="ltr"
+              className="px-2.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover text-studio-primary border border-studio-border font-mono tabular-nums ltr-isolated transition-colors disabled:opacity-50"
             >
               - {shiftMs}ms
             </button>
             <button
+              type="button"
               onClick={() => handleShift(1)}
               disabled={isApplying}
-              className="px-2.5 py-1 rounded bg-obsidian-hover hover:bg-slate-800 text-slate-200 border border-obsidian-border font-mono transition-colors disabled:opacity-50"
+              dir="ltr"
+              className="px-2.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover text-studio-primary border border-studio-border font-mono tabular-nums ltr-isolated transition-colors disabled:opacity-50"
             >
               + {shiftMs}ms
             </button>
@@ -456,95 +461,101 @@ export const SyncToolsPanel: React.FC = () => {
       </div>
 
       {/* 2. 2-Point Linear Drift Sync */}
-      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
-        <span className="font-semibold text-slate-300 flex items-center gap-1">
-          <FastForward className="w-3.5 h-3.5 text-indigo-400" />
+      <div className="bg-studio-canvas p-3 rounded-panel border border-studio-border flex flex-col gap-2">
+        <span className="font-semibold text-studio-primary flex items-center gap-1.5">
+          <FastForward className="w-3.5 h-3.5 text-accent-primary" />
           <span>{locale === 'ar' ? 'تصحيح الانجراف الخطي بنقطتين' : '2-Point Linear Drift Correction'}</span>
         </span>
-        <p className="text-[10px] text-slate-500">
+        <p className="text-[11px] text-studio-secondary">
           {locale === 'ar'
             ? 'يُعيد تحجيم ومحاذاة التوقيت عند انحراف الحوار باستخدام نقطتي ارتكاز.'
             : 'Scales and aligns timestamps across dialogue drift using two anchor points.'}
         </p>
         <div className="grid grid-cols-2 gap-2 text-[11px]">
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">{locale === 'ar' ? 'النقطة 1 الأصلية (مللي ثانية)' : 'Pt 1 Orig (ms)'}</label>
+            <label className="text-[11px] text-studio-secondary mb-0.5 block">{locale === 'ar' ? 'النقطة 1 الأصلية (مللي ثانية)' : 'Pt 1 Orig (ms)'}</label>
             <input
               type="number"
+              dir="ltr"
               value={t1Orig}
               onChange={(e) => setT1Orig(parseInt(e.target.value) || 0)}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+              className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono tabular-nums ltr-isolated text-xs outline-none focus:border-accent-primary"
             />
           </div>
           <div>
-            <div className="flex items-center justify-between mb-0.5">
-              <label className="text-[10px] text-slate-500">{t('syncPoint1Target')}</label>
+            <div className="flex items-center justify-between mb-0.5 gap-1">
+              <label className="text-[11px] text-studio-secondary">{t('syncPoint1Target')}</label>
               <button
                 type="button"
                 onClick={() => setT1Target(Math.round(usePlayerStore.getState().currentTimeMs))}
-                className="text-[9px] text-brand-primary hover:underline flex items-center gap-0.5"
+                className="text-[11px] text-accent-primary hover:underline flex items-center gap-0.5"
                 title={t('syncCaptureTitle')}
               >
-                <Crosshair className="w-2.5 h-2.5" />
+                <Crosshair className="w-3 h-3" />
                 <span>{t('syncCaptureBtn')}</span>
               </button>
             </div>
             <input
               type="number"
+              dir="ltr"
               value={t1Target}
               onChange={(e) => setT1Target(parseInt(e.target.value) || 0)}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+              className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono tabular-nums ltr-isolated text-xs outline-none focus:border-accent-primary"
             />
           </div>
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">{locale === 'ar' ? 'النقطة 2 الأصلية (مللي ثانية)' : 'Pt 2 Orig (ms)'}</label>
+            <label className="text-[11px] text-studio-secondary mb-0.5 block">{locale === 'ar' ? 'النقطة 2 الأصلية (مللي ثانية)' : 'Pt 2 Orig (ms)'}</label>
             <input
               type="number"
+              dir="ltr"
               value={t2Orig}
               onChange={(e) => setT2Orig(parseInt(e.target.value) || 0)}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+              className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono tabular-nums ltr-isolated text-xs outline-none focus:border-accent-primary"
             />
           </div>
           <div>
-            <div className="flex items-center justify-between mb-0.5">
-              <label className="text-[10px] text-slate-500">{t('syncPoint2Target')}</label>
+            <div className="flex items-center justify-between mb-0.5 gap-1">
+              <label className="text-[11px] text-studio-secondary">{t('syncPoint2Target')}</label>
               <button
                 type="button"
                 onClick={() => setT2Target(Math.round(usePlayerStore.getState().currentTimeMs))}
-                className="text-[9px] text-brand-primary hover:underline flex items-center gap-0.5"
+                className="text-[11px] text-accent-primary hover:underline flex items-center gap-0.5"
                 title={t('syncCaptureTitle')}
               >
-                <Crosshair className="w-2.5 h-2.5" />
+                <Crosshair className="w-3 h-3" />
                 <span>{t('syncCaptureBtn')}</span>
               </button>
             </div>
             <input
               type="number"
+              dir="ltr"
               value={t2Target}
               onChange={(e) => setT2Target(parseInt(e.target.value) || 0)}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+              className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono tabular-nums ltr-isolated text-xs outline-none focus:border-accent-primary"
             />
           </div>
         </div>
         <button
+          type="button"
           onClick={handleLinearDrift}
           disabled={isApplying}
-          className="w-full py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition-colors text-xs mt-1 disabled:opacity-50"
+          className="w-full py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-accent-primary hover:bg-accent-hover text-accent-ink font-bold transition-colors text-xs mt-1 disabled:opacity-50"
         >
           {locale === 'ar' ? 'تطبيق تصحيح الانجراف الخطي' : 'Apply Linear Drift Correction'}
         </button>
       </div>
 
       {/* 3. Framerate Conversion */}
-      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
-        <span className="font-semibold text-slate-300">{locale === 'ar' ? 'تحويل معدل الإطارات (FPS)' : 'Framerate (FPS) Conversion'}</span>
+      <div className="bg-studio-canvas p-3 rounded-panel border border-studio-border flex flex-col gap-2">
+        <span className="font-semibold text-studio-primary">{locale === 'ar' ? 'تحويل معدل الإطارات (FPS)' : 'Framerate (FPS) Conversion'}</span>
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">{locale === 'ar' ? 'من FPS' : 'From FPS'}</label>
+            <label className="text-[11px] text-studio-secondary mb-0.5 block">{locale === 'ar' ? 'من FPS' : 'From FPS'}</label>
             <select
+              dir="ltr"
               value={fromFps}
               onChange={(e) => setFromFps(parseFloat(e.target.value))}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 outline-none text-xs"
+              className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono tabular-nums ltr-isolated outline-none text-xs focus:border-accent-primary"
             >
               <option value="23.976">23.976 FPS</option>
               <option value="24.0">24.0 FPS</option>
@@ -554,11 +565,12 @@ export const SyncToolsPanel: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">{locale === 'ar' ? 'إلى FPS المستهدف' : 'To Target FPS'}</label>
+            <label className="text-[11px] text-studio-secondary mb-0.5 block">{locale === 'ar' ? 'إلى FPS المستهدف' : 'To Target FPS'}</label>
             <select
+              dir="ltr"
               value={toFps}
               onChange={(e) => setToFps(parseFloat(e.target.value))}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 outline-none text-xs"
+              className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono tabular-nums ltr-isolated outline-none text-xs focus:border-accent-primary"
             >
               <option value="25.0">25.0 FPS (PAL / TV)</option>
               <option value="23.976">{locale === 'ar' ? '23.976 FPS (سينما)' : '23.976 FPS (Cinema)'}</option>
@@ -568,52 +580,56 @@ export const SyncToolsPanel: React.FC = () => {
           </div>
         </div>
         <button
+          type="button"
           onClick={handleFramerate}
           disabled={isApplying}
-          className="w-full py-1.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium transition-colors text-xs disabled:opacity-50"
+          className="w-full py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium transition-colors text-xs disabled:opacity-50"
         >
           {locale === 'ar' ? 'تحويل معدل الإطارات' : 'Convert Framerate'}
         </button>
       </div>
 
       {/* 4. Minimum Gap Enforcement */}
-      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold text-slate-300 flex items-center gap-1">
-            <Minimize2 className="w-3.5 h-3.5 text-indigo-400" />
+      <div className="bg-studio-canvas p-3 rounded-panel border border-studio-border flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-studio-primary flex items-center gap-1.5">
+            <Minimize2 className="w-3.5 h-3.5 text-accent-primary" />
             <span>{locale === 'ar' ? 'فرض أقل فاصل زمني' : 'Enforce Minimum Gap'}</span>
           </span>
-          <span className="text-[10px] text-indigo-400 font-mono">{locale === 'ar' ? '80ms قياسي' : '80ms Standard'}</span>
+          <span dir="ltr" className="text-[11px] text-accent-primary font-mono tabular-nums ltr-isolated">
+            {locale === 'ar' ? '80ms قياسي' : '80ms Standard'}
+          </span>
         </div>
-        <p className="text-[10px] text-slate-500">
+        <p className="text-[11px] text-studio-secondary">
           {locale === 'ar'
             ? 'يضمن فاصلاً فارغاً بمقدار إطارين (80ms) بين الأسطر المتجاورة لمنع الوميض البصري.'
             : 'Guarantees a 2-frame (80ms) blank gap between adjacent cues to prevent visual flickering.'}
         </p>
         <button
+          type="button"
           onClick={handleMinGap}
           disabled={isApplying}
-          className="w-full py-1.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium transition-colors text-xs disabled:opacity-50"
+          className="w-full py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium transition-colors text-xs disabled:opacity-50"
         >
           {locale === 'ar' ? 'فرض فاصل زمني أدنى 80ms' : 'Enforce 80ms Minimum Gap'}
         </button>
       </div>
 
       {/* 4.5. Scene Cut Detection & Snap */}
-      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2.5">
+      <div className="bg-studio-canvas p-3 rounded-panel border border-studio-border flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-slate-300 flex items-center gap-1.5">
-            <Scissors className="w-3.5 h-3.5 text-amber-400" />
+          <span className="font-semibold text-studio-primary flex items-center gap-1.5">
+            <Scissors className="w-3.5 h-3.5 text-status-warning" />
             <span>{t('sceneCutsTitle')}</span>
           </span>
           <div className="flex items-center gap-1.5">
             {activeSceneCuts.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-700/50 text-amber-300 text-[10px] font-medium tabular-nums">
+              <span className="px-2 py-0.5 rounded-badge bg-status-warning/15 border border-status-warning/40 text-status-warning text-[11px] font-medium tabular-nums">
                 {t('sceneCutsCount', { count: activeSceneCuts.length })}
               </span>
             )}
             {sceneCached && activeSceneCuts.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-slate-400 text-[10px]">
+              <span className="px-2 py-0.5 rounded-badge bg-studio-elevated border border-studio-border text-studio-secondary text-[11px]">
                 {t('sceneCachedBadge')}
               </span>
             )}
@@ -621,13 +637,13 @@ export const SyncToolsPanel: React.FC = () => {
         </div>
 
         {!mediaPath ? (
-          <p className="text-[11px] text-slate-500">{t('sceneNoMedia')}</p>
+          <p className="text-[11px] text-studio-secondary">{t('sceneNoMedia')}</p>
         ) : (
           <>
             <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <div className="flex items-center justify-between text-[11px] text-studio-secondary">
                 <label htmlFor="scene-threshold-slider">{t('sceneThresholdLabel')}</label>
-                <span className="font-mono text-amber-300 tabular-nums">{sceneThreshold.toFixed(2)}</span>
+                <span dir="ltr" className="font-mono text-accent-primary tabular-nums ltr-isolated">{sceneThreshold.toFixed(2)}</span>
               </div>
               <input
                 id="scene-threshold-slider"
@@ -637,7 +653,7 @@ export const SyncToolsPanel: React.FC = () => {
                 step={0.01}
                 value={sceneThreshold}
                 onChange={(e) => setSceneThreshold(parseFloat(e.target.value))}
-                className="w-full accent-amber-500 cursor-pointer"
+                className="w-full accent-accent-primary cursor-pointer"
               />
             </div>
 
@@ -645,37 +661,39 @@ export const SyncToolsPanel: React.FC = () => {
               type="button"
               onClick={handleDetectSceneCuts}
               disabled={isDetectingScenes}
-              className="w-full py-1.5 rounded bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 font-medium transition-colors text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+              className="w-full py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium transition-colors text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
               {isDetectingScenes ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Scissors className="w-3.5 h-3.5" />
+                <Scissors className="w-3.5 h-3.5 text-status-warning" />
               )}
               <span>{isDetectingScenes ? t('sceneDetecting') : t('sceneDetectBtn')}</span>
             </button>
 
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div>
-                <label className="text-[10px] text-slate-500 mb-0.5 block">{t('sceneMaxSnapMs')}</label>
+                <label className="text-[11px] text-studio-secondary mb-0.5 block">{t('sceneMaxSnapMs')}</label>
                 <input
                   type="number"
+                  dir="ltr"
                   min={20}
                   max={1000}
                   value={maxSnapMs}
                   onChange={(e) => setMaxSnapMs(Math.max(20, parseInt(e.target.value) || 180))}
-                  className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none tabular-nums"
+                  className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono text-xs outline-none tabular-nums ltr-isolated focus:border-accent-primary"
                 />
               </div>
               <div>
-                <label className="text-[10px] text-slate-500 mb-0.5 block">{t('sceneLeadOutMs')}</label>
+                <label className="text-[11px] text-studio-secondary mb-0.5 block">{t('sceneLeadOutMs')}</label>
                 <input
                   type="number"
+                  dir="ltr"
                   min={0}
                   max={500}
                   value={leadOutMs}
                   onChange={(e) => setLeadOutMs(Math.max(0, parseInt(e.target.value) || 0))}
-                  className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none tabular-nums"
+                  className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono text-xs outline-none tabular-nums ltr-isolated focus:border-accent-primary"
                 />
               </div>
             </div>
@@ -684,7 +702,7 @@ export const SyncToolsPanel: React.FC = () => {
               type="button"
               onClick={handleSnapToSceneCuts}
               disabled={isSnappingScenes || isApplying || activeSceneCuts.length === 0 || !currentProject}
-              className="w-full py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-medium transition-colors text-xs flex items-center justify-center gap-1.5"
+              className="w-full py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-accent-primary hover:bg-accent-hover disabled:opacity-40 text-accent-ink font-bold transition-colors text-xs flex items-center justify-center gap-1.5"
             >
               {isSnappingScenes ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -698,42 +716,44 @@ export const SyncToolsPanel: React.FC = () => {
       </div>
 
       {/* 5. Regex Find & Replace */}
-      <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2 mt-auto">
-        <span className="font-semibold text-slate-300 flex items-center gap-1">
-          <Search className="w-3.5 h-3.5 text-indigo-400" />
+      <div className="bg-studio-canvas p-3 rounded-panel border border-studio-border flex flex-col gap-2 mt-auto">
+        <span className="font-semibold text-studio-primary flex items-center gap-1.5">
+          <Search className="w-3.5 h-3.5 text-accent-primary" />
           <span>{locale === 'ar' ? 'بحث واستبدال بالتعابير النمطية' : 'Regex Find & Replace'}</span>
         </span>
-        <div className="flex gap-2">
+        <div className="flex flex-col sm:flex-row gap-2">
           <input
             type="text"
+            dir="ltr"
             value={findRegex}
             onChange={(e) => setFindRegex(e.target.value)}
             placeholder={locale === 'ar' ? 'نمط البحث...' : 'Regex pattern...'}
-            className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+            className="flex-1 bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono text-xs outline-none focus:border-accent-primary"
           />
           <input
             type="text"
             value={replaceStr}
             onChange={(e) => setReplaceStr(e.target.value)}
             placeholder={locale === 'ar' ? 'النص البديل...' : 'Replacement...'}
-            className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 font-mono text-xs outline-none"
+            className="flex-1 bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary font-mono text-xs outline-none focus:border-accent-primary"
           />
         </div>
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <select
             value={targetField}
             onChange={(e) => setTargetField(e.target.value as any)}
-            className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-300 text-[11px] outline-none"
+            className="bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary text-xs outline-none focus:border-accent-primary"
           >
             <option value="translated_text">{locale === 'ar' ? 'النص المترجم (العربية)' : 'Translated Text (Arabic)'}</option>
             <option value="text">{locale === 'ar' ? 'النص الأصلي' : 'Original Text'}</option>
           </select>
           <button
+            type="button"
             onClick={handleFindReplace}
             disabled={!findRegex}
-            className="px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-medium flex items-center gap-1 transition-colors text-xs"
+            className="px-3 py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-accent-primary hover:bg-accent-hover disabled:opacity-40 text-accent-ink font-bold flex items-center gap-1.5 transition-colors text-xs"
           >
-            <Replace className="w-3 h-3" />
+            <Replace className="w-3.5 h-3.5" />
             <span>{t('replaceAll')}</span>
           </button>
         </div>

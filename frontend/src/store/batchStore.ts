@@ -137,6 +137,21 @@ interface BatchState {
   clearError: () => void;
 }
 
+function persistBatchPrefs(s: BatchState) {
+  saveBatchPrefs({
+    outputMode: s.outputMode,
+    subFormat: s.subFormat,
+    outputSuffix: s.outputSuffix,
+    preserveSourceStyle: s.preserveSourceStyle,
+    bidiRlmAnchor: s.bidiRlmAnchor,
+    runQaGate: s.runQaGate,
+    autoFixBeforeExport: s.autoFixBeforeExport,
+    pauseExportOnErrors: s.pauseExportOnErrors,
+    continueOnError: s.continueOnError,
+    outputDir: s.outputDir,
+  });
+}
+
 const DEFAULT_OVERRIDES: BatchOverrides = {
   batch_size: 8,
   concurrency: 1,
@@ -159,7 +174,7 @@ export const useBatchStore = create<BatchState>((set, get) => ({
   seriesBibleId: null,
   seasonProgress: null,
   preserveSourceStyle: initialBatchPrefs.preserveSourceStyle ?? true,
-  bidiRlmAnchor: initialBatchPrefs.bidiRlmAnchor ?? false,
+  bidiRlmAnchor: initialBatchPrefs.bidiRlmAnchor ?? true,
   runQaGate: initialBatchPrefs.runQaGate ?? true,
   autoFixBeforeExport: initialBatchPrefs.autoFixBeforeExport ?? false,
   pauseExportOnErrors: initialBatchPrefs.pauseExportOnErrors ?? false,
@@ -195,8 +210,7 @@ export const useBatchStore = create<BatchState>((set, get) => ({
   },
   setOutputSuffix: (suffix) => {
     set({ outputSuffix: suffix });
-    const s = get();
-    saveBatchPrefs({ outputMode: s.outputMode, subFormat: s.subFormat, outputSuffix: suffix, preserveSourceStyle: s.preserveSourceStyle, bidiRlmAnchor: s.bidiRlmAnchor, continueOnError: s.continueOnError, outputDir: s.outputDir });
+    persistBatchPrefs(get());
   },
   setGlossaryProjectId: (projectId) => set({ glossaryProjectId: projectId }),
   setWorkId: (workId) => set({ workId }),
@@ -204,28 +218,23 @@ export const useBatchStore = create<BatchState>((set, get) => ({
   applySeasonQueueProgress: (payload) => set({ seasonProgress: payload }),
   setPreserveSourceStyle: (val) => {
     set({ preserveSourceStyle: val });
-    const s = get();
-    saveBatchPrefs({ outputMode: s.outputMode, subFormat: s.subFormat, outputSuffix: s.outputSuffix, preserveSourceStyle: val, bidiRlmAnchor: s.bidiRlmAnchor, continueOnError: s.continueOnError, outputDir: s.outputDir });
+    persistBatchPrefs(get());
   },
   setBidiRlmAnchor: (val) => {
     set({ bidiRlmAnchor: val });
-    const s = get();
-    saveBatchPrefs({ outputMode: s.outputMode, subFormat: s.subFormat, outputSuffix: s.outputSuffix, preserveSourceStyle: s.preserveSourceStyle, bidiRlmAnchor: val, runQaGate: s.runQaGate, autoFixBeforeExport: s.autoFixBeforeExport, pauseExportOnErrors: s.pauseExportOnErrors, continueOnError: s.continueOnError, outputDir: s.outputDir });
+    persistBatchPrefs(get());
   },
   setRunQaGate: (val) => {
     set({ runQaGate: val });
-    const s = get();
-    saveBatchPrefs({ outputMode: s.outputMode, subFormat: s.subFormat, outputSuffix: s.outputSuffix, preserveSourceStyle: s.preserveSourceStyle, bidiRlmAnchor: s.bidiRlmAnchor, runQaGate: val, autoFixBeforeExport: s.autoFixBeforeExport, pauseExportOnErrors: s.pauseExportOnErrors, continueOnError: s.continueOnError, outputDir: s.outputDir });
+    persistBatchPrefs(get());
   },
   setAutoFixBeforeExport: (val) => {
     set({ autoFixBeforeExport: val });
-    const s = get();
-    saveBatchPrefs({ outputMode: s.outputMode, subFormat: s.subFormat, outputSuffix: s.outputSuffix, preserveSourceStyle: s.preserveSourceStyle, bidiRlmAnchor: s.bidiRlmAnchor, runQaGate: s.runQaGate, autoFixBeforeExport: val, pauseExportOnErrors: s.pauseExportOnErrors, continueOnError: s.continueOnError, outputDir: s.outputDir });
+    persistBatchPrefs(get());
   },
   setPauseExportOnErrors: (val) => {
     set({ pauseExportOnErrors: val });
-    const s = get();
-    saveBatchPrefs({ outputMode: s.outputMode, subFormat: s.subFormat, outputSuffix: s.outputSuffix, preserveSourceStyle: s.preserveSourceStyle, bidiRlmAnchor: s.bidiRlmAnchor, runQaGate: s.runQaGate, autoFixBeforeExport: s.autoFixBeforeExport, pauseExportOnErrors: val, continueOnError: s.continueOnError, outputDir: s.outputDir });
+    persistBatchPrefs(get());
   },
   clearError: () => set({ errorMessage: null }),
 
@@ -402,18 +411,15 @@ export const useBatchStore = create<BatchState>((set, get) => ({
 
   setOutputMode: (mode) => {
     set({ outputMode: mode });
-    const s = get();
-    saveBatchPrefs({ outputMode: mode, subFormat: s.subFormat, outputSuffix: s.outputSuffix, preserveSourceStyle: s.preserveSourceStyle, bidiRlmAnchor: s.bidiRlmAnchor, continueOnError: s.continueOnError, outputDir: s.outputDir });
+    persistBatchPrefs(get());
   },
   setSubFormat: (fmt) => {
     set({ subFormat: fmt });
-    const s = get();
-    saveBatchPrefs({ outputMode: s.outputMode, subFormat: fmt, outputSuffix: s.outputSuffix, preserveSourceStyle: s.preserveSourceStyle, bidiRlmAnchor: s.bidiRlmAnchor, continueOnError: s.continueOnError, outputDir: s.outputDir });
+    persistBatchPrefs(get());
   },
   setContinueOnError: (val) => {
     set({ continueOnError: val });
-    const s = get();
-    saveBatchPrefs({ outputMode: s.outputMode, subFormat: s.subFormat, outputSuffix: s.outputSuffix, preserveSourceStyle: s.preserveSourceStyle, bidiRlmAnchor: s.bidiRlmAnchor, continueOnError: val, outputDir: s.outputDir });
+    persistBatchPrefs(get());
   },
 
   startBatch: async (baseConfig) => {
@@ -451,6 +457,9 @@ export const useBatchStore = create<BatchState>((set, get) => ({
 
     const mergedConfig: TranslationConfig = {
       ...baseConfig,
+      translation_preset: 'custom',
+      batch_size_explicit: true,
+      force_prev_ctx: true,
       batch_size: Math.max(1, Math.min(50, overrides.batch_size)),
       concurrency: Math.max(1, Math.min(20, overrides.concurrency)),
       temperature: overrides.temperature,
@@ -535,6 +544,9 @@ export const useBatchStore = create<BatchState>((set, get) => ({
 
     const mergedConfig: TranslationConfig = {
       ...baseConfig,
+      translation_preset: 'custom',
+      batch_size_explicit: true,
+      force_prev_ctx: true,
       batch_size: Math.max(1, Math.min(50, overrides.batch_size)),
       concurrency: Math.max(1, Math.min(20, overrides.concurrency)),
       temperature: overrides.temperature,
@@ -679,7 +691,7 @@ export const useBatchStore = create<BatchState>((set, get) => ({
       subFormat: fullJob.sub_format,
       continueOnError: fullJob.continue_on_error,
       preserveSourceStyle: fullJob.preserve_source_style ?? true,
-      bidiRlmAnchor: fullJob.bidi_rlm_anchor ?? false,
+      bidiRlmAnchor: fullJob.bidi_rlm_anchor ?? true,
       runQaGate: fullJob.run_qa_gate ?? true,
       autoFixBeforeExport: fullJob.auto_fix_before_export ?? false,
       pauseExportOnErrors: fullJob.pause_export_on_errors ?? false,

@@ -32,6 +32,33 @@ fn latin_word_re() -> Option<&'static Regex> {
     static_regex(&RE, r"[A-Za-z]{2,}")
 }
 
+fn numeric_unit_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    static_regex(&RE, r"\b\d+[A-Za-z]{1,3}\b")
+}
+
+fn is_short_all_caps_acronym(word: &str) -> bool {
+    let len = word.len();
+    (2..=4).contains(&len) && word.chars().all(|c| c.is_ascii_uppercase())
+}
+
+fn is_whitelisted_latin_word(word: &str, glossary: &[GlossaryEntry], has_ar_tgt: bool) -> bool {
+    if has_ar_tgt && is_short_all_caps_acronym(word) {
+        return true;
+    }
+    glossary.iter().any(|g| {
+        if g.keep_original && g.term.trim().eq_ignore_ascii_case(word) {
+            return true;
+        }
+        let tgt = g.target.trim();
+        if !tgt.is_empty() && !has_arabic(tgt) {
+            return latin_word_re()
+                .is_some_and(|re| re.find_iter(tgt).any(|m| m.as_str().eq_ignore_ascii_case(word)));
+        }
+        false
+    })
+}
+
 fn ass_tag_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     static_regex(&RE, r"\{[^}]*\}")
@@ -140,16 +167,20 @@ pub fn detect_untranslated_reason(
     }
 
     if is_arabic_target {
+        let has_ar_tgt = has_arabic(&clean_tgt);
+        let remnant_tgt = if has_ar_tgt {
+            numeric_unit_re()
+                .map(|re| re.replace_all(&clean_tgt, "").into_owned())
+                .unwrap_or_else(|| clean_tgt.clone())
+        } else {
+            clean_tgt.clone()
+        };
         if let Some(re) = latin_word_re() {
             let src_words: Vec<&str> = re.find_iter(&clean_src).map(|m| m.as_str()).collect();
             let leaked_words: Vec<&str> = re
-                .find_iter(&clean_tgt)
+                .find_iter(&remnant_tgt)
                 .map(|m| m.as_str())
-                .filter(|w| {
-                    !glossary
-                        .iter()
-                        .any(|g| g.keep_original && g.term.trim().eq_ignore_ascii_case(w))
-                })
+                .filter(|w| !is_whitelisted_latin_word(w, glossary, has_ar_tgt))
                 .collect();
 
             if leaked_words.len() >= 2
@@ -249,6 +280,7 @@ mod tests {
     #[test]
     fn static_regexes_compile() {
         assert!(latin_word_re().is_some());
+        assert!(numeric_unit_re().is_some());
         assert!(ass_tag_re().is_some());
     }
 }

@@ -150,14 +150,14 @@ export const TokenCounterWidget: React.FC = () => {
       ref={containerRef}
       role="region"
       aria-label={t('tokenCounterLabel')}
-      className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-2rem)]"
+      className="hidden sm:block fixed bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-2rem)]"
     >
       {/* Expandable Details Popover */}
       {!isCollapsed && isDetailsOpen && (
         <div
           role="dialog"
           aria-label={isAr ? 'تفاصيل قياس التوكن' : 'Token usage details'}
-          className="absolute bottom-full left-1/2 mb-2 w-72 -translate-x-1/2 rounded-xl border border-obsidian-border bg-obsidian-card p-3.5 text-xs text-slate-200 shadow-2xl"
+          className="absolute bottom-full left-1/2 mb-2 w-72 -translate-x-1/2 rounded-panel border border-studio-border bg-studio-elevated p-3.5 text-xs text-studio-primary"
         >
           <div className="mb-2.5 flex items-center justify-between border-b border-obsidian-border pb-2">
             <span className="font-bold text-slate-100">

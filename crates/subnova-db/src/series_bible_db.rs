@@ -786,7 +786,8 @@ impl Database {
                 UPDATE cues SET
                     start_ms = ?3,
                     end_ms = ?4,
-                    translated_text = ?5
+                    translated_text = ?5,
+                    speaker = ?6
                 WHERE project_id = ?1 AND id = ?2
                 ",
             )?;
@@ -797,6 +798,7 @@ impl Database {
                     cue.start_ms,
                     cue.end_ms,
                     cue.translated_text,
+                    cue.speaker,
                 ])?;
             }
         }
@@ -1367,4 +1369,90 @@ fn load_characters_for_bible(
         out.push(item?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use subnova_core::Project;
+
+    #[test]
+    fn update_cues_immediate_persists_speaker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("speaker_persist.sqlite3")).unwrap();
+        let now = now_unix_secs();
+        let project = Project {
+            id: "proj-speaker".to_string(),
+            name: "Speaker Test".to_string(),
+            work_id: None,
+            series_bible_id: None,
+            media_path: None,
+            media_filename: None,
+            media_duration_sec: None,
+            source_dir: None,
+            original_filename: None,
+            raw_ass_header: None,
+            source_lang: "en".to_string(),
+            target_lang: "ar".to_string(),
+            style_preset: "modern_standard_arabic".to_string(),
+            created_at: now,
+            updated_at: now,
+            cues: vec![
+                SubtitleCue {
+                    id: 1,
+                    start_ms: 1000,
+                    end_ms: 2000,
+                    text: "Hello".to_string(),
+                    translated_text: "مرحبا".to_string(),
+                    speaker: Some("Old".to_string()),
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 2,
+                    start_ms: 2500,
+                    end_ms: 3500,
+                    text: "Bye".to_string(),
+                    translated_text: "وداعا".to_string(),
+                    speaker: Some("RemoveMe".to_string()),
+                    ..Default::default()
+                },
+            ],
+            glossary: Vec::new(),
+            speaker_map: Default::default(),
+        };
+        db.save_project(&project).unwrap();
+
+        let updated_cues = vec![
+            SubtitleCue {
+                id: 1,
+                start_ms: 1100,
+                end_ms: 2100,
+                text: "Hello".to_string(),
+                translated_text: "أهلا".to_string(),
+                speaker: Some("Alice".to_string()),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 2,
+                start_ms: 2500,
+                end_ms: 3500,
+                text: "Bye".to_string(),
+                translated_text: "وداعا".to_string(),
+                speaker: None,
+                ..Default::default()
+            },
+        ];
+
+        let affected = db
+            .update_cues_immediate("proj-speaker", &updated_cues)
+            .unwrap();
+        assert_eq!(affected, 2);
+
+        let reloaded = db.get_project("proj-speaker").unwrap().unwrap();
+        assert_eq!(reloaded.cues[0].speaker.as_deref(), Some("Alice"));
+        assert_eq!(reloaded.cues[0].start_ms, 1100);
+        assert_eq!(reloaded.cues[0].end_ms, 2100);
+        assert_eq!(reloaded.cues[0].translated_text, "أهلا");
+        assert_eq!(reloaded.cues[1].speaker, None);
+    }
 }

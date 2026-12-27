@@ -95,7 +95,7 @@ impl Default for SerializeOptions {
             font_size: 54,
             preserve_source_style: true,
             raw_ass_header: None,
-            bidi_rlm_anchor: false,
+            bidi_rlm_anchor: true,
             remap_latin_fonts: true,
             fps: 23.976,
         }

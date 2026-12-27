@@ -1,8 +1,8 @@
+use crate::batch_runner::detect_alignment_drift;
 use crate::cloud::{resolve_api_key, ClaudeAdapter, CloudOpenAIAdapter, GeminiAdapter};
-use crate::continuity::EpisodeContinuityTracker;
 use crate::gemma4_profile::{
-    build_gemma4_system_prompt, build_gemma4_user_prompt, get_gemma4_optimal_chunk_size,
-    parse_gemma4_numbered_response, should_use_gemma4_profile,
+    build_gemma4_system_prompt_for_config, build_gemma4_user_prompt_with_next,
+    get_gemma4_optimal_chunk_size, parse_gemma4_numbered_response, should_use_gemma4_profile,
 };
 use crate::json_repairer::repair_and_parse_translations;
 use crate::local::LocalAIAdapter;
@@ -10,16 +10,17 @@ use crate::prompt_builder::{
     apply_preset_and_model_defaults, build_alternatives_system_prompt,
     build_alternatives_user_prompt, build_condense_system_prompt, build_condense_user_prompt,
     build_system_prompt, build_user_prompt, compute_condense_char_budget, compute_glossary_hash,
-    is_local_provider, make_session_dedup_key, match_batch_glossary, parse_alternatives_response,
-    CondenseCueInput, CueAlternative,
+    compute_prompt_context_hash, is_local_provider, make_session_dedup_key_with_context,
+    match_batch_glossary, parse_alternatives_response, CondenseCueInput, CueAlternative,
 };
 use crate::session_cache::{InflightClaim, SessionTranslationCache};
 use crate::translategemma_profile::{
     build_translategemma_user_prompt, parse_translategemma_response,
     should_use_translategemma_fast_profile, TRANSLATEGEMMA_OPTIMAL_CHUNK_SIZE,
 };
-use crate::verifier::{detect_untranslated_reason, postprocess_translation};
+use crate::verifier::{detect_untranslated_reason, postprocess_translation, UntranslatedReason};
 use crate::{AiError, AiResult};
+use futures_util::future::join_all;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,8 +34,55 @@ use subnova_subtitles::formatting::{
     extract_clean_dialogue, is_non_translatable_cue, normalize_stutter, FormatMetadata,
 };
 use subnova_subtitles::{serialize_subtitles, ExportMode, SerializeOptions, SubtitleFormat};
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Notify, RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;
+
+struct BatchEnv<'a> {
+    job_id: &'a str,
+    project: &'a Project,
+    cfg: &'a TranslationConfig,
+    local_adapter: Option<&'a LocalAIAdapter>,
+    series_bible: Option<&'a subnova_core::SeriesBible>,
+    media_path: Option<&'a std::path::Path>,
+    glossary_hash: &'a str,
+    context_hash: &'a str,
+    all_cues_map: &'a HashMap<i64, SubtitleCue>,
+    semaphore: &'a Semaphore,
+    bypass_cache_reads: bool,
+    total_batches: usize,
+    wave_size: usize,
+    ws_broadcast: &'a WsBroadcastFn,
+}
+
+#[derive(Default)]
+struct BatchOutcome {
+    updates: Vec<(i64, String)>,
+    translated: usize,
+    skipped: usize,
+    failed: usize,
+    completed: usize,
+}
+
+/// Restores formatting and ASS tags consistently for every translation path.
+fn finalize_translated_cue(
+    raw_tr: &str,
+    source_text: &str,
+    meta: &FormatMetadata,
+    bidi_rlm_anchor: bool,
+) -> String {
+    let mut restored = postprocess_translation(raw_tr, source_text, meta, bidi_rlm_anchor);
+    let protected_src = subnova_subtitles::tag_guardian::protect_ass_tags(source_text);
+    if protected_src.has_tags() {
+        let (guarded, _report) =
+            subnova_subtitles::tag_guardian::restore_and_repair_ass_tags(&protected_src, &restored);
+        restored = guarded;
+    }
+    restored
+}
+
+fn has_arabic_letters(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c) && c.is_alphabetic())
+}
 
 #[derive(Clone)]
 struct JobControl {
@@ -892,7 +940,7 @@ impl TranslationQueueManager {
 
         let chunk_size = effective_chunk_size(&cfg);
         let glossary_hash = compute_glossary_hash(&project.glossary, cfg.glossary_injection);
-        let mut continuity = EpisodeContinuityTracker::new(&project.glossary);
+        let context_hash = compute_prompt_context_hash(&cfg);
         let mut all_cues_map: HashMap<i64, SubtitleCue> = project
             .cues
             .iter()
@@ -923,350 +971,158 @@ impl TranslationQueueManager {
                 .await;
         }
 
-        for (batch_idx, batch) in batches.iter().enumerate() {
+        let bypass_cache_reads = cfg
+            .selected_cue_ids
+            .as_ref()
+            .is_some_and(|ids| !ids.is_empty());
+        let wave_size = if cfg.concurrency > 1
+            && cfg.smooth_pc_mode != Some(true)
+            && cfg.context_prev_count == 0
+        {
+            cfg.concurrency
+        } else {
+            1
+        };
+        let semaphore = Semaphore::new(wave_size);
+        let indexed_batches: Vec<(usize, &Vec<SubtitleCue>)> = batches.iter().enumerate().collect();
+
+        for wave in indexed_batches.chunks(wave_size) {
             if !self.wait_if_paused(&ctrl).await {
                 self.mark_cancelled(&job_id, &project.id, &ws_broadcast).await;
                 return;
             }
 
-            let cue_ids: Vec<i64> = batch.iter().map(|c| c.id).collect();
-            ws_broadcast(
-                "batch_translating",
-                serde_json::json!({
-                    "project_id": project.id,
-                    "job_id": job_id,
-                    "worker_id": 0,
-                    "batch_idx": batch_idx,
-                    "total_batches": total_batches,
-                    "cue_ids": cue_ids,
-                }),
-            );
+            let outcomes = {
+                let env = BatchEnv {
+                    job_id: &job_id,
+                    project: &project,
+                    cfg: &cfg,
+                    local_adapter: local_adapter.as_ref(),
+                    series_bible: loaded_series_bible.as_ref(),
+                    media_path: project_media_path.as_deref(),
+                    glossary_hash: &glossary_hash,
+                    context_hash: &context_hash,
+                    all_cues_map: &all_cues_map,
+                    semaphore: &semaphore,
+                    bypass_cache_reads,
+                    total_batches,
+                    wave_size,
+                    ws_broadcast: &ws_broadcast,
+                };
+                join_all(
+                    wave.iter()
+                        .map(|(idx, batch)| self.process_batch(&env, *idx, batch.as_slice())),
+                )
+                .await
+            };
 
-            let mut to_translate = Vec::new();
-            let mut batch_updates: Vec<(i64, String)> = Vec::new();
-            let mut claimed_in_batch: HashSet<String> = HashSet::new();
-            let mut in_batch_duplicates: HashMap<String, Vec<(SubtitleCue, FormatMetadata)>> =
-                HashMap::new();
-
-            for cue in batch {
-                if cue.review_status.is_locked() {
-                    skipped_count += 1;
-                    completed += 1;
-                    continue;
-                }
-                if is_non_translatable_cue(cue, cfg.skip_songs, cfg.skip_signs) {
-                    skipped_count += 1;
-                    completed += 1;
-                    continue;
-                }
-                if subnova_subtitles::tag_guardian::is_vector_drawing_cue(&cue.text) {
-                    if let Some(c) = all_cues_map.get_mut(&cue.id) {
-                        c.translated_text = cue.text.clone();
-                    }
-                    batch_updates.push((cue.id, cue.text.clone()));
-                    skipped_count += 1;
-                    completed += 1;
-                    continue;
-                }
-                let (clean, meta) = extract_clean_dialogue(&cue.text);
-                if clean.is_empty() {
-                    skipped_count += 1;
-                    completed += 1;
-                    continue;
-                }
-
-                if cfg.use_translation_cache {
-                    let dedup_key =
-                        make_session_dedup_key(&clean, cue.speaker.as_deref(), &glossary_hash);
-                    if claimed_in_batch.contains(&dedup_key) {
-                        in_batch_duplicates
-                            .entry(dedup_key)
-                            .or_default()
-                            .push((cue.clone(), meta));
-                        continue;
-                    }
-                    match self
-                        .session_cache
-                        .wait_or_claim_inflight(
-                            &project.id,
-                            &cfg.target_lang,
-                            &cfg.model,
-                            &dedup_key,
-                        )
-                        .await
-                    {
-                        InflightClaim::Cached(cached_clean) => {
-                            let restored = postprocess_translation(
-                                &cached_clean,
-                                &cue.text,
-                                &meta,
-                                cfg.bidi_rlm_anchor,
-                            );
-                            if let Some(c) = all_cues_map.get_mut(&cue.id) {
-                                c.translated_text = restored.clone();
-                            }
-                            batch_updates.push((cue.id, restored));
-                            translated_count += 1;
-                            completed += 1;
-                            continue;
-                        }
-                        InflightClaim::Leader => {
-                            claimed_in_batch.insert(dedup_key);
-                            to_translate.push((cue.clone(), clean, meta));
-                        }
-                    }
-                } else {
-                    to_translate.push((cue.clone(), clean, meta));
-                }
-            }
-
-            if !to_translate.is_empty() {
-                let prev_ctx = collect_prev_context(
-                    &project.cues,
-                    &all_cues_map,
-                    batch[0].id,
-                    cfg.context_prev_count,
-                );
-                let next_ctx = collect_next_context(
-                    &project.cues,
-                    batch.last().map(|c| c.id).unwrap_or(0),
-                    cfg.context_next_count,
-                );
-
-                let effective_glossary = continuity.merge_with_user_glossary(&project.glossary);
-                match self
-                    .translate_with_bisection(
-                        &cfg,
-                        local_adapter.as_ref(),
-                        &effective_glossary,
-                        &to_translate,
-                        &prev_ctx,
-                        &next_ctx,
-                        loaded_series_bible.as_ref(),
-                        &project.speaker_map,
-                        project_media_path.as_deref(),
-                    )
-                    .await
-                {
-                    Ok(translated_map) => {
-                        let mut observed_pairs: Vec<(String, String)> = Vec::new();
-                        let mut cache_entries_to_put: Vec<(String, String, String)> = Vec::new();
-                        for (cue, clean, meta) in &to_translate {
-                            let dedup_key = make_session_dedup_key(
-                                clean,
-                                cue.speaker.as_deref(),
-                                &glossary_hash,
-                            );
-                            if let Some(raw_tr) = translated_map.get(&cue.id) {
-                                observed_pairs.push((clean.clone(), raw_tr.clone()));
-                                let mut restored = postprocess_translation(
-                                    raw_tr,
-                                    &cue.text,
-                                    meta,
-                                    cfg.bidi_rlm_anchor,
-                                );
-                                let protected_src =
-                                    subnova_subtitles::tag_guardian::protect_ass_tags(&cue.text);
-                                if protected_src.has_tags() {
-                                    let (guarded, _report) =
-                                        subnova_subtitles::tag_guardian::restore_and_repair_ass_tags(
-                                            &protected_src,
-                                            &restored,
-                                        );
-                                    restored = guarded;
-                                }
-                                if cfg.use_translation_cache {
-                                    cache_entries_to_put.push((
-                                        dedup_key.clone(),
-                                        clean.clone(),
-                                        raw_tr.clone(),
-                                    ));
-                                }
-                                if let Some(c) = all_cues_map.get_mut(&cue.id) {
-                                    c.translated_text = restored.clone();
-                                }
-                                batch_updates.push((cue.id, restored));
-                                translated_count += 1;
-
-                                if let Some(dups) = in_batch_duplicates.remove(&dedup_key) {
-                                    for (dup_cue, dup_meta) in dups {
-                                        let dup_restored = postprocess_translation(
-                                            raw_tr,
-                                            &dup_cue.text,
-                                            &dup_meta,
-                                            cfg.bidi_rlm_anchor,
-                                        );
-                                        if let Some(c) = all_cues_map.get_mut(&dup_cue.id) {
-                                            c.translated_text = dup_restored.clone();
-                                        }
-                                        batch_updates.push((dup_cue.id, dup_restored));
-                                        translated_count += 1;
-                                        completed += 1;
-                                    }
-                                }
-                            } else {
-                                failed_count += 1;
-                                if let Some(dups) = in_batch_duplicates.remove(&dedup_key) {
-                                    failed_count += dups.len();
-                                    completed += dups.len();
-                                }
-                            }
-                            if cfg.use_translation_cache {
-                                self.session_cache
-                                    .release_inflight(
-                                        &project.id,
-                                        &cfg.target_lang,
-                                        &cfg.model,
-                                        &dedup_key,
-                                    )
-                                    .await;
-                            }
-                            completed += 1;
-                        }
-                        if cfg.use_translation_cache && !cache_entries_to_put.is_empty() {
-                            self.session_cache
-                                .put_many(
-                                    &project.id,
-                                    &cfg.target_lang,
-                                    &cfg.model,
-                                    &cache_entries_to_put,
-                                )
-                                .await;
-                        }
-                        continuity.observe_batch(&observed_pairs);
-                    }
-                    Err(AiError::ConnectionFailed(msg)) => {
-                        for (cue, clean, _) in &to_translate {
-                            if cfg.use_translation_cache {
-                                let dedup_key = make_session_dedup_key(
-                                    clean,
-                                    cue.speaker.as_deref(),
-                                    &glossary_hash,
-                                );
-                                self.session_cache
-                                    .release_inflight(
-                                        &project.id,
-                                        &cfg.target_lang,
-                                        &cfg.model,
-                                        &dedup_key,
-                                    )
-                                    .await;
-                            }
-                        }
+            for ((batch_idx, batch), outcome) in wave.iter().zip(outcomes) {
+                let outcome = match outcome {
+                    Ok(o) => o,
+                    Err(msg) => {
                         self.fail_job(&job_id, &project.id, &msg, &ws_broadcast).await;
                         return;
                     }
-                    Err(e) => {
-                        for (cue, clean, _) in &to_translate {
-                            if cfg.use_translation_cache {
-                                let dedup_key = make_session_dedup_key(
-                                    clean,
-                                    cue.speaker.as_deref(),
-                                    &glossary_hash,
-                                );
-                                self.session_cache
-                                    .release_inflight(
-                                        &project.id,
-                                        &cfg.target_lang,
-                                        &cfg.model,
-                                        &dedup_key,
-                                    )
-                                    .await;
-                            }
-                        }
-                        let dup_count: usize = in_batch_duplicates.values().map(Vec::len).sum();
-                        failed_count += to_translate.len() + dup_count;
-                        completed += to_translate.len() + dup_count;
-                        tracing::warn!("Batch {batch_idx} failed: {e}");
+                };
+                let cue_ids: Vec<i64> = batch.iter().map(|c| c.id).collect();
+                completed += outcome.completed;
+                translated_count += outcome.translated;
+                skipped_count += outcome.skipped;
+                failed_count += outcome.failed;
+                let batch_updates = outcome.updates;
+                for (id, tr) in &batch_updates {
+                    if let Some(c) = all_cues_map.get_mut(id) {
+                        c.translated_text = tr.clone();
                     }
                 }
-            }
 
-            if !batch_updates.is_empty() {
-                let pid = project.id.clone();
-                let updates_for_db = batch_updates.clone();
-                let _ = self
-                    .db
-                    .run_blocking(move |db| db.update_cues_translations(&pid, &updates_for_db))
-                    .await;
-                let results_json: Vec<serde_json::Value> = batch_updates
-                    .iter()
-                    .map(|(id, tr)| serde_json::json!({ "id": id, "translation": tr }))
-                    .collect();
-                ws_broadcast(
-                    "batch_completed",
-                    serde_json::json!({
-                        "project_id": project.id,
-                        "results": results_json,
-                    }),
-                );
-                let patches_json: Vec<serde_json::Value> = batch_updates
-                    .iter()
-                    .map(|(id, tr)| {
+                if !batch_updates.is_empty() {
+                    let pid = project.id.clone();
+                    let updates_for_db = batch_updates.clone();
+                    let _ = self
+                        .db
+                        .run_blocking(move |db| db.update_cues_translations(&pid, &updates_for_db))
+                        .await;
+                    let results_json: Vec<serde_json::Value> = batch_updates
+                        .iter()
+                        .map(|(id, tr)| serde_json::json!({ "id": id, "translation": tr }))
+                        .collect();
+                    ws_broadcast(
+                        "batch_completed",
                         serde_json::json!({
-                            "cue_id": id,
-                            "translated_text": tr,
+                            "project_id": project.id,
+                            "results": results_json,
+                        }),
+                    );
+                    let patches_json: Vec<serde_json::Value> = batch_updates
+                        .iter()
+                        .map(|(id, tr)| {
+                            serde_json::json!({
+                                "cue_id": id,
+                                "translated_text": tr,
+                            })
                         })
-                    })
-                    .collect();
+                        .collect();
+                    ws_broadcast(
+                        "cue_delta",
+                        serde_json::json!({
+                            "project_id": project.id,
+                            "seq": 0,
+                            "source": "translation",
+                            "patches": patches_json,
+                        }),
+                    );
+                }
+
+                if let Some(max_cue_id) = cue_ids.iter().copied().max() {
+                    let pid = project.id.clone();
+                    let jid = job_id.clone();
+                    let _ = self
+                        .db
+                        .run_blocking(move |db| {
+                            db.upsert_translation_checkpoint(&pid, &jid, "running", max_cue_id)
+                        })
+                        .await;
+                }
+
                 ws_broadcast(
-                    "cue_delta",
+                    "batch_done",
                     serde_json::json!({
                         "project_id": project.id,
-                        "seq": 0,
-                        "source": "translation",
-                        "patches": patches_json,
+                        "job_id": job_id,
+                        "worker_id": batch_idx % wave_size,
+                        "cue_ids": cue_ids,
+                    }),
+                );
+
+                let pct = if target_cues.is_empty() {
+                    100
+                } else {
+                    ((completed as f64 / target_cues.len() as f64) * 100.0).round() as u8
+                };
+                ws_broadcast(
+                    "translation_progress",
+                    serde_json::json!({
+                        "project_id": project.id,
+                        "job_id": job_id,
+                        "completed": completed,
+                        "total": target_cues.len(),
+                        "percent": pct,
+                        "current_batch": batch_idx + 1,
+                        "total_batches": total_batches,
+                        "status": "running",
+                        "message": format!("Translating batch {}/{total_batches}", batch_idx + 1),
+                        "failed_cues": failed_count,
                     }),
                 );
             }
-
-            if let Some(max_cue_id) = cue_ids.iter().copied().max() {
-                let pid = project.id.clone();
-                let jid = job_id.clone();
-                let _ = self
-                    .db
-                    .run_blocking(move |db| {
-                        db.upsert_translation_checkpoint(&pid, &jid, "running", max_cue_id)
-                    })
-                    .await;
-            }
-
-            ws_broadcast(
-                "batch_done",
-                serde_json::json!({
-                    "project_id": project.id,
-                    "job_id": job_id,
-                    "worker_id": 0,
-                    "cue_ids": cue_ids,
-                }),
-            );
-
-            let pct = if target_cues.is_empty() {
-                100
-            } else {
-                ((completed as f64 / target_cues.len() as f64) * 100.0).round() as u8
-            };
-            ws_broadcast(
-                "translation_progress",
-                serde_json::json!({
-                    "project_id": project.id,
-                    "job_id": job_id,
-                    "completed": completed,
-                    "total": target_cues.len(),
-                    "percent": pct,
-                    "current_batch": batch_idx + 1,
-                    "total_batches": total_batches,
-                    "status": "running",
-                    "message": format!("Translating batch {}/{total_batches}", batch_idx + 1),
-                    "failed_cues": failed_count,
-                }),
-            );
         }
 
         // Isolated single-cue retry sweep for any untranslated/leaked/forbidden cues
         let mut isolated_cfg = cfg.clone();
         isolated_cfg.isolated_retry = true;
         let mut still_untranslated_ids = Vec::new();
+        let mut ids_to_clear: Vec<i64> = Vec::new();
         let mut retry_updates = Vec::new();
 
         let mut cancelled_during_retry = false;
@@ -1285,11 +1141,14 @@ impl TranslationQueueManager {
                 .get(&cue.id)
                 .map(|c| c.translated_text.clone())
                 .unwrap_or_default();
-            if detect_untranslated_reason(&cue.text, &current_tr, &cfg.target_lang, &project.glossary)
-                .is_none()
-            {
+            let Some(initial_reason) = detect_untranslated_reason(
+                &cue.text,
+                &current_tr,
+                &cfg.target_lang,
+                &project.glossary,
+            ) else {
                 continue;
-            }
+            };
 
             let (clean, meta) = extract_clean_dialogue(&cue.text);
             if clean.is_empty() {
@@ -1297,6 +1156,7 @@ impl TranslationQueueManager {
             }
             let item = vec![(cue.clone(), clean, meta.clone())];
             let mut recovered = false;
+            let mut final_reason = initial_reason;
             if let Ok(map) = self
                 .translate_chunk(
                     &isolated_cfg,
@@ -1313,27 +1173,33 @@ impl TranslationQueueManager {
             {
                 if let Some(raw_tr) = map.get(&cue.id) {
                     let restored =
-                        postprocess_translation(raw_tr, &cue.text, &meta, cfg.bidi_rlm_anchor);
-                    if detect_untranslated_reason(
+                        finalize_translated_cue(raw_tr, &cue.text, &meta, cfg.bidi_rlm_anchor);
+                    match detect_untranslated_reason(
                         &cue.text,
                         &restored,
                         &cfg.target_lang,
                         &project.glossary,
-                    )
-                    .is_none()
-                    {
-                        if let Some(c) = all_cues_map.get_mut(&cue.id) {
-                            c.translated_text = restored.clone();
+                    ) {
+                        None => {
+                            if let Some(c) = all_cues_map.get_mut(&cue.id) {
+                                c.translated_text = restored.clone();
+                            }
+                            retry_updates.push((cue.id, restored));
+                            recovered = true;
                         }
-                        retry_updates.push((cue.id, restored));
-                        recovered = true;
+                        Some(reason) => final_reason = reason,
                     }
                 }
             }
             if !recovered {
                 still_untranslated_ids.push(cue.id);
-                if let Some(c) = all_cues_map.get_mut(&cue.id) {
-                    c.translated_text.clear();
+                let keep_existing = final_reason == UntranslatedReason::UntranslatedRemnant
+                    && has_arabic_letters(&current_tr);
+                if !keep_existing {
+                    ids_to_clear.push(cue.id);
+                    if let Some(c) = all_cues_map.get_mut(&cue.id) {
+                        c.translated_text.clear();
+                    }
                 }
             }
         }
@@ -1373,9 +1239,9 @@ impl TranslationQueueManager {
                 .run_blocking(move |db| db.update_cues_translations(&pid, &updates_for_db))
                 .await;
         }
-        if !still_untranslated_ids.is_empty() {
+        if !ids_to_clear.is_empty() {
             let pid = project.id.clone();
-            let ids_for_db = still_untranslated_ids.clone();
+            let ids_for_db = ids_to_clear;
             let _ = self
                 .db
                 .run_blocking(move |db| db.clear_cues_translations(&pid, &ids_for_db))
@@ -1601,15 +1467,14 @@ impl TranslationQueueManager {
             );
             (None, up, false)
         } else if use_g4 && !cfg.isolated_retry {
-            let sp = build_gemma4_system_prompt(
+            let sp = build_gemma4_system_prompt_for_config(cfg, active_glossary);
+            let up = build_gemma4_user_prompt_with_next(
                 &cfg.model,
-                &cfg.source_lang,
-                &cfg.target_lang,
-                active_glossary,
-                cfg.custom_instruction.as_deref(),
+                &cues_for_prompt,
+                prev_ctx,
+                next_ctx,
+                &batch_glossary,
             );
-            let up =
-                build_gemma4_user_prompt(&cfg.model, &cues_for_prompt, prev_ctx, &batch_glossary);
             (Some(sp), up, false)
         } else {
             let sp = build_system_prompt(cfg, active_glossary, is_small_local);
@@ -1735,17 +1600,24 @@ impl TranslationQueueManager {
                     let adapter = GeminiAdapter::new(cfg.endpoint_url.as_deref(), key)?;
                     if images_base64.is_empty() {
                         adapter
-                            .chat(&cfg.model, &sys, &user_prompt, cfg.temperature)
+                            .chat_with_options(
+                                &cfg.model,
+                                &sys,
+                                &user_prompt,
+                                cfg.temperature,
+                                expect_json,
+                            )
                             .await?
                             .content
                     } else {
                         adapter
-                            .chat_with_images(
+                            .chat_with_images_with_options(
                                 &cfg.model,
                                 &sys,
                                 &user_prompt,
                                 cfg.temperature,
                                 &images_base64,
+                                expect_json,
                             )
                             .await?
                             .content
@@ -1759,17 +1631,24 @@ impl TranslationQueueManager {
                     )?;
                     if images_base64.is_empty() {
                         adapter
-                            .chat(&cfg.model, &sys, &user_prompt, cfg.temperature)
+                            .chat_with_options(
+                                &cfg.model,
+                                &sys,
+                                &user_prompt,
+                                cfg.temperature,
+                                expect_json,
+                            )
                             .await?
                             .content
                     } else {
                         adapter
-                            .chat_with_images(
+                            .chat_with_images_with_options(
                                 &cfg.model,
                                 &sys,
                                 &user_prompt,
                                 cfg.temperature,
                                 &images_base64,
+                                expect_json,
                             )
                             .await?
                             .content
@@ -1785,6 +1664,241 @@ impl TranslationQueueManager {
             Ok(parse_gemma4_numbered_response(&raw_content, &expected_ids))
         } else {
             Ok(repair_and_parse_translations(&raw_content, &expected_ids))
+        }
+    }
+
+    async fn process_batch(
+        &self,
+        env: &BatchEnv<'_>,
+        batch_idx: usize,
+        batch: &[SubtitleCue],
+    ) -> Result<BatchOutcome, String> {
+        let cfg = env.cfg;
+        let project = env.project;
+        let mut out = BatchOutcome::default();
+        let cue_ids: Vec<i64> = batch.iter().map(|c| c.id).collect();
+        (env.ws_broadcast)(
+            "batch_translating",
+            serde_json::json!({
+                "project_id": project.id,
+                "job_id": env.job_id,
+                "worker_id": batch_idx % env.wave_size,
+                "batch_idx": batch_idx,
+                "total_batches": env.total_batches,
+                "cue_ids": cue_ids,
+            }),
+        );
+
+        let claims_held = cfg.use_translation_cache && !env.bypass_cache_reads;
+        let mut to_translate: Vec<(SubtitleCue, String, FormatMetadata)> = Vec::new();
+        let mut claimed_in_batch: HashSet<String> = HashSet::new();
+        let mut in_batch_duplicates: HashMap<String, Vec<(SubtitleCue, FormatMetadata)>> =
+            HashMap::new();
+        let dedup_key_for = |clean: &str, cue: &SubtitleCue| {
+            make_session_dedup_key_with_context(
+                clean,
+                cue.speaker.as_deref(),
+                env.glossary_hash,
+                env.context_hash,
+            )
+        };
+
+        for cue in batch {
+            if cue.review_status.is_locked()
+                || is_non_translatable_cue(cue, cfg.skip_songs, cfg.skip_signs)
+            {
+                out.skipped += 1;
+                out.completed += 1;
+                continue;
+            }
+            if subnova_subtitles::tag_guardian::is_vector_drawing_cue(&cue.text) {
+                out.updates.push((cue.id, cue.text.clone()));
+                out.skipped += 1;
+                out.completed += 1;
+                continue;
+            }
+            let (clean, meta) = extract_clean_dialogue(&cue.text);
+            if clean.is_empty() {
+                out.skipped += 1;
+                out.completed += 1;
+                continue;
+            }
+
+            if claims_held {
+                let dedup_key = dedup_key_for(&clean, cue);
+                if claimed_in_batch.contains(&dedup_key) {
+                    in_batch_duplicates
+                        .entry(dedup_key)
+                        .or_default()
+                        .push((cue.clone(), meta));
+                    continue;
+                }
+                match self
+                    .session_cache
+                    .wait_or_claim_inflight(
+                        &project.id,
+                        &cfg.target_lang,
+                        &cfg.model,
+                        &dedup_key,
+                    )
+                    .await
+                {
+                    InflightClaim::Cached(cached_clean) => {
+                        let restored = finalize_translated_cue(
+                            &cached_clean,
+                            &cue.text,
+                            &meta,
+                            cfg.bidi_rlm_anchor,
+                        );
+                        out.updates.push((cue.id, restored));
+                        out.translated += 1;
+                        out.completed += 1;
+                    }
+                    InflightClaim::Leader => {
+                        claimed_in_batch.insert(dedup_key);
+                        to_translate.push((cue.clone(), clean, meta));
+                    }
+                }
+            } else {
+                to_translate.push((cue.clone(), clean, meta));
+            }
+        }
+
+        if to_translate.is_empty() {
+            return Ok(out);
+        }
+
+        let prev_ctx = collect_prev_context(
+            &project.cues,
+            env.all_cues_map,
+            batch[0].id,
+            cfg.context_prev_count,
+        );
+        let next_ctx = collect_next_context(
+            &project.cues,
+            batch.last().map(|c| c.id).unwrap_or(0),
+            cfg.context_next_count,
+        );
+
+        let result = {
+            let _permit = env.semaphore.acquire().await.ok();
+            match self
+                .translate_with_bisection(
+                    cfg,
+                    env.local_adapter,
+                    &project.glossary,
+                    &to_translate,
+                    &prev_ctx,
+                    &next_ctx,
+                    env.series_bible,
+                    &project.speaker_map,
+                    env.media_path,
+                )
+                .await
+            {
+                Ok(mut map) => {
+                    let cues_only: Vec<SubtitleCue> =
+                        to_translate.iter().map(|(c, _, _)| c.clone()).collect();
+                    if to_translate.len() > 1 && detect_alignment_drift(&cues_only, &map) {
+                        for item in &to_translate {
+                            if let Ok(single) = self
+                                .translate_chunk(
+                                    cfg,
+                                    env.local_adapter,
+                                    &project.glossary,
+                                    std::slice::from_ref(item),
+                                    &prev_ctx,
+                                    &next_ctx,
+                                    env.series_bible,
+                                    &project.speaker_map,
+                                    env.media_path,
+                                )
+                                .await
+                            {
+                                if let Some(tr) = single.get(&item.0.id) {
+                                    if !tr.trim().is_empty() {
+                                        map.insert(item.0.id, tr.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(map)
+                }
+                Err(e) => Err(e),
+            }
+        };
+
+        match result {
+            Ok(translated_map) => {
+                let mut cache_entries_to_put: Vec<(String, String, String)> = Vec::new();
+                for (cue, clean, meta) in &to_translate {
+                    let dedup_key = dedup_key_for(clean, cue);
+                    if let Some(raw_tr) = translated_map.get(&cue.id) {
+                        let restored =
+                            finalize_translated_cue(raw_tr, &cue.text, meta, cfg.bidi_rlm_anchor);
+                        if cfg.use_translation_cache && !raw_tr.trim().is_empty() {
+                            cache_entries_to_put.push((
+                                dedup_key.clone(),
+                                clean.clone(),
+                                raw_tr.clone(),
+                            ));
+                        }
+                        out.updates.push((cue.id, restored));
+                        out.translated += 1;
+
+                        if let Some(dups) = in_batch_duplicates.remove(&dedup_key) {
+                            for (dup_cue, dup_meta) in dups {
+                                let dup_restored = finalize_translated_cue(
+                                    raw_tr,
+                                    &dup_cue.text,
+                                    &dup_meta,
+                                    cfg.bidi_rlm_anchor,
+                                );
+                                out.updates.push((dup_cue.id, dup_restored));
+                                out.translated += 1;
+                                out.completed += 1;
+                            }
+                        }
+                    } else {
+                        out.failed += 1;
+                        if let Some(dups) = in_batch_duplicates.remove(&dedup_key) {
+                            out.failed += dups.len();
+                            out.completed += dups.len();
+                        }
+                    }
+                    if claims_held {
+                        self.session_cache
+                            .release_inflight(&project.id, &cfg.target_lang, &cfg.model, &dedup_key)
+                            .await;
+                    }
+                    out.completed += 1;
+                }
+                if !cache_entries_to_put.is_empty() {
+                    self.session_cache
+                        .put_many(&project.id, &cfg.target_lang, &cfg.model, &cache_entries_to_put)
+                        .await;
+                }
+                Ok(out)
+            }
+            Err(err) => {
+                if claims_held {
+                    for (cue, clean, _) in &to_translate {
+                        let dedup_key = dedup_key_for(clean, cue);
+                        self.session_cache
+                            .release_inflight(&project.id, &cfg.target_lang, &cfg.model, &dedup_key)
+                            .await;
+                    }
+                }
+                if let AiError::ConnectionFailed(msg) = err {
+                    return Err(msg);
+                }
+                let dup_count: usize = in_batch_duplicates.values().map(Vec::len).sum();
+                out.failed += to_translate.len() + dup_count;
+                out.completed += to_translate.len() + dup_count;
+                tracing::warn!("Batch {batch_idx} failed: {err}");
+                Ok(out)
+            }
         }
     }
 

@@ -46,8 +46,8 @@ export const Sidebar: React.FC<Props> = ({
   const CollapseIcon = dir === 'rtl' ? ChevronRight : ChevronLeft;
 
   return (
-    <nav aria-label="Studio tools" className="flex bg-obsidian-canvas border-e border-obsidian-border select-none h-full shrink-0">
-      <div className="w-14 flex flex-col items-center py-3 gap-3">
+    <nav aria-label="Studio tools" className="hidden sm:flex bg-studio-surface border-e border-studio-border-subtle select-none h-full shrink-0">
+      <div className="w-14 flex flex-col items-center py-3 gap-2.5">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id && !isCollapsed;
@@ -66,18 +66,21 @@ export const Sidebar: React.FC<Props> = ({
               aria-label={tab.label}
               aria-pressed={isActive}
               title={tab.label}
-              className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+              className={`relative w-10 h-10 rounded-control border flex items-center justify-center transition-colors ${
                 isActive
-                  ? 'bg-brand-primary text-slate-950 shadow-md shadow-brand-primary/30'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-obsidian-hover'
+                  ? 'bg-accent-soft text-accent-primary border-accent-primary/35'
+                  : 'border-transparent text-studio-secondary hover:text-studio-primary hover:bg-studio-hover'
               }`}
             >
               <Icon className="w-5 h-5" />
               {'dot' in tab && tab.dot && (
-                <span className="absolute top-1 end-1 w-2 h-2 rounded-full bg-emerald-400 shadow-sm" />
+                <span className="absolute top-1 end-1 w-2 h-2 rounded-full bg-status-success" />
               )}
               {'badge' in tab && tab.badge && (
-                <span className="absolute -top-1 -end-1 px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold bg-rose-600 text-white shadow-sm ltr-isolated">
+                <span
+                  dir="ltr"
+                  className="absolute -top-1 -end-1 px-1.5 py-0.5 rounded-badge text-[11px] leading-none font-mono font-semibold bg-status-danger text-white tabular-nums ltr-isolated"
+                >
                   {tab.badge}
                 </span>
               )}
@@ -90,7 +93,7 @@ export const Sidebar: React.FC<Props> = ({
           onClick={() => setIsCollapsed(!isCollapsed)}
           aria-label={isCollapsed ? t('expandPanel') : t('collapsePanel')}
           title={isCollapsed ? t('expandPanel') : t('collapsePanel')}
-          className="mt-auto w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-200 hover:bg-obsidian-hover transition-colors"
+          className="mt-auto w-8 h-8 rounded-control flex items-center justify-center text-studio-muted hover:text-studio-primary hover:bg-studio-hover transition-colors"
         >
           {isCollapsed ? <ExpandIcon className="w-4 h-4" /> : <CollapseIcon className="w-4 h-4" />}
         </button>

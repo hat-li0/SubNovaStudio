@@ -194,12 +194,12 @@ export const AIProviderPanel: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-obsidian-card p-4 text-xs text-slate-300 gap-4 overflow-y-auto select-none">
+    <div className="flex flex-col h-full bg-studio-surface p-4 text-xs text-studio-primary gap-4 overflow-y-auto overflow-x-hidden select-none">
       {/* Linked Permanent Work Archive Badge */}
-      <div className="bg-obsidian-canvas border border-brand-primary/35 rounded-lg p-2.5 flex items-center justify-between gap-2">
+      <div className="bg-studio-canvas border border-accent-primary/35 rounded-panel p-2.5 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
-            <BookMarked className="w-3.5 h-3.5 text-brand-primary shrink-0" />
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-studio-primary">
+            <BookMarked className="w-3.5 h-3.5 text-accent-primary shrink-0" />
             <span className="truncate">
               {linkedWork
                 ? (linkedWork.arabic_title || linkedWork.canonical_title)
@@ -207,7 +207,7 @@ export const AIProviderPanel: React.FC = () => {
             </span>
           </div>
           {linkedWork && (
-            <p className="text-[10px] text-slate-400 mt-0.5">
+            <p className="text-[11px] text-studio-secondary mt-0.5 tabular-nums">
               {t('aiLinkedWorkSummary', { chars: linkedWork.characters.length, terms: linkedWork.terms.length })}
             </p>
           )}
@@ -215,7 +215,7 @@ export const AIProviderPanel: React.FC = () => {
         <button
           type="button"
           onClick={() => (linkedWork ? openStudio(linkedWork.id) : openResearch(null))}
-          className="px-2 py-1 rounded bg-brand-primary/15 hover:bg-brand-primary/25 border border-brand-primary/40 text-brand-primary text-[10px] font-bold shrink-0"
+          className="px-2.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-control bg-accent-soft hover:bg-accent-primary/25 border border-accent-primary/40 text-accent-primary text-[11px] font-bold shrink-0 transition-colors"
         >
           {linkedWork ? t('aiEditWork') : t('aiSearchLinkWork')}
         </button>
@@ -225,14 +225,14 @@ export const AIProviderPanel: React.FC = () => {
       <AIProviderSelector onRefreshModels={() => refreshModels(true)} />
 
       {/* Translation Preset Selector */}
-      <div className="flex flex-col gap-2 bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border">
+      <div className="flex flex-col gap-2 bg-studio-canvas p-2.5 rounded-panel border border-studio-border">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-brand-primary" />
+          <span className="text-xs font-semibold text-studio-primary flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-accent-primary" />
             <span>{t('translationPresetLabel')}</span>
           </span>
           {isTranslating && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-500/40 text-amber-300">
+            <span className="text-[11px] px-1.5 py-0.5 rounded-badge bg-status-warning/15 border border-status-warning/40 text-status-warning">
               {t('presetLockedRunning')}
             </span>
           )}
@@ -249,21 +249,21 @@ export const AIProviderPanel: React.FC = () => {
                 disabled={isTranslating}
                 onClick={() => setTranslationPreset(p.id)}
                 title={locale === 'ar' ? p.description_ar : p.description_en}
-                className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded border text-[11px] transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`flex items-center justify-between gap-1 px-2 py-1.5 min-h-[44px] sm:min-h-0 rounded-control border text-[11px] transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                   isActive
-                    ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
-                    : 'bg-obsidian-hover border-obsidian-border text-slate-300 hover:text-white'
+                    ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
+                    : 'bg-studio-elevated border-studio-border text-studio-primary hover:bg-studio-hover'
                 } ${p.id === 'custom' ? 'col-span-2' : ''}`}
               >
                 <span className="truncate">{label}</span>
-                <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-obsidian-canvas/70 text-slate-300 shrink-0 ltr-isolated">
+                <span dir="ltr" className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-badge bg-studio-canvas/80 text-studio-secondary shrink-0 ltr-isolated">
                   {t('batchBadgePrefix')} {badgeSize}
                 </span>
               </button>
             );
           })}
         </div>
-        <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-obsidian-border/50 font-mono ltr-isolated">
+        <div dir="ltr" className="flex items-center justify-between text-[11px] text-studio-secondary pt-1 border-t border-studio-border-subtle font-mono tabular-nums ltr-isolated">
           <span>QA: {config.qa_mode || 'standard'}</span>
           <span>Ctx: {config.context_prev_count ?? 0}/{config.context_next_count ?? 0}</span>
           <span>T: {config.temperature}</span>
@@ -271,19 +271,20 @@ export const AIProviderPanel: React.FC = () => {
       </div>
 
       {/* Sliding Context Window Control (Last 3-5 translated lines) */}
-      <div className="flex flex-col gap-1.5 bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border">
+      <div className="flex flex-col gap-1.5 bg-studio-canvas p-2.5 rounded-panel border border-studio-border">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-slate-300">{t('aiPrevContextLines')}</span>
+          <span className="text-xs font-semibold text-studio-primary">{t('aiPrevContextLines')}</span>
           <div className="flex items-center gap-1">
             {[0, 3, 4, 5].map((cnt) => (
               <button
                 key={cnt}
                 type="button"
+                dir="ltr"
                 onClick={() => setContextPrevCount(cnt)}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors ${
+                className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] font-mono tabular-nums ltr-isolated border transition-colors ${
                   (config.context_prev_count ?? 4) === cnt
-                    ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
-                    : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-white'
+                    ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
+                    : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
                 }`}
               >
                 {cnt}
@@ -299,20 +300,20 @@ export const AIProviderPanel: React.FC = () => {
           disabled={isTranslating}
           value={Math.min(8, config.context_prev_count ?? 4)}
           onChange={(e) => setContextPrevCount(parseInt(e.target.value, 10))}
-          className="w-full accent-brand-primary cursor-pointer disabled:opacity-50"
+          className="w-full accent-accent-primary cursor-pointer disabled:opacity-50"
         />
-        <span className="text-[10px] text-slate-500">
+        <span className="text-[11px] text-studio-secondary">
           {t('aiPrevContextHint', { count: config.context_prev_count ?? 4 })}
         </span>
       </div>
 
       {/* Style Preset */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">{locale === 'ar' ? 'نمط وأسلوب الترجمة' : 'Localization Style Preset'}</label>
+        <label className="text-xs text-studio-secondary mb-1 block">{locale === 'ar' ? 'نمط وأسلوب الترجمة' : 'Localization Style Preset'}</label>
         <select
           value={config.style_preset}
           onChange={(e) => setStylePreset(e.target.value as any)}
-          className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-slate-200 outline-none"
+          className="w-full bg-studio-elevated border border-studio-border rounded-control px-2.5 py-1.5 text-studio-primary outline-none focus:border-accent-primary"
         >
           <option value="faithful_source">{t('aiStyleFaithful')}</option>
           <option value="modern_standard_arabic">{t('aiStyleModernStandard')}</option>
@@ -327,19 +328,19 @@ export const AIProviderPanel: React.FC = () => {
             value={config.custom_system_prompt || ''}
             onChange={(e) => setCustomSystemPrompt(e.target.value)}
             placeholder={t('aiStyleCustomPlaceholder')}
-            className="mt-2 w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-brand-primary"
+            className="mt-2 w-full bg-studio-elevated border border-studio-border rounded-control px-2.5 py-1.5 text-xs text-studio-primary outline-none focus:border-accent-primary"
           />
         )}
       </div>
 
       {/* Single-Project Filtering & BiDi Toggles */}
-      <div className="grid grid-cols-2 gap-1.5 bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border text-[11px]">
+      <div className="grid grid-cols-2 gap-1.5 bg-studio-canvas p-2.5 rounded-panel border border-studio-border text-xs">
         <label className="flex items-center gap-1.5 cursor-pointer">
           <input
             type="checkbox"
             checked={Boolean(config.skip_signs)}
             onChange={(e) => setSkipSigns(e.target.checked)}
-            className="accent-brand-primary"
+            className="accent-accent-primary"
           />
           <span>{t('aiSkipSigns')}</span>
         </label>
@@ -348,7 +349,7 @@ export const AIProviderPanel: React.FC = () => {
             type="checkbox"
             checked={config.skip_songs ?? true}
             onChange={(e) => setSkipSongs(e.target.checked)}
-            className="accent-brand-primary"
+            className="accent-accent-primary"
           />
           <span>{t('aiSkipSongs')}</span>
         </label>
@@ -357,7 +358,7 @@ export const AIProviderPanel: React.FC = () => {
             type="checkbox"
             checked={Boolean(config.bidi_rlm_anchor)}
             onChange={(e) => useSettingsStore.setState((s) => ({ config: { ...s.config, bidi_rlm_anchor: e.target.checked } }))}
-            className="accent-brand-primary"
+            className="accent-accent-primary"
           />
           <span>{t('aiBidiRlm')}</span>
         </label>
@@ -366,12 +367,12 @@ export const AIProviderPanel: React.FC = () => {
             type="checkbox"
             checked={config.use_translation_cache ?? true}
             onChange={(e) => useSettingsStore.setState((s) => ({ config: { ...s.config, use_translation_cache: e.target.checked } }))}
-            className="accent-brand-primary"
+            className="accent-accent-primary"
           />
           <span>{t('aiUseTm')}</span>
         </label>
-        <div className="col-span-2 flex items-center justify-between gap-2 pt-1.5 mt-0.5 border-t border-obsidian-border/60">
-          <span className="text-slate-400 shrink-0">{t('aiArabicFontLabel')}</span>
+        <div className="col-span-2 flex items-center justify-between gap-2 pt-1.5 mt-0.5 border-t border-studio-border-subtle">
+          <span className="text-studio-secondary shrink-0">{t('aiArabicFontLabel')}</span>
           <div className="flex items-center gap-1 min-w-0">
             <select
               value={config.arabic_font_name || DEFAULT_ARABIC_FONT}
@@ -379,7 +380,7 @@ export const AIProviderPanel: React.FC = () => {
                 setArabicFontName(e.target.value);
                 usePlayerStore.getState().setArabicFont(e.target.value);
               }}
-              className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-0.5 text-[11px] text-slate-200 outline-none focus:border-brand-primary max-w-[165px]"
+              className="bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-[11px] text-studio-primary outline-none focus:border-accent-primary max-w-[165px]"
             >
               <option value={SOURCE_DEFAULT_FONT}>{t('aiSourceDefaultFontOption')}</option>
               {ARABIC_FONTS.map((f) => (
@@ -391,7 +392,7 @@ export const AIProviderPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsFontBrowserOpen(true)}
-              className="p-1 rounded bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-500/40 text-indigo-200 shrink-0 transition-colors"
+              className="p-1.5 min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 flex items-center justify-center rounded-control bg-accent-soft hover:bg-accent-primary/25 border border-accent-primary/40 text-accent-primary shrink-0 transition-colors"
               title={t('aiOpenFontBrowserTitle')}
             >
               <Type className="w-3.5 h-3.5" />
@@ -415,11 +416,11 @@ export const AIProviderPanel: React.FC = () => {
       </div>
 
       {/* Visual Frame Context (VLM) */}
-      <div className="flex flex-col gap-2 bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border">
+      <div className="flex flex-col gap-2 bg-studio-canvas p-2.5 rounded-panel border border-studio-border">
         <label className="flex items-center justify-between gap-2 cursor-pointer">
           <div className="flex items-center gap-1.5 min-w-0">
-            <Eye className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            <span className="text-[11px] font-semibold text-slate-200 truncate">
+            <Eye className="w-3.5 h-3.5 text-accent-primary shrink-0" />
+            <span className="text-xs font-semibold text-studio-primary truncate">
               {t('vlmContextToggle')}
             </span>
           </div>
@@ -436,22 +437,23 @@ export const AIProviderPanel: React.FC = () => {
                 },
               }))
             }
-            className="rounded border-obsidian-border bg-obsidian-hover accent-cyan-500 cursor-pointer w-4 h-4 shrink-0 disabled:opacity-50"
+            className="rounded border-studio-border bg-studio-elevated accent-accent-primary cursor-pointer w-4 h-4 shrink-0 disabled:opacity-50"
           />
         </label>
-        <p className="text-[10px] text-slate-400 leading-relaxed">
+        <p className="text-[11px] text-studio-secondary leading-relaxed">
           {t('vlmContextHint')}
         </p>
-        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-obsidian-border/50">
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-studio-border-subtle">
           <label
             htmlFor="vlm-max-cue-chars"
-            className="text-[10px] text-slate-300"
+            className="text-[11px] text-studio-secondary"
           >
             {t('vlmMaxCueCharsLabel')}
           </label>
           <input
             id="vlm-max-cue-chars"
             type="number"
+            dir="ltr"
             min={4}
             max={120}
             step={1}
@@ -464,26 +466,27 @@ export const AIProviderPanel: React.FC = () => {
                 config: { ...s.config, vlm_max_cue_chars: clamped },
               }));
             }}
-            className="w-16 bg-obsidian-hover border border-obsidian-border rounded px-1.5 py-0.5 text-center font-mono text-xs text-cyan-300 outline-none focus:border-cyan-500 ltr-isolated disabled:opacity-45"
+            className="w-16 bg-studio-elevated border border-studio-border rounded-control px-1.5 py-1 text-center font-mono tabular-nums text-xs text-accent-primary outline-none focus:border-accent-primary ltr-isolated disabled:opacity-45"
           />
         </div>
       </div>
 
       {/* Manual Batch Size & Hardware Tuning Controls */}
-      <div className="flex flex-col gap-2 bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-slate-300">{t('batchSizeLabel')}</span>
-          <div className="flex items-center gap-1">
+      <div className="flex flex-col gap-2 bg-studio-canvas p-2.5 rounded-panel border border-studio-border">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-studio-primary">{t('batchSizeLabel')}</span>
+          <div className="flex flex-wrap items-center gap-1">
             {[1, 5, 8, 15, 25].map((preset) => (
               <button
                 key={preset}
                 type="button"
+                dir="ltr"
                 disabled={isTranslating}
                 onClick={() => setBatchSize(preset)}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors disabled:opacity-50 ${
+                className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] font-mono tabular-nums ltr-isolated border transition-colors disabled:opacity-50 ${
                   config.batch_size === preset
-                    ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
-                    : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-white'
+                    ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
+                    : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
                 }`}
               >
                 {preset}
@@ -491,6 +494,7 @@ export const AIProviderPanel: React.FC = () => {
             ))}
             <input
               type="number"
+              dir="ltr"
               min={1}
               max={50}
               step={1}
@@ -498,20 +502,20 @@ export const AIProviderPanel: React.FC = () => {
               value={config.batch_size}
               onChange={(e) => setBatchSize(Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1)))}
               aria-label={t('batchSizeLabel')}
-              className="w-14 bg-obsidian-hover border border-obsidian-border rounded px-1.5 py-0.5 text-center font-mono text-xs text-brand-primary outline-none ltr-isolated disabled:opacity-50"
+              className="w-14 bg-studio-elevated border border-studio-border rounded-control px-1.5 py-1 text-center font-mono tabular-nums text-xs text-accent-primary outline-none focus:border-accent-primary ltr-isolated disabled:opacity-50"
             />
           </div>
         </div>
         {isTranslateGemma && config.batch_size > 3 && (
-          <div className="text-[10px] text-amber-300/95 bg-amber-950/35 border border-amber-500/35 rounded px-2 py-1 leading-relaxed">
+          <div className="text-[11px] text-status-warning bg-status-warning/10 border border-status-warning/35 rounded-control px-2.5 py-1.5 leading-relaxed">
             💡 {t('translateGemmaBatchTip')}
           </div>
         )}
         <div className="grid grid-cols-3 gap-2">
           <div>
-            <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+            <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
               <span>{locale === 'ar' ? 'حجم الدفعة' : 'Batch'}</span>
-              <span className="font-mono text-brand-primary ltr-isolated">{config.batch_size}</span>
+              <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.batch_size}</span>
             </div>
             <input
               type="range"
@@ -521,13 +525,13 @@ export const AIProviderPanel: React.FC = () => {
               disabled={isTranslating}
               value={Math.min(50, config.batch_size)}
               onChange={(e) => setBatchSize(parseInt(e.target.value, 10))}
-              className="w-full accent-brand-primary cursor-pointer disabled:opacity-50"
+              className="w-full accent-accent-primary cursor-pointer disabled:opacity-50"
             />
           </div>
           <div>
-            <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+            <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
               <span>{locale === 'ar' ? 'المهام المتوازية' : 'Workers'}</span>
-              <span className="font-mono text-signal-cyan ltr-isolated">{config.concurrency}</span>
+              <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.concurrency}</span>
             </div>
             <input
               type="range"
@@ -535,13 +539,13 @@ export const AIProviderPanel: React.FC = () => {
               max={10}
               value={config.concurrency}
               onChange={(e) => setConcurrency(parseInt(e.target.value, 10))}
-              className="w-full accent-signal-cyan cursor-pointer"
+              className="w-full accent-accent-primary cursor-pointer"
             />
           </div>
           <div>
-            <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+            <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
               <span>{locale === 'ar' ? 'الحرارة' : 'Temp'}</span>
-              <span className="font-mono text-brand-primary ltr-isolated">{config.temperature}</span>
+              <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.temperature}</span>
             </div>
             <input
               type="range"
@@ -550,37 +554,37 @@ export const AIProviderPanel: React.FC = () => {
               step={0.05}
               value={config.temperature}
               onChange={(e) => setTemperature(parseFloat(e.target.value))}
-              className="w-full accent-brand-primary cursor-pointer"
+              className="w-full accent-accent-primary cursor-pointer"
             />
           </div>
         </div>
       </div>
 
       {/* Advanced Sampling Controls (Collapsible) */}
-      <div className="border border-obsidian-border rounded-md overflow-hidden bg-obsidian-canvas">
+      <div className="border border-studio-border rounded-panel overflow-hidden bg-studio-canvas">
         <button
           type="button"
           onClick={() => setShowAdvanced(!showAdvanced)}
-          className="w-full flex items-center justify-between p-2 text-left hover:bg-obsidian-hover transition-colors"
+          className="w-full flex items-center justify-between p-2.5 min-h-[44px] sm:min-h-0 text-start hover:bg-studio-hover transition-colors"
         >
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
-            <Sliders className="w-3.5 h-3.5 text-indigo-400" />
+          <div className="flex items-center gap-1.5 text-xs font-medium text-studio-primary">
+            <Sliders className="w-3.5 h-3.5 text-accent-primary" />
             <span>{t('aiAdvancedSampling')}</span>
           </div>
           {showAdvanced ? (
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            <ChevronDown className="w-3.5 h-3.5 text-studio-secondary" />
           ) : (
-            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+            <ChevronRight className="w-3.5 h-3.5 text-studio-secondary" />
           )}
         </button>
 
         {showAdvanced && (
-          <div className="p-2.5 pt-0 flex flex-col gap-2 border-t border-obsidian-border/50 mt-1">
+          <div className="p-2.5 pt-2 flex flex-col gap-2 border-t border-studio-border-subtle">
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+                <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
                   <span>{locale === 'ar' ? 'منع التكرار' : 'Penalty'}</span>
-                  <span className="font-mono text-indigo-400">{config.repeat_penalty ?? 1.18}</span>
+                  <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.repeat_penalty ?? 1.18}</span>
                 </div>
                 <input
                   type="range"
@@ -589,13 +593,13 @@ export const AIProviderPanel: React.FC = () => {
                   step={0.02}
                   value={config.repeat_penalty ?? 1.18}
                   onChange={(e) => setRepeatPenalty(parseFloat(e.target.value))}
-                  className="w-full accent-indigo-500 cursor-pointer"
+                  className="w-full accent-accent-primary cursor-pointer"
                 />
               </div>
               <div>
-                <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+                <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
                   <span>{locale === 'ar' ? 'تنوع Top-P' : 'Top-P'}</span>
-                  <span className="font-mono text-indigo-400">{config.top_p ?? 0.85}</span>
+                  <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.top_p ?? 0.85}</span>
                 </div>
                 <input
                   type="range"
@@ -604,13 +608,13 @@ export const AIProviderPanel: React.FC = () => {
                   step={0.05}
                   value={config.top_p ?? 0.85}
                   onChange={(e) => setTopP(parseFloat(e.target.value))}
-                  className="w-full accent-indigo-500 cursor-pointer"
+                  className="w-full accent-accent-primary cursor-pointer"
                 />
               </div>
               <div>
-                <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+                <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
                   <span>{locale === 'ar' ? 'حد Min-P' : 'Min-P'}</span>
-                  <span className="font-mono text-indigo-400">{config.min_p ?? 0.05}</span>
+                  <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.min_p ?? 0.05}</span>
                 </div>
                 <input
                   type="range"
@@ -619,12 +623,12 @@ export const AIProviderPanel: React.FC = () => {
                   step={0.01}
                   value={config.min_p ?? 0.05}
                   onChange={(e) => setMinP(parseFloat(e.target.value))}
-                  className="w-full accent-indigo-500 cursor-pointer"
+                  className="w-full accent-accent-primary cursor-pointer"
                 />
               </div>
             </div>
 
-            <div className="text-[10px] text-emerald-400/90 bg-emerald-950/30 border border-emerald-500/20 rounded p-1.5 leading-relaxed">
+            <div className="text-[11px] text-status-success bg-status-success/10 border border-status-success/25 rounded-control p-2 leading-relaxed">
               {t('aiQuantTip')}
             </div>
           </div>
@@ -632,14 +636,14 @@ export const AIProviderPanel: React.FC = () => {
       </div>
 
       {isLocalProvider && (
-        <div className="flex flex-col gap-2 bg-obsidian-canvas border border-obsidian-border rounded-md p-2.5">
+        <div className="flex flex-col gap-2 bg-studio-canvas border border-studio-border rounded-panel p-2.5">
           {/* Smooth PC / Anti-Freeze Toggle */}
           <label className="flex items-center justify-between gap-2 cursor-pointer">
             <div className="flex flex-col">
-              <span className="text-[11px] font-semibold text-slate-200">
+              <span className="text-xs font-semibold text-studio-primary">
                 {t('aiGpuSmoothTitle')}
               </span>
-              <span className="text-[10px] text-slate-400">
+              <span className="text-[11px] text-studio-secondary">
                 {config.smooth_pc_mode !== false
                   ? t('aiGpuSmoothOn', { ms: config.gpu_yield_ms ?? 150 })
                   : t('aiGpuSmoothOff')}
@@ -649,15 +653,15 @@ export const AIProviderPanel: React.FC = () => {
               type="checkbox"
               checked={config.smooth_pc_mode !== false}
               onChange={(e) => setSmoothPcMode(e.target.checked)}
-              className="rounded border-obsidian-border bg-obsidian-hover text-indigo-500 focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
+              className="rounded border-studio-border bg-studio-elevated accent-accent-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
             />
           </label>
 
           {/* GPU Cooldown / Yield Slider */}
-          <div className="pt-1.5 border-t border-obsidian-border/50">
-            <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+          <div className="pt-1.5 border-t border-studio-border-subtle">
+            <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
               <span>{t('aiGpuYieldLabel')}</span>
-              <span className="font-mono text-indigo-400">{config.gpu_yield_ms ?? 150} ms</span>
+              <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.gpu_yield_ms ?? 150} ms</span>
             </div>
             <input
               type="range"
@@ -666,9 +670,9 @@ export const AIProviderPanel: React.FC = () => {
               step={10}
               value={Math.min(500, config.gpu_yield_ms ?? 150)}
               onChange={(e) => setGpuYieldMs(parseInt(e.target.value))}
-              className="w-full accent-indigo-500 cursor-pointer"
+              className="w-full accent-accent-primary cursor-pointer"
             />
-            <div className="flex justify-between text-[9px] text-slate-500 font-mono">
+            <div className="flex justify-between text-[11px] text-studio-secondary font-mono tabular-nums">
               <span>{t('aiGpuYieldFast')}</span>
               <span>{t('aiGpuYieldBalanced')}</span>
               <span>{t('aiGpuYieldSmooth')}</span>
@@ -677,13 +681,14 @@ export const AIProviderPanel: React.FC = () => {
 
           {/* Ollama-specific num_batch & num_ctx controls */}
           {config.provider === 'ollama' && (
-            <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-obsidian-border/50">
+            <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-studio-border-subtle">
               <div>
-                <label className="text-[10px] text-slate-400 mb-0.5 block">{t('aiNumBatchLabel')}</label>
+                <label className="text-[11px] text-studio-secondary mb-0.5 block">{t('aiNumBatchLabel')}</label>
                 <select
+                  dir="ltr"
                   value={config.local_num_batch ?? 256}
                   onChange={(e) => setLocalNumBatch(parseInt(e.target.value))}
-                  className="w-full bg-obsidian-hover border border-obsidian-border rounded px-1.5 py-1 text-[10px] font-mono text-slate-200 outline-none"
+                  className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-[11px] font-mono tabular-nums ltr-isolated text-studio-primary outline-none focus:border-accent-primary"
                 >
                   <option value={128}>{t('aiNumBatch128')}</option>
                   <option value={256}>{t('aiNumBatch256')}</option>
@@ -692,11 +697,12 @@ export const AIProviderPanel: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="text-[10px] text-slate-400 mb-0.5 block">{t('aiNumCtxLabel')}</label>
+                <label className="text-[11px] text-studio-secondary mb-0.5 block">{t('aiNumCtxLabel')}</label>
                 <select
+                  dir="ltr"
                   value={config.local_num_ctx === null || config.local_num_ctx === undefined ? 'auto' : String(config.local_num_ctx)}
                   onChange={(e) => setLocalNumCtx(e.target.value === 'auto' ? null : parseInt(e.target.value))}
-                  className="w-full bg-obsidian-hover border border-obsidian-border rounded px-1.5 py-1 text-[10px] font-mono text-slate-200 outline-none"
+                  className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-[11px] font-mono tabular-nums ltr-isolated text-studio-primary outline-none focus:border-accent-primary"
                 >
                   <option value="auto">{locale === 'ar' ? 'تلقائي (2048 / 4096)' : 'Auto (2048 / 4096)'}</option>
                   <option value="2048">{t('aiNumCtx2048')}</option>
@@ -708,12 +714,12 @@ export const AIProviderPanel: React.FC = () => {
           )}
 
           {/* Reduced Visual Effects Toggle */}
-          <label className="flex items-center justify-between gap-2 pt-1.5 border-t border-obsidian-border/50 cursor-pointer">
+          <label className="flex items-center justify-between gap-2 pt-1.5 border-t border-studio-border-subtle cursor-pointer">
             <div className="flex flex-col">
-              <span className="text-[10px] font-medium text-slate-300">
+              <span className="text-[11px] font-medium text-studio-primary">
                 {t('aiLowMotionTitle')}
               </span>
-              <span className="text-[9px] text-slate-500">
+              <span className="text-[11px] text-studio-secondary">
                 {t('aiLowMotionDesc')}
               </span>
             </div>
@@ -721,14 +727,14 @@ export const AIProviderPanel: React.FC = () => {
               type="checkbox"
               checked={reducedVisualEffects}
               onChange={(e) => setReducedVisualEffects(e.target.checked)}
-              className="rounded border-obsidian-border bg-obsidian-hover text-indigo-500 focus:ring-0 cursor-pointer w-3.5 h-3.5 shrink-0"
+              className="rounded border-studio-border bg-studio-elevated accent-accent-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
             />
           </label>
 
           {/* Isolated TranslateGemma Per-Model Profile Selector */}
-          <div className="flex flex-col gap-1.5 pt-1.5 border-t border-obsidian-border/50">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-medium text-slate-300">
+          <div className="flex flex-col gap-1.5 pt-1.5 border-t border-studio-border-subtle">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-studio-primary">
                 {t('aiTranslateGemmaProfile')}
               </span>
               <div className="flex items-center gap-1">
@@ -747,10 +753,10 @@ export const AIProviderPanel: React.FC = () => {
                       type="button"
                       disabled={isTranslating}
                       onClick={() => setTranslateGemmaFastProfile(opt.id)}
-                      className={`px-2 py-0.5 rounded text-[10px] border transition-colors disabled:opacity-50 ${
+                      className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] border transition-colors disabled:opacity-50 ${
                         isActive
-                          ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
-                          : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-white'
+                          ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
+                          : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
                       }`}
                     >
                       {opt.label}
@@ -759,15 +765,15 @@ export const AIProviderPanel: React.FC = () => {
                 })}
               </div>
             </div>
-            <span className="text-[9px] text-slate-500 leading-relaxed">
+            <span className="text-[11px] text-studio-secondary leading-relaxed">
               {t('aiTranslateGemmaNote')}
             </span>
           </div>
 
           {/* Isolated Gemma 4 Per-Model Profile Selector */}
-          <div className="flex flex-col gap-1.5 pt-1.5 border-t border-obsidian-border/50">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-medium text-slate-300">
+          <div className="flex flex-col gap-1.5 pt-1.5 border-t border-studio-border-subtle">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-studio-primary">
                 {t('aiGemma4Profile')}
               </span>
               <div className="flex items-center gap-1">
@@ -786,10 +792,10 @@ export const AIProviderPanel: React.FC = () => {
                       type="button"
                       disabled={isTranslating}
                       onClick={() => setGemma4FastProfile(opt.id)}
-                      className={`px-2 py-0.5 rounded text-[10px] border transition-colors disabled:opacity-50 ${
+                      className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] border transition-colors disabled:opacity-50 ${
                         isActive
-                          ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
-                          : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-white'
+                          ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
+                          : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
                       }`}
                     >
                       {opt.label}
@@ -798,16 +804,16 @@ export const AIProviderPanel: React.FC = () => {
                 })}
               </div>
             </div>
-            <span className="text-[9px] text-slate-500 leading-relaxed">
+            <span className="text-[11px] text-studio-secondary leading-relaxed">
               {t('aiGemma4Note')}
             </span>
           </div>
 
-          <div className="text-[10px] text-indigo-300/90 bg-indigo-950/40 border border-indigo-500/30 rounded px-2 py-1 leading-relaxed">
+          <div className="text-[11px] text-accent-primary bg-accent-soft border border-accent-primary/30 rounded-control px-2.5 py-1.5 leading-relaxed">
             {t('aiLocalBatchTip')}
           </div>
           {config.concurrency > 1 && (
-            <div className="text-[10px] text-amber-300/95 bg-amber-950/35 border border-amber-500/35 rounded px-2 py-1 leading-relaxed">
+            <div className="text-[11px] text-status-warning bg-status-warning/10 border border-status-warning/35 rounded-control px-2.5 py-1.5 leading-relaxed">
               {t('aiConcurrencyWarn', { count: config.concurrency })}
             </div>
           )}
@@ -816,40 +822,41 @@ export const AIProviderPanel: React.FC = () => {
 
       {/* Custom Batch Instruction */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">{locale === 'ar' ? 'تعليمات مخصصة للدفعة (اختياري)' : 'Custom Batch Instruction (Optional)'}</label>
+        <label className="text-xs text-studio-secondary mb-1 block">{locale === 'ar' ? 'تعليمات مخصصة للدفعة (اختياري)' : 'Custom Batch Instruction (Optional)'}</label>
         <input
           type="text"
           value={config.custom_instruction || ''}
           onChange={(e) => setCustomInstruction(e.target.value)}
           placeholder={t('aiCustomInstPlaceholder')}
-          className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1 text-slate-200 text-xs outline-none"
+          className="w-full bg-studio-elevated border border-studio-border rounded-control px-2.5 py-1.5 text-studio-primary text-xs outline-none focus:border-accent-primary"
         />
       </div>
 
       {/* Token & Cost Estimator Card */}
-      <div className="bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border flex flex-col gap-1.5">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold text-slate-300 flex items-center gap-1">
-            <Calculator className="w-3.5 h-3.5 text-indigo-400" />
+      <div className="bg-studio-canvas p-2.5 rounded-panel border border-studio-border flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-studio-primary flex items-center gap-1.5">
+            <Calculator className="w-3.5 h-3.5 text-accent-primary" />
             <span>{locale === 'ar' ? 'تقدير التوكن والتكلفة' : 'Cost & Token Estimator'}</span>
           </span>
           <button
+            type="button"
             onClick={handleEstimate}
             disabled={isEstimating || !currentProject}
-            className="text-[10px] px-2 py-0.5 rounded bg-obsidian-hover hover:bg-slate-800 text-indigo-300 transition-colors"
+            className="text-[11px] px-2.5 py-1 min-h-[36px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-accent-primary font-medium transition-colors disabled:opacity-50"
           >
             {isEstimating ? (locale === 'ar' ? 'جارٍ الحساب...' : 'Estimating...') : (locale === 'ar' ? 'احسب' : 'Calculate')}
           </button>
         </div>
         {estimate && (
-          <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1 border-t border-obsidian-border">
+          <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1.5 border-t border-studio-border-subtle">
             <div>
-              <span className="text-slate-500">{locale === 'ar' ? 'التوكن:' : 'Tokens:'}</span>{' '}
-              <span className="font-mono text-slate-200">{estimate.total_tokens.toLocaleString()}</span>
+              <span className="text-studio-secondary">{locale === 'ar' ? 'التوكن:' : 'Tokens:'}</span>{' '}
+              <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-studio-primary">{estimate.total_tokens.toLocaleString()}</span>
             </div>
             <div>
-              <span className="text-slate-500">{locale === 'ar' ? 'التكلفة:' : 'Cost:'}</span>{' '}
-              <span className="font-mono text-emerald-400 font-semibold">
+              <span className="text-studio-secondary">{locale === 'ar' ? 'التكلفة:' : 'Cost:'}</span>{' '}
+              <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-status-success font-semibold">
                 {estimate.is_free ? (locale === 'ar' ? '$0.00 (محلي)' : '$0.00 (Local)') : `$${estimate.estimated_cost_usd}`}
               </span>
             </div>
@@ -894,27 +901,27 @@ export const AIProviderPanel: React.FC = () => {
 
       {/* Live Project Translation Breakdown */}
       {currentProject && cues.length > 0 && (
-        <div className="grid grid-cols-3 gap-1.5 bg-obsidian-canvas p-2 rounded-md border border-obsidian-border text-center text-[10px]">
-          <div className="px-1.5 py-1 rounded bg-emerald-950/35 border border-emerald-800/35 text-emerald-300">
-            <div className="text-[9px] text-slate-400">{t('jobActuallyTranslated')}</div>
-            <div className="font-mono font-bold ltr-isolated">{breakdown.translated}</div>
+        <div className="grid grid-cols-3 gap-1.5 bg-studio-canvas p-2 rounded-panel border border-studio-border text-center">
+          <div className="px-1.5 py-1.5 rounded-control bg-status-success/10 border border-status-success/30 text-status-success">
+            <div className="text-[11px] text-studio-secondary">{t('jobActuallyTranslated')}</div>
+            <div dir="ltr" className="font-mono font-bold tabular-nums ltr-isolated text-xs">{breakdown.translated}</div>
           </div>
-          <div className="px-1.5 py-1 rounded bg-slate-900/70 border border-slate-700/50 text-slate-300">
-            <div className="text-[9px] text-slate-400">{t('jobIntentionallySkipped')}</div>
-            <div className="font-mono font-bold ltr-isolated">{breakdown.skipped}</div>
+          <div className="px-1.5 py-1.5 rounded-control bg-studio-elevated border border-studio-border text-studio-primary">
+            <div className="text-[11px] text-studio-secondary">{t('jobIntentionallySkipped')}</div>
+            <div dir="ltr" className="font-mono font-bold tabular-nums ltr-isolated text-xs">{breakdown.skipped}</div>
           </div>
           <button
             type="button"
             onClick={() => setGridFilterMode(breakdown.untranslated > 0 ? 'untranslated' : 'all')}
             title={t('jobShowUntranslatedTitle')}
-            className={`px-1.5 py-1 rounded border transition-colors ${
+            className={`px-1.5 py-1.5 rounded-control border transition-colors ${
               breakdown.untranslated > 0
-                ? 'bg-rose-950/50 border-rose-700/60 text-rose-300 hover:bg-rose-900/50'
-                : 'bg-slate-900/70 border-slate-700/50 text-slate-400'
+                ? 'bg-status-danger/15 border-status-danger/40 text-status-danger hover:bg-status-danger/20'
+                : 'bg-studio-elevated border-studio-border text-studio-secondary'
             }`}
           >
-            <div className="text-[9px] text-slate-400">{t('jobRemainingUntranslated')}</div>
-            <div className="font-mono font-bold ltr-isolated">{breakdown.untranslated}</div>
+            <div className="text-[11px] text-studio-secondary">{t('jobRemainingUntranslated')}</div>
+            <div dir="ltr" className="font-mono font-bold tabular-nums ltr-isolated text-xs">{breakdown.untranslated}</div>
           </button>
         </div>
       )}
@@ -922,9 +929,10 @@ export const AIProviderPanel: React.FC = () => {
       {/* Action Buttons */}
       <div className="flex flex-col gap-2 mt-auto pt-2">
         <button
+          type="button"
           onClick={() => handleStart(false)}
           disabled={!currentProject || cues.length === 0 || activeJob?.status === 'running'}
-          className="w-full py-2.5 rounded-md bg-brand-primary hover:bg-brand-hover disabled:opacity-50 text-slate-950 font-bold flex items-center justify-center gap-2 shadow-lg shadow-brand-primary/20 transition-all text-xs"
+          className="w-full py-2.5 min-h-[44px] sm:min-h-0 rounded-control bg-accent-primary hover:bg-accent-hover disabled:opacity-50 text-accent-ink font-bold flex items-center justify-center gap-2 transition-colors text-xs"
         >
           <Zap className="w-4 h-4 fill-current" />
           <span>{t('aiTranslateAllCues', { count: cues.length })}</span>
@@ -932,9 +940,10 @@ export const AIProviderPanel: React.FC = () => {
 
         {selectedCueIds.length > 0 && (
           <button
+            type="button"
             onClick={() => handleStart(true)}
             disabled={activeJob?.status === 'running'}
-            className="w-full py-2 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-indigo-300 font-medium flex items-center justify-center gap-2 transition-colors text-xs"
+            className="w-full py-2 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-accent-primary font-medium flex items-center justify-center gap-2 transition-colors text-xs"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>{locale === 'ar' ? `إعادة ترجمة المحدد (${selectedCueIds.length} أسطر)` : `Re-translate Selected (${selectedCueIds.length} Cues)`}</span>
@@ -944,9 +953,10 @@ export const AIProviderPanel: React.FC = () => {
         {incompleteCueIds.length > 0 && incompleteCueIds.length < cues.length && (
           <div className="flex items-center gap-1.5">
             <button
+              type="button"
               onClick={handleRetryIncomplete}
               disabled={activeJob?.status === 'running'}
-              className="flex-1 py-2 rounded-md bg-amber-950/60 hover:bg-amber-900/60 disabled:opacity-50 border border-amber-800/40 text-amber-300 font-medium flex items-center justify-center gap-2 transition-colors text-xs"
+              className="flex-1 py-2 min-h-[44px] sm:min-h-0 rounded-control bg-status-warning/15 hover:bg-status-warning/25 disabled:opacity-50 border border-status-warning/40 text-status-warning font-medium flex items-center justify-center gap-2 transition-colors text-xs"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>{t('aiRetryRemainingCount', { count: incompleteCueIds.length })}</span>
@@ -955,7 +965,7 @@ export const AIProviderPanel: React.FC = () => {
               type="button"
               onClick={() => setGridFilterMode('untranslated')}
               title={t('aiShowRemainingInGridTitle')}
-              className="p-2 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-amber-300 transition-colors"
+              className="p-2.5 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-status-warning transition-colors"
             >
               <Filter className="w-3.5 h-3.5" />
             </button>

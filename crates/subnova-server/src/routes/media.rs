@@ -696,7 +696,7 @@ pub async fn mux_video(
             font_size: req.font_size,
             preserve_source_style: req.preserve_source_style,
             raw_ass_header: proj.raw_ass_header.clone(),
-            bidi_rlm_anchor: false,
+            bidi_rlm_anchor: true,
             remap_latin_fonts: true,
             fps: 23.976,
         },

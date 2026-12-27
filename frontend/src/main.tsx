@@ -1,5 +1,12 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import '@fontsource/ibm-plex-sans-arabic/400.css';
+import '@fontsource/ibm-plex-sans-arabic/500.css';
+import '@fontsource/ibm-plex-sans-arabic/600.css';
+import '@fontsource/ibm-plex-sans-arabic/700.css';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/500.css';
+import '@fontsource/jetbrains-mono/600.css';
 import App from './App';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import './index.css';
@@ -72,13 +79,13 @@ if (!rootElement) {
   const fallback = document.createElement('div');
   fallback.id = 'root';
   fallback.style.padding = '2rem';
-  fallback.style.color = '#E6EDF3';
-  fallback.style.background = '#090B0E';
-  fallback.style.fontFamily = 'sans-serif';
+  fallback.style.color = '#F3F4F6';
+  fallback.style.background = '#0A0B0E';
+  fallback.style.fontFamily = '"IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif';
   fallback.innerHTML = `
     <h2>Failed to locate #root DOM element for SubNova Studio.</h2>
-    <p style="color:#94a3b8;margin-top:0.5rem;">The application DOM container was not found. Please reload or restart the application.</p>
-    <button onclick="window.location.reload()" style="margin-top:1rem;padding:8px 16px;background:#4f46e5;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;">
+    <p style="color:#9CA3AF;margin-top:0.5rem;">The application DOM container was not found. Please reload or restart the application.</p>
+    <button onclick="window.location.reload()" style="margin-top:1rem;padding:8px 16px;background:#38BDF8;color:#06131C;border:none;border-radius:6px;cursor:pointer;font-weight:600;">
       Reload Application
     </button>
   `;

@@ -219,7 +219,7 @@ async fn test_oracle_31_gemini_openai_claude_errors_and_success() {
     Mock::given(method("POST"))
         .and(path("/models/gemini-2.5-flash:generateContent"))
         .respond_with(ResponseTemplate::new(429))
-        .up_to_n_times(1)
+        .up_to_n_times(3)
         .mount(&server)
         .await;
 
@@ -1071,15 +1071,19 @@ fn test_rolling_continuity_and_tightened_prompt_rules() {
     // Observe batch with empty ASS speaker Name
     tracker.observe_batch(&[
         (
-            "Protect Wall Maria from the breach!".to_string(),
+            "We protect Wall Maria from the breach!".to_string(),
             "احموا سور ماريا من الثغرة!".to_string(),
         ),
         (
-            "Mikasa ran forward. She saved him.".to_string(),
-            "ركضت ميكاسا للأمام. هي أنقذته.".to_string(),
+            "They hold Wall Maria today.".to_string(),
+            "يصمدون عند سور ماريا اليوم.".to_string(),
         ),
         (
-            "Mikasa stood ready.".to_string(),
+            "we found Mikasa running. She saved him.".to_string(),
+            "قابلنا ميكاسا تركض. هي أنقذته.".to_string(),
+        ),
+        (
+            "we saw Mikasa stand ready.".to_string(),
             "وقفت ميكاسا مستعدة.".to_string(),
         ),
     ]);

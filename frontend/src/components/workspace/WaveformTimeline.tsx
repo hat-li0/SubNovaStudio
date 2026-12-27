@@ -735,14 +735,14 @@ export const WaveformTimeline: React.FC = () => {
   };
 
   return (
-    <div dir={dir} className="flex flex-col bg-obsidian-card border-t border-obsidian-border select-none">
+    <div dir={dir} className="flex flex-col h-full bg-studio-surface border border-studio-border-subtle rounded-panel overflow-hidden select-none">
       {/* Compact Studio Timeline Toolbar */}
-      <div className="flex items-center justify-between px-3 py-1 bg-obsidian-canvas/80 border-b border-obsidian-border text-[11px] text-slate-400">
+      <div className="flex items-center justify-between px-3 py-1 bg-studio-canvas/80 border-b border-studio-border-subtle text-[11px] text-studio-secondary">
         <div className="flex items-center gap-2 min-w-0">
-          <Volume2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-          <span className="truncate text-slate-300 font-medium">{t('waveformDragTooltip')}</span>
+          <Volume2 className="w-3.5 h-3.5 text-accent-primary shrink-0" />
+          <span className="truncate text-studio-primary font-medium">{t('waveformDragTooltip')}</span>
           {isLoadingPeaks && (
-            <span className="inline-flex items-center gap-1 text-indigo-300 shrink-0 tabular-nums">
+            <span dir="ltr" className="inline-flex items-center gap-1 text-accent-primary shrink-0 tabular-nums ltr-isolated">
               <Loader2 className="w-3 h-3 animate-spin" />
               {t('waveformLoadingPeaks')} {loadPercent > 0 ? `${loadPercent}%` : ''}
             </span>
@@ -755,31 +755,33 @@ export const WaveformTimeline: React.FC = () => {
             onClick={() => setSnapPreventOverlap((v) => !v)}
             aria-pressed={snapPreventOverlap}
             title={t('waveformSnapToggle')}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] transition-colors ${
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-control border text-[10px] transition-colors ${
               snapPreventOverlap
-                ? 'bg-indigo-950/70 border-indigo-500/50 text-indigo-200'
-                : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-slate-200'
+                ? 'bg-accent-soft border-accent-primary/40 text-accent-primary'
+                : 'bg-studio-elevated border-studio-border text-studio-secondary hover:text-studio-primary hover:bg-studio-hover'
             }`}
           >
             <Magnet className="w-3 h-3" />
             <span className="hidden md:inline">{t('waveformSnapToggle')}</span>
           </button>
 
-          <div className="flex items-center gap-0.5 bg-obsidian-hover px-1 py-0.5 rounded border border-obsidian-border">
+          <div className="flex items-center gap-0.5 bg-studio-elevated px-1 py-0.5 rounded-control border border-studio-border">
             <button
               type="button"
               onClick={() => handleZoomStep(-20)}
               title={t('waveformZoomOut')}
-              className="p-0.5 text-slate-300 hover:text-white transition-colors"
+              className="p-0.5 text-studio-secondary hover:text-studio-primary transition-colors"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="px-1 text-[10px] text-slate-400 tabular-nums">{zoomDisplay}px/s</span>
+            <span dir="ltr" className="px-1 text-[10px] text-studio-secondary tabular-nums ltr-isolated">
+              {zoomDisplay}px/s
+            </span>
             <button
               type="button"
               onClick={() => handleZoomStep(20)}
               title={t('waveformZoomIn')}
-              className="p-0.5 text-slate-300 hover:text-white transition-colors"
+              className="p-0.5 text-studio-secondary hover:text-studio-primary transition-colors"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -787,7 +789,7 @@ export const WaveformTimeline: React.FC = () => {
               type="button"
               onClick={handleFitDuration}
               title={t('waveformFit')}
-              className="p-0.5 text-slate-300 hover:text-white transition-colors ms-0.5"
+              className="p-0.5 text-studio-secondary hover:text-studio-primary transition-colors ms-0.5"
             >
               <Maximize2 className="w-3 h-3" />
             </button>
@@ -796,7 +798,7 @@ export const WaveformTimeline: React.FC = () => {
       </div>
 
       {/* High-DPI 60 FPS Interactive Canvas Stage */}
-      <div ref={containerRef} className="relative w-full h-[96px] overflow-hidden bg-[#0B0E14]">
+      <div ref={containerRef} className="relative flex-1 w-full min-h-[96px] overflow-hidden bg-studio-canvas">
         <canvas
           ref={canvasRef}
           onPointerDown={handlePointerDown}

@@ -1,4 +1,5 @@
 import React, { Suspense, useState, useEffect, useRef } from 'react';
+import { Cpu, BookMarked, BookOpen, ShieldCheck, Sliders, X } from 'lucide-react';
 import { useProjectStore } from '../../store/projectStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { useHistoryStore } from '../../store/historyStore';
@@ -173,6 +174,17 @@ export const AppShell: React.FC = () => {
     } catch {}
   }, [topPaneHeightPct]);
   const [focusMode, setFocusMode] = useState<boolean>(false);
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 639px)').matches : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)');
+    const onChange = (e: MediaQueryListEvent) => setIsCompactViewport(e.matches);
+    setIsCompactViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   // Modals state
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -676,6 +688,26 @@ export const AppShell: React.FC = () => {
     };
   }, []);
 
+  const mobileTabs: Array<{ id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
+    { id: 'ai_engine', label: t('tabAiEngine'), icon: Cpu },
+    { id: 'works_archive', label: t('tabWorksArchive'), icon: BookMarked },
+    { id: 'glossary', label: t('tabGlossary'), icon: BookOpen },
+    { id: 'qa_linter', label: t('tabQaLinter'), icon: ShieldCheck, badge: qaErrorCount > 0 ? qaErrorCount : undefined },
+    { id: 'sync_tools', label: t('tabSyncTools'), icon: Sliders },
+  ];
+
+  const activeTabLabel = mobileTabs.find((tab) => tab.id === activeTab)?.label ?? '';
+
+  const renderInspectorPanel = () => (
+    <>
+      {activeTab === 'ai_engine' && <AIProviderPanel />}
+      {activeTab === 'works_archive' && <WorksArchivePanel />}
+      {activeTab === 'glossary' && <GlossaryManager />}
+      {activeTab === 'qa_linter' && <QAInspector />}
+      {activeTab === 'sync_tools' && <SyncToolsPanel />}
+    </>
+  );
+
   return (
     <div
       dir={dir}
@@ -683,15 +715,15 @@ export const AppShell: React.FC = () => {
       onDragOver={handleGlobalDragOver}
       onDragLeave={handleGlobalDragLeave}
       onDrop={handleGlobalDrop}
-      className={`relative flex flex-col h-screen w-screen bg-obsidian-canvas text-slate-100 overflow-hidden font-sans ${
+      className={`relative flex flex-col h-screen w-screen bg-studio-canvas text-studio-primary overflow-hidden overflow-x-hidden font-sans ${
         reducedVisualEffects ? 'subnova-reduced-fx' : ''
       }`}
     >
       {isGlobalDragOver && !isProjectsHubOpen && (
-        <div className="fixed inset-0 z-40 pointer-events-none bg-obsidian-canvas/85 border-4 border-dashed border-indigo-500 flex items-center justify-center">
-          <div className="px-6 py-4 rounded-xl bg-obsidian-card border border-indigo-500/60 text-center">
-            <p className="text-sm font-semibold text-indigo-300">{t('shellDropToOpen')}</p>
-            <p className="text-xs text-slate-400 mt-1">MKV, MP4, WEBM, SRT, ASS, VTT</p>
+        <div className="fixed inset-0 z-40 pointer-events-none bg-studio-canvas/85 border-4 border-dashed border-accent-primary flex items-center justify-center">
+          <div className="px-6 py-4 rounded-panel bg-studio-elevated border border-accent-primary/60 text-center">
+            <p className="text-sm font-semibold text-accent-primary">{t('shellDropToOpen')}</p>
+            <p className="text-xs text-studio-secondary mt-1">MKV, MP4, WEBM, SRT, ASS, VTT</p>
           </div>
         </div>
       )}
@@ -709,7 +741,7 @@ export const AppShell: React.FC = () => {
         onToggleFocusMode={() => setFocusMode((f) => !f)}
       />
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 overflow-hidden min-w-0">
         {!focusMode && (
           <Sidebar
             activeTab={activeTab}
@@ -720,32 +752,30 @@ export const AppShell: React.FC = () => {
           />
         )}
 
-        {!focusMode && !isSidebarCollapsed && (
+        {!focusMode && !isSidebarCollapsed && !isCompactViewport && (
           <>
             <aside
               style={{ width: `${sidebarWidth}px` }}
-              className="min-w-[260px] max-w-[480px] h-full bg-obsidian-card border-e border-obsidian-border flex flex-col overflow-hidden shrink-0"
+              className="hidden sm:flex min-w-[260px] max-w-[480px] h-full bg-studio-surface border-e border-studio-border-subtle flex-col overflow-hidden shrink-0"
             >
-              {activeTab === 'ai_engine' && <AIProviderPanel />}
-              {activeTab === 'works_archive' && <WorksArchivePanel />}
-              {activeTab === 'glossary' && <GlossaryManager />}
-              {activeTab === 'qa_linter' && <QAInspector />}
-              {activeTab === 'sync_tools' && <SyncToolsPanel />}
+              {renderInspectorPanel()}
             </aside>
-            <SplitPaneResizer
-              orientation="vertical"
-              ariaLabel="Resize inspector panel"
-              onResize={(delta) => setSidebarWidth((w) => Math.max(260, Math.min(480, w + delta)))}
-            />
+            <div className="hidden sm:flex shrink-0">
+              <SplitPaneResizer
+                orientation="vertical"
+                ariaLabel="Resize inspector panel"
+                onResize={(delta) => setSidebarWidth((w) => Math.max(260, Math.min(480, w + delta)))}
+              />
+            </div>
           </>
         )}
 
-        <main className="flex-1 flex flex-col p-2 gap-1.5 overflow-hidden bg-obsidian-canvas min-w-0">
+        <main className="flex-1 flex flex-col p-2 gap-1.5 overflow-hidden overflow-x-hidden bg-studio-canvas min-w-0">
           {!focusMode && (
             <>
               <div
-                style={{ height: `${topPaneHeightPct}%` }}
-                className="min-h-[180px] min-w-0 grid grid-cols-1 xl:grid-cols-[1.15fr_1fr] gap-2 shrink-0"
+                style={isCompactViewport ? undefined : { height: `${topPaneHeightPct}%` }}
+                className="h-[220px] sm:h-auto sm:min-h-[180px] min-w-0 grid grid-cols-1 xl:grid-cols-[1.15fr_1fr] gap-2 shrink-0"
               >
                 <div className="h-full overflow-hidden min-w-0 min-h-0">
                   <VideoPlayer />
@@ -754,16 +784,18 @@ export const AppShell: React.FC = () => {
                   <WaveformTimeline />
                 </div>
               </div>
-              <SplitPaneResizer
-                orientation="horizontal"
-                ariaLabel="Resize video and subtitle grid split"
-                onResize={(delta) =>
-                  setTopPaneHeightPct((pct) => {
-                    const next = pct + (delta / Math.max(400, window.innerHeight)) * 100;
-                    return Math.max(22, Math.min(68, next));
-                  })
-                }
-              />
+              <div className="hidden sm:block shrink-0">
+                <SplitPaneResizer
+                  orientation="horizontal"
+                  ariaLabel="Resize video and subtitle grid split"
+                  onResize={(delta) =>
+                    setTopPaneHeightPct((pct) => {
+                      const next = pct + (delta / Math.max(400, window.innerHeight)) * 100;
+                      return Math.max(22, Math.min(68, next));
+                    })
+                  }
+                />
+              </div>
             </>
           )}
 
@@ -772,6 +804,83 @@ export const AppShell: React.FC = () => {
           </div>
         </main>
       </div>
+
+      {/* Mobile Inspector Bottom Sheet */}
+      {!focusMode && !isSidebarCollapsed && isCompactViewport && (
+        <div className="sm:hidden fixed inset-0 z-30 flex flex-col justify-end bg-black/50">
+          <div
+            className="flex-1"
+            onClick={() => setIsSidebarCollapsed(true)}
+            aria-hidden="true"
+          />
+          <section
+            aria-label={activeTabLabel}
+            className="w-full max-h-[70vh] rounded-t-panel bg-studio-surface border-t border-studio-border flex flex-col overflow-hidden"
+          >
+            <div className="flex items-center justify-between px-3 py-1 border-b border-studio-border-subtle shrink-0">
+              <span className="text-xs font-semibold text-studio-primary truncate">
+                {activeTabLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsSidebarCollapsed(true)}
+                aria-label={t('collapsePanel')}
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-control text-studio-secondary hover:text-studio-primary hover:bg-studio-hover transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto min-h-0">
+              {renderInspectorPanel()}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Mobile Bottom Action Bar */}
+      {!focusMode && (
+        <nav
+          aria-label="Studio tools"
+          className="sm:hidden flex items-center justify-around bg-studio-surface border-t border-studio-border shrink-0 px-1 py-0.5 select-none"
+        >
+          {mobileTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id && !isSidebarCollapsed;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  if (activeTab === tab.id && !isSidebarCollapsed) {
+                    setIsSidebarCollapsed(true);
+                  } else {
+                    setActiveTab(tab.id);
+                    setIsSidebarCollapsed(false);
+                  }
+                }}
+                aria-label={tab.label}
+                aria-pressed={isActive}
+                className={`relative flex-1 min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-control text-[10px] font-medium transition-colors ${
+                  isActive
+                    ? 'bg-accent-soft text-accent-primary'
+                    : 'text-studio-secondary hover:text-studio-primary hover:bg-studio-hover'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-[64px]">{tab.label}</span>
+                {tab.badge !== undefined && (
+                  <span
+                    dir="ltr"
+                    className="absolute top-1 end-2 px-1 py-0.5 rounded-badge text-[10px] leading-none font-mono font-semibold bg-status-danger text-white tabular-nums ltr-isolated"
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {/* Modals & Overlays */}
       {isCommandPaletteOpen && (

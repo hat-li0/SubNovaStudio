@@ -305,7 +305,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="provider-settings-modal-title"
@@ -314,18 +314,18 @@ export const ProviderSettingsModal: React.FC<Props> = ({
       }}
     >
       <div
-        className="w-[95vw] max-w-4xl max-h-[90vh] flex flex-col bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl overflow-hidden text-slate-100"
+        className="w-full max-w-full sm:max-w-4xl max-h-[92dvh] flex flex-col bg-studio-elevated border border-studio-border rounded-panel shadow-2xl overflow-hidden text-studio-primary"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Sticky Header */}
-        <div className="shrink-0 border-b border-obsidian-border bg-obsidian-hover/50">
-          <div className="flex items-center justify-between px-5 py-3.5">
-            <div className="flex items-center gap-2.5">
-              <Settings className="w-5 h-5 text-brand-primary shrink-0" aria-hidden="true" />
-              <div>
+        <div className="shrink-0 border-b border-studio-border bg-studio-surface">
+          <div className="flex items-center justify-between px-4 sm:px-5 py-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Settings className="w-5 h-5 text-accent-primary shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
                 <h2
                   id="provider-settings-modal-title"
-                  className="text-base font-bold text-slate-100"
+                  className="text-base font-bold text-studio-primary truncate"
                 >
                   {t('provModalTitle')}
                 </h2>
@@ -335,7 +335,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
               type="button"
               onClick={onClose}
               aria-label={isAr ? 'إغلاق الإعدادات' : 'Close settings'}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-obsidian-hover transition-colors"
+              className="p-2 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center rounded-control text-studio-secondary hover:text-studio-primary hover:bg-studio-hover transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -345,7 +345,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
           <div
             role="tablist"
             aria-label={isAr ? 'أقسام الإعدادات' : 'Settings sections'}
-            className="grid grid-cols-2 sm:grid-cols-4 gap-1 px-5 pb-3"
+            className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 px-4 sm:px-5 pb-3"
           >
             {tabs.map((tab) => {
               const selected = activeTab === tab.id;
@@ -356,10 +356,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                  className={`flex items-center justify-center gap-2 rounded-control px-3 py-2 min-h-[44px] sm:min-h-0 text-xs font-semibold transition-colors ${
                     selected
-                      ? 'bg-obsidian-canvas text-brand-primary border border-brand-primary/40 shadow-sm'
-                      : 'text-slate-400 border border-transparent hover:bg-obsidian-canvas/50 hover:text-slate-200'
+                      ? 'bg-accent-soft text-accent-primary border border-accent-primary/40 shadow-sm'
+                      : 'text-studio-secondary border border-transparent hover:bg-studio-hover hover:text-studio-primary'
                   }`}
                 >
                   {tab.icon}
@@ -371,7 +371,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
         </div>
 
         {/* Single Clean Scroll Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-5 text-xs text-slate-300">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 sm:p-5 text-xs text-studio-primary bg-studio-surface">
           {/* Tab 1: المزوّد والمحرك */}
           {activeTab === 'provider' && (
             <div className="space-y-5">
@@ -382,15 +382,15 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                 />
               ) : (
                 <div className="space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-obsidian-border bg-obsidian-canvas p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-studio-border bg-studio-canvas p-4">
                     <div className="space-y-0.5">
-                      <h3 className="text-sm font-bold text-slate-100">
+                      <h3 className="text-sm font-bold text-studio-primary">
                         {isAr ? 'المزوّد النشط حالياً:' : 'Active provider:'}{' '}
-                        <span className="ltr-isolated text-brand-primary uppercase">
+                        <span dir="ltr" className="ltr-isolated font-mono text-accent-primary uppercase">
                           {config.provider}
                         </span>
                       </h3>
-                      <p className={`text-xs text-slate-400 ${arTextClass}`}>
+                      <p className={`text-xs text-studio-secondary ${arTextClass}`}>
                         {isAr
                           ? 'اضبط عنوان الخادم أو مفتاح API واختبر الاتصال قبل البدء بالترجمة.'
                           : 'Configure the server URL or API key and test the connection before translating.'}
@@ -399,7 +399,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => setProvider('embedded')}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-brand-primary/40 bg-brand-primary/15 px-3 py-1.5 text-xs font-semibold text-brand-primary hover:bg-brand-primary/25 transition-colors"
+                      className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 rounded-control border border-accent-primary/40 bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-primary hover:bg-accent-primary/25 transition-colors"
                     >
                       <Cpu className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>
@@ -411,9 +411,9 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <div className="space-y-1.5 rounded-xl border border-obsidian-border bg-obsidian-canvas/70 p-4">
-                      <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-                        <Server className="w-3.5 h-3.5 text-brand-primary" aria-hidden="true" />
+                    <div className="space-y-1.5 rounded-panel border border-studio-border bg-studio-canvas p-4">
+                      <label className="text-xs font-semibold text-studio-primary flex items-center gap-1.5">
+                        <Server className="w-3.5 h-3.5 text-accent-primary" aria-hidden="true" />
                         <span>
                           {isAr
                             ? 'رابط الخادم المحلي أو البروكسي'
@@ -429,19 +429,19 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                           DEFAULT_PROVIDER_ENDPOINTS[config.provider] ||
                           'http://127.0.0.1:1234/v1'
                         }
-                        className="w-full bg-obsidian-card border border-obsidian-border rounded-lg px-3 py-2 text-slate-100 font-mono text-xs outline-none focus:border-brand-primary"
+                        className="w-full bg-studio-elevated border border-studio-border rounded-control px-3 py-2 text-studio-primary font-mono text-xs outline-none focus:border-accent-primary"
                       />
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-studio-secondary">
                         {isAr
                           ? 'يُستخدم مع Ollama و LM Studio و llama.cpp و vLLM أو روابط البروكسي المخصصة.'
                           : 'Used for Ollama, LM Studio, llama.cpp, vLLM, or custom proxy endpoints.'}
                       </p>
                     </div>
 
-                    <div className="space-y-1.5 rounded-xl border border-obsidian-border bg-obsidian-canvas/70 p-4">
+                    <div className="space-y-1.5 rounded-panel border border-studio-border bg-studio-canvas p-4">
                       <div className="flex items-center justify-between gap-2">
-                        <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-                          <Key className="w-3.5 h-3.5 text-brand-primary" aria-hidden="true" />
+                        <label className="text-xs font-semibold text-studio-primary flex items-center gap-1.5">
+                          <Key className="w-3.5 h-3.5 text-accent-primary" aria-hidden="true" />
                           <span>
                             {['ollama', 'lmstudio', 'llamacpp', 'vllm'].includes(config.provider)
                               ? t('provLocalTokenLabel', {
@@ -454,14 +454,14 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                         </label>
                         {vaultKeyInfo?.configured && (
                           <div className="flex items-center gap-1.5">
-                            <span className="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/40 text-emerald-300 text-[10px] font-mono ltr-isolated">
+                            <span dir="ltr" className="px-1.5 py-0.5 rounded-badge bg-status-success/15 border border-status-success/35 text-status-success text-[11px] font-mono tabular-nums ltr-isolated">
                               {vaultKeyInfo.masked}
                             </span>
                             <button
                               type="button"
                               onClick={handleDeleteStoredKey}
                               title={t('provDeleteKeyTitle')}
-                              className="p-0.5 rounded text-slate-400 hover:text-rose-400 transition-colors"
+                              className="p-1 rounded-control text-studio-secondary hover:text-status-danger transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -478,9 +478,9 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                             ? t('provKeyKeepPlaceholder')
                             : t('provKeyEnterPlaceholder')
                         }
-                        className="w-full bg-obsidian-card border border-obsidian-border rounded-lg px-3 py-2 text-slate-100 font-mono text-xs outline-none focus:border-brand-primary"
+                        className="w-full bg-studio-elevated border border-studio-border rounded-control px-3 py-2 text-studio-primary font-mono text-xs outline-none focus:border-accent-primary"
                       />
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-studio-secondary">
                         {isAr
                           ? 'يُحفظ المفتاح مشفراً داخل خزنة النظام الآمنة ولا يُخزّن كنص صريح.'
                           : 'Keys are stored encrypted in the OS credential vault, never in plain text.'}
@@ -494,26 +494,26 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       type="button"
                       onClick={handleTest}
                       disabled={isTesting}
-                      className="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-100 font-semibold flex items-center justify-center gap-2 transition-colors text-xs disabled:opacity-50"
+                      className="w-full sm:w-auto px-5 py-2.5 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-semibold flex items-center justify-center gap-2 transition-colors text-xs disabled:opacity-50"
                     >
                       {isTesting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                       <span>
                         {isAr ? 'اختبار الاتصال مع' : 'Test connection to'}{' '}
-                        <span className="ltr-isolated uppercase">{config.provider}</span>
+                        <span dir="ltr" className="ltr-isolated uppercase font-mono">{config.provider}</span>
                       </span>
                     </button>
 
                     {testResult && (
                       <div
-                        className={`p-3 rounded-lg border flex items-center gap-2.5 text-xs ${
+                        className={`p-3 rounded-control border flex items-center gap-2.5 text-xs ${
                           testResult.connected
-                            ? 'bg-emerald-950/60 border-emerald-800/40 text-emerald-200'
-                            : 'bg-rose-950/60 border-rose-800/40 text-rose-200'
+                            ? 'bg-status-success/10 border-status-success/35 text-status-success'
+                            : 'bg-status-danger/10 border-status-danger/35 text-status-danger'
                         }`}
                       >
                         {testResult.connected ? (
                           <>
-                            <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                            <Check className="w-4 h-4 text-status-success shrink-0" />
                             <span className="tabular-nums">
                               {testResult.error ||
                                 (isAr
@@ -526,7 +526,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                           </>
                         ) : (
                           <>
-                            <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                            <XCircle className="w-4 h-4 text-status-danger shrink-0" />
                             <span className="break-words">
                               {testResult.error ||
                                 (isAr
@@ -557,11 +557,11 @@ export const ProviderSettingsModal: React.FC<Props> = ({
           {activeTab === 'performance' && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-                  <Cpu className="w-4 h-4 text-brand-primary" aria-hidden="true" />
+                <h3 className="text-sm font-bold text-studio-primary flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-accent-primary" aria-hidden="true" />
                   <span>{t('provDesktopGpuTitle')}</span>
                 </h3>
-                <p className={`text-xs text-slate-400 ${arTextClass}`}>
+                <p className={`text-xs text-studio-secondary ${arTextClass}`}>
                   {isAr
                     ? 'تحكّم في استهلاك بطاقة الرسوميات وأولوية المعالجة والمؤثرات البصرية للحفاظ على سلاسة النظام أثناء الترجمة المحلية.'
                     : 'Control GPU usage, process priority, and visual effects to keep your system responsive during local translation.'}
@@ -569,18 +569,18 @@ export const ProviderSettingsModal: React.FC<Props> = ({
               </div>
 
               {restartRequired && (
-                <div className={`text-xs text-amber-200 bg-amber-950/40 border border-amber-500/35 rounded-lg px-3.5 py-2.5 ${arTextClass}`}>
+                <div className={`text-xs text-status-warning bg-status-warning/10 border border-status-warning/35 rounded-control px-3.5 py-2.5 ${arTextClass}`}>
                   {t('provRestartNotice')}
                 </div>
               )}
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-                <label className="flex items-start justify-between gap-3 bg-obsidian-canvas border border-obsidian-border rounded-xl p-4 cursor-pointer hover:border-obsidian-subtle transition-colors">
+                <label className="flex items-start justify-between gap-3 bg-studio-canvas border border-studio-border rounded-panel p-4 cursor-pointer hover:border-studio-border-strong transition-colors">
                   <div className="space-y-1">
-                    <span className="block text-xs text-slate-100 font-semibold">
+                    <span className="block text-xs text-studio-primary font-semibold">
                       {t('provDisableHwAccelTitle')}
                     </span>
-                    <span className="block text-[11px] text-slate-400 leading-relaxed">
+                    <span className="block text-[11px] text-studio-secondary leading-relaxed">
                       {t('provDisableHwAccelDesc')}
                     </span>
                   </div>
@@ -588,16 +588,16 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     type="checkbox"
                     checked={disableWebviewGpu}
                     onChange={(e) => setDisableWebviewGpu(e.target.checked)}
-                    className="mt-0.5 rounded border-obsidian-border bg-obsidian-hover text-brand-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
+                    className="mt-0.5 rounded border-studio-border bg-studio-elevated accent-accent-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
                   />
                 </label>
 
-                <label className="flex items-start justify-between gap-3 bg-obsidian-canvas border border-obsidian-border rounded-xl p-4 cursor-pointer hover:border-obsidian-subtle transition-colors">
+                <label className="flex items-start justify-between gap-3 bg-studio-canvas border border-studio-border rounded-panel p-4 cursor-pointer hover:border-studio-border-strong transition-colors">
                   <div className="space-y-1">
-                    <span className="block text-xs text-slate-100 font-semibold">
+                    <span className="block text-xs text-studio-primary font-semibold">
                       {t('provLowPriorityTitle')}
                     </span>
-                    <span className="block text-[11px] text-slate-400 leading-relaxed">
+                    <span className="block text-[11px] text-studio-secondary leading-relaxed">
                       {t('provLowPriorityDesc')}
                     </span>
                   </div>
@@ -605,16 +605,16 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     type="checkbox"
                     checked={lowerBackendPriority}
                     onChange={(e) => setLowerBackendPriority(e.target.checked)}
-                    className="mt-0.5 rounded border-obsidian-border bg-obsidian-hover text-brand-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
+                    className="mt-0.5 rounded border-studio-border bg-studio-elevated accent-accent-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
                   />
                 </label>
 
-                <label className="flex items-start justify-between gap-3 bg-obsidian-canvas border border-obsidian-border rounded-xl p-4 cursor-pointer hover:border-obsidian-subtle transition-colors lg:col-span-2">
+                <label className="flex items-start justify-between gap-3 bg-studio-canvas border border-studio-border rounded-panel p-4 cursor-pointer hover:border-studio-border-strong transition-colors lg:col-span-2">
                   <div className="space-y-1">
-                    <span className="block text-xs text-slate-100 font-semibold">
+                    <span className="block text-xs text-studio-primary font-semibold">
                       {t('provLowMotionTitle')}
                     </span>
-                    <span className="block text-[11px] text-slate-400 leading-relaxed">
+                    <span className="block text-[11px] text-studio-secondary leading-relaxed">
                       {t('provLowMotionDesc')}
                     </span>
                   </div>
@@ -622,7 +622,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     type="checkbox"
                     checked={localReducedFx}
                     onChange={(e) => setLocalReducedFx(e.target.checked)}
-                    className="mt-0.5 rounded border-obsidian-border bg-obsidian-hover text-brand-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
+                    className="mt-0.5 rounded border-studio-border bg-studio-elevated accent-accent-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
                   />
                 </label>
               </div>
@@ -633,15 +633,15 @@ export const ProviderSettingsModal: React.FC<Props> = ({
           {activeTab === 'advanced' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* App Updates */}
-              <div className="rounded-xl border border-obsidian-border bg-obsidian-canvas p-4 flex flex-col justify-between gap-3">
+              <div className="rounded-panel border border-studio-border bg-studio-canvas p-4 flex flex-col justify-between gap-3">
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-100">
-                        <RefreshCw className="w-4 h-4 text-brand-primary" aria-hidden="true" />
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-studio-primary">
+                        <RefreshCw className="w-4 h-4 text-accent-primary" aria-hidden="true" />
                         <span>{t('updaterSectionTitle')}</span>
                       </div>
-                      <div className="text-[11px] text-slate-400 tabular-nums">
+                      <div className="text-[11px] text-studio-secondary tabular-nums">
                         {t('updaterCurrentVersion', { version: appVersion })}
                       </div>
                     </div>
@@ -666,12 +666,12 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                           setIsCheckingUpdate(false);
                         }
                       }}
-                      className="py-1.5 px-3 rounded-lg bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium flex items-center justify-center gap-1.5 transition-colors text-xs disabled:opacity-50"
+                      className="py-1.5 px-3 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium flex items-center justify-center gap-1.5 transition-colors text-xs disabled:opacity-50"
                     >
                       {isCheckingUpdate ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-primary" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-primary" />
                       ) : (
-                        <RefreshCw className="w-3.5 h-3.5 text-brand-primary" />
+                        <RefreshCw className="w-3.5 h-3.5 text-accent-primary" />
                       )}
                       <span>{isCheckingUpdate ? t('updaterChecking') : t('updaterCheckBtn')}</span>
                     </button>
@@ -679,33 +679,33 @@ export const ProviderSettingsModal: React.FC<Props> = ({
 
                   {updateStatus && (
                     <div
-                      className={`p-2.5 rounded-lg border text-[11px] space-y-1.5 ${
+                      className={`p-2.5 rounded-control border text-[11px] space-y-1.5 ${
                         updateStatus.status === 'up_to_date'
-                          ? 'bg-emerald-950/40 border-emerald-800/40 text-emerald-200'
+                          ? 'bg-status-success/10 border-status-success/35 text-status-success'
                           : updateStatus.status === 'unsupported'
-                            ? 'bg-amber-950/35 border-amber-800/40 text-amber-200'
-                            : 'bg-rose-950/35 border-rose-800/40 text-rose-200'
+                            ? 'bg-status-warning/10 border-status-warning/35 text-status-warning'
+                            : 'bg-status-danger/10 border-status-danger/35 text-status-danger'
                       }`}
                     >
                       <div className="flex items-center gap-1.5">
                         {updateStatus.status === 'up_to_date' ? (
-                          <Check className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                          <Check className="w-3.5 h-3.5 shrink-0 text-status-success" />
                         ) : updateStatus.status === 'unsupported' ? (
-                          <Info className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                          <Info className="w-3.5 h-3.5 shrink-0 text-status-warning" />
                         ) : (
-                          <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+                          <XCircle className="w-3.5 h-3.5 shrink-0 text-status-danger" />
                         )}
                         <span className="break-words">{updateStatus.message}</span>
                       </div>
                       {updateStatus.status === 'error' && updateStatus.technicalDetail && (
-                        <details className="pt-1 border-t border-rose-800/30">
-                          <summary className="cursor-pointer text-[10px] text-rose-300/90 hover:text-rose-200 select-none">
+                        <details className="pt-1 border-t border-status-danger/30">
+                          <summary className="cursor-pointer text-[11px] text-status-danger hover:opacity-80 select-none">
                             {t('updaterTechnicalDetailsToggle')}
                           </summary>
                           <div className="mt-1.5 space-y-1.5">
                             <pre
                               dir="ltr"
-                              className="p-2 rounded bg-black/30 border border-rose-800/30 font-mono text-[10px] text-rose-100/90 whitespace-pre-wrap break-all select-text"
+                              className="p-2 rounded-control bg-studio-surface border border-status-danger/30 font-mono text-[11px] text-studio-primary whitespace-pre-wrap break-all select-text"
                             >
                               {updateStatus.technicalDetail}
                             </pre>
@@ -721,7 +721,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                                   })
                                   .catch(() => {});
                               }}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-900/50 hover:bg-rose-800/60 border border-rose-700/40 text-[10px] text-rose-100 transition-colors"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[36px] sm:min-h-0 rounded-control bg-status-danger/15 hover:bg-status-danger/25 border border-status-danger/40 text-[11px] text-studio-primary transition-colors"
                             >
                               {copiedUpdateError ? (
                                 <Check className="w-3 h-3" />
@@ -743,17 +743,17 @@ export const ProviderSettingsModal: React.FC<Props> = ({
               </div>
 
               {/* Diagnostics, Support Bundle & Setup Wizard */}
-              <div className="rounded-xl border border-obsidian-border bg-obsidian-canvas p-4 flex flex-col justify-between gap-3">
+              <div className="rounded-panel border border-studio-border bg-studio-canvas p-4 flex flex-col justify-between gap-3">
                 <div className="space-y-2.5">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-100">
-                    <Archive className="w-4 h-4 text-brand-primary" aria-hidden="true" />
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-studio-primary">
+                    <Archive className="w-4 h-4 text-accent-primary" aria-hidden="true" />
                     <span>{t('supportBundleTitle')}</span>
                   </div>
 
                   {systemHealth &&
                     (!systemHealth.ffmpeg.available || !systemHealth.ffprobe.available) && (
-                      <div className="p-2.5 rounded-lg bg-amber-950/35 border border-amber-500/35 flex items-start gap-2 text-[11px] text-amber-200">
-                        <Info className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                      <div className="p-2.5 rounded-control bg-status-warning/10 border border-status-warning/35 flex items-start gap-2 text-[11px] text-status-warning">
+                        <Info className="w-3.5 h-3.5 text-status-warning shrink-0 mt-0.5" />
                         <span className="break-words">
                           {locale === 'ar'
                             ? systemHealth.ffmpeg.action_hint_ar ||
@@ -790,12 +790,12 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                           setIsExportingBundle(false);
                         }
                       }}
-                      className="flex-1 min-w-[160px] py-2 px-3 rounded-lg bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium flex items-center justify-center gap-2 transition-colors text-xs disabled:opacity-50"
+                      className="flex-1 min-w-[160px] py-2 px-3 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium flex items-center justify-center gap-2 transition-colors text-xs disabled:opacity-50"
                     >
                       {isExportingBundle ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
-                        <Archive className="w-3.5 h-3.5 text-brand-primary" />
+                        <Archive className="w-3.5 h-3.5 text-accent-primary" />
                       )}
                       <span>
                         {isExportingBundle ? t('supportBundleExporting') : t('supportBundleBtn')}
@@ -809,16 +809,16 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                           onClose();
                           onOpenOnboarding();
                         }}
-                        className="py-2 px-3 rounded-lg bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium flex items-center justify-center gap-1.5 transition-colors text-xs"
+                        className="py-2 px-3 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium flex items-center justify-center gap-1.5 transition-colors text-xs"
                       >
-                        <Wand2 className="w-3.5 h-3.5 text-signal-cyan" />
+                        <Wand2 className="w-3.5 h-3.5 text-accent-primary" />
                         <span>{t('rerunOnboardingBtn')}</span>
                       </button>
                     )}
                   </div>
 
                   {bundleReport && (
-                    <div className="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-800/40 text-[11px] text-emerald-200 space-y-1.5">
+                    <div className="p-2.5 rounded-control bg-status-success/10 border border-status-success/35 text-[11px] text-status-success space-y-1.5">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="font-medium">{t('supportBundleSaved')}</span>
                         <button
@@ -826,13 +826,13 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                           onClick={() =>
                             api.openInExplorer(bundleReport.bundle_path).catch(() => {})
                           }
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-900/60 hover:bg-emerald-800/70 text-emerald-100 transition-colors"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[36px] sm:min-h-0 rounded-control bg-status-success/20 hover:bg-status-success/30 text-studio-primary transition-colors"
                         >
                           <FolderOpen className="w-3 h-3" />
                           <span>{t('supportBundleOpenFolder')}</span>
                         </button>
                       </div>
-                      <div className="font-mono text-[10px] text-emerald-300/90 break-all" dir="ltr">
+                      <div className="font-mono text-[11px] text-studio-primary break-all ltr-isolated" dir="ltr">
                         {bundleReport.bundle_path}
                       </div>
                     </div>
@@ -841,18 +841,18 @@ export const ProviderSettingsModal: React.FC<Props> = ({
               </div>
 
               {/* Open Source (GPLv3) & Support */}
-              <div className="lg:col-span-2 rounded-xl border border-obsidian-border bg-obsidian-canvas p-4 flex flex-col gap-3">
+              <div className="lg:col-span-2 rounded-panel border border-studio-border bg-studio-canvas p-4 flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-100">
-                    <Heart className="w-4 h-4 text-rose-400" aria-hidden="true" />
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-studio-primary">
+                    <Heart className="w-4 h-4 text-status-danger" aria-hidden="true" />
                     <span>{t('settingsOpenSourceTitle')}</span>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-obsidian-card border border-obsidian-border text-[10px] text-slate-300 font-medium shrink-0">
+                  <span className="px-2.5 py-0.5 rounded-badge bg-studio-elevated border border-studio-border text-[11px] text-studio-secondary font-medium shrink-0">
                     {t('settingsLicenseBadge')}
                   </span>
                 </div>
 
-                <p className={`text-xs text-slate-400 leading-relaxed ${arTextClass}`}>
+                <p className={`text-xs text-studio-secondary leading-relaxed ${arTextClass}`}>
                   {t('settingsOpenSourceDesc')}
                 </p>
 
@@ -864,9 +864,9 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                         onClose();
                         onOpenSupportModal();
                       }}
-                      className="py-1.5 px-3 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 font-medium flex items-center justify-center gap-1.5 transition-colors text-xs"
+                      className="py-1.5 px-3 min-h-[44px] sm:min-h-0 rounded-control bg-status-danger/15 hover:bg-status-danger/25 border border-status-danger/35 text-studio-primary font-medium flex items-center justify-center gap-1.5 transition-colors text-xs"
                     >
-                      <Heart className="w-3.5 h-3.5 text-rose-400" />
+                      <Heart className="w-3.5 h-3.5 text-status-danger" />
                       <span>{t('settingsSupportProjectBtn')}</span>
                     </button>
                   )}
@@ -879,11 +879,11 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                         useToastStore.getState().addToast('error', t('supportLinkOpenFailed'));
                       }
                     }}
-                    className="py-1.5 px-3 rounded-lg bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium flex items-center justify-center gap-1.5 transition-colors text-xs"
+                    className="py-1.5 px-3 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium flex items-center justify-center gap-1.5 transition-colors text-xs"
                   >
-                    <GitBranch className="w-3.5 h-3.5 text-slate-400" />
+                    <GitBranch className="w-3.5 h-3.5 text-studio-secondary" />
                     <span>{t('settingsViewGithubBtn')}</span>
-                    <ExternalLink className="w-3 h-3 text-slate-500" />
+                    <ExternalLink className="w-3 h-3 text-studio-muted" />
                   </button>
 
                   <button
@@ -894,11 +894,11 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                         useToastStore.getState().addToast('error', t('supportLinkOpenFailed'));
                       }
                     }}
-                    className="py-1.5 px-3 rounded-lg bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium flex items-center justify-center gap-1.5 transition-colors text-xs"
+                    className="py-1.5 px-3 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium flex items-center justify-center gap-1.5 transition-colors text-xs"
                   >
-                    <Tag className="w-3.5 h-3.5 text-slate-400" />
+                    <Tag className="w-3.5 h-3.5 text-studio-secondary" />
                     <span>{t('settingsReleasesBtn')}</span>
-                    <ExternalLink className="w-3 h-3 text-slate-500" />
+                    <ExternalLink className="w-3 h-3 text-studio-muted" />
                   </button>
                 </div>
               </div>
@@ -907,11 +907,11 @@ export const ProviderSettingsModal: React.FC<Props> = ({
         </div>
 
         {/* Sticky Footer */}
-        <div className="shrink-0 flex items-center justify-end gap-2 px-5 py-3 border-t border-obsidian-border bg-obsidian-hover/30">
+        <div className="shrink-0 flex items-center justify-end gap-2 px-4 sm:px-5 py-3 border-t border-studio-border bg-studio-elevated">
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-1.5 rounded-lg hover:bg-obsidian-hover text-slate-300 hover:text-white text-xs transition-colors"
+            className="px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-control hover:bg-studio-hover text-studio-secondary hover:text-studio-primary text-xs transition-colors"
           >
             {t('provCancelBtn')}
           </button>
@@ -919,7 +919,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
             type="button"
             onClick={handleSave}
             disabled={isSaving}
-            className="px-4 py-1.5 rounded-lg bg-brand-primary hover:bg-brand-hover disabled:opacity-50 text-obsidian-canvas font-bold text-xs transition-colors shadow-sm flex items-center gap-1.5"
+            className="px-4 py-2 min-h-[44px] sm:min-h-0 rounded-control bg-accent-primary hover:bg-accent-hover disabled:opacity-50 text-accent-ink font-bold text-xs transition-colors shadow-sm flex items-center gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />
             <span>{t('provSaveBtn')}</span>

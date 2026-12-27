@@ -394,7 +394,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
   const selectedSet = useMemo(() => new Set(selectedCueIds), [selectedCueIds]);
 
   return (
-    <div className="flex flex-col h-full bg-obsidian-canvas border border-obsidian-border rounded-lg overflow-hidden">
+    <div className="flex flex-col h-full bg-studio-surface border border-studio-border-subtle rounded-panel overflow-hidden">
       {/* Filter & Search Toolbar */}
       <SubtitleGridToolbar
         filterMode={filterMode}
@@ -410,31 +410,64 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
         onToggleAutoFollowPlayhead={handleToggleAutoFollowPlayhead}
       />
 
-      {/* Column Headers */}
-      <div className="grid grid-cols-[44px_52px_115px_115px_64px_1fr_1fr_68px_142px] items-center px-3 py-2 bg-obsidian-card border-b border-obsidian-border text-[11px] font-semibold text-slate-400 select-none">
+      {/* Compact Mobile Header Bar (< md) */}
+      <div className="flex md:hidden items-center justify-between gap-2 px-3 py-2 bg-studio-elevated border-b border-studio-border-subtle text-xs font-medium text-studio-secondary select-none">
+        <label className="flex items-center gap-2 cursor-pointer min-h-[24px]">
+          <input
+            type="checkbox"
+            aria-label="Select all cues"
+            checked={selectedCueIds.length === cues.length && cues.length > 0}
+            onChange={(e) => (e.target.checked ? selectAllCues() : clearSelection())}
+            className="rounded-badge border-studio-border bg-studio-hover accent-accent-primary cursor-pointer"
+          />
+          <span>{t('filterAll')}</span>
+        </label>
+        <div className="flex items-center gap-2">
+          {activeTranslatingCueIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setAutoFollowLive(!autoFollowLive)}
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-badge text-[10px] font-mono transition-colors ${
+                autoFollowLive
+                  ? 'bg-accent-soft text-accent-primary border border-accent-primary/40'
+                  : 'bg-studio-hover text-studio-secondary border border-studio-border-subtle'
+              }`}
+            >
+              <Sparkles className="w-2.5 h-2.5" />
+              <span>{autoFollowLive ? t('liveFollowOn') : t('liveFollowOff')}</span>
+            </button>
+          )}
+          <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-[11px] text-studio-secondary">
+            {filteredCues.length} / {cues.length}
+          </span>
+        </div>
+      </div>
+
+      {/* Desktop Column Headers (>= md) */}
+      <div className="hidden md:grid grid-cols-[44px_52px_115px_115px_64px_1fr_1fr_68px_142px] items-center px-3 py-2 bg-studio-elevated border-b border-studio-border-subtle text-[11px] font-semibold text-studio-secondary select-none">
         <div className="flex items-center justify-center">
           <input
             type="checkbox"
             aria-label="Select all cues"
             checked={selectedCueIds.length === cues.length && cues.length > 0}
             onChange={(e) => (e.target.checked ? selectAllCues() : clearSelection())}
-            className="rounded border-obsidian-border bg-obsidian-hover accent-brand-primary cursor-pointer"
+            className="rounded-badge border-studio-border bg-studio-hover accent-accent-primary cursor-pointer"
           />
         </div>
-        <div className="text-center font-mono">#</div>
+        <div dir="ltr" className="text-center font-mono tabular-nums ltr-isolated">#</div>
         <div>{t('colStart')}</div>
         <div>{t('colEnd')}</div>
         <div className="text-center">{t('colDur')}</div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 pe-3">
           <span>{t('colSource')}</span>
           {activeTranslatingCueIds.length > 0 && (
             <button
               type="button"
               onClick={() => setAutoFollowLive(!autoFollowLive)}
-              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-badge text-[10px] font-mono transition-colors ${
                 autoFollowLive
-                  ? 'bg-signal-cyan/20 text-signal-cyan border border-signal-cyan/40'
-                  : 'bg-obsidian-hover text-slate-400'
+                  ? 'bg-accent-soft text-accent-primary border border-accent-primary/40'
+                  : 'bg-studio-hover text-studio-secondary border border-studio-border-subtle'
               }`}
             >
               <Sparkles className="w-2.5 h-2.5" />
@@ -442,7 +475,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
             </button>
           )}
         </div>
-        <div className="text-end">{t('colTarget')}</div>
+        <div className="text-start md:border-s md:border-studio-border-subtle md:ps-3">{t('colTarget')}</div>
         <div className="text-center">{t('colCps')}</div>
         <div className="text-center">{t('colStatus')}</div>
       </div>
@@ -454,21 +487,21 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
         onKeyDown={handleGridKeyDown}
         onWheel={handleUserScroll}
         onTouchMove={handleUserScroll}
-        className="flex-1 overflow-auto will-change-transform outline-none"
+        className="flex-1 overflow-x-hidden overflow-y-auto will-change-transform outline-none"
       >
         {cues.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-slate-400 text-sm gap-3 p-6 text-center">
-            <div className="w-12 h-12 rounded-xl bg-obsidian-card border border-obsidian-border flex items-center justify-center text-brand-primary">
+          <div className="flex flex-col items-center justify-center h-full text-studio-secondary text-sm gap-3 p-6 text-center">
+            <div className="w-12 h-12 rounded-panel bg-studio-elevated border border-studio-border flex items-center justify-center text-accent-primary">
               <Clock className="w-6 h-6" />
             </div>
-            <p className="font-semibold text-slate-200">{t('emptyGridTitle')}</p>
-            <p className="text-xs text-slate-500 max-w-md">{t('emptyGridDesc')}</p>
-            <div className="flex items-center gap-2.5 mt-1">
+            <p className="font-semibold text-studio-primary">{t('emptyGridTitle')}</p>
+            <p className="text-xs text-studio-secondary max-w-md">{t('emptyGridDesc')}</p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 mt-1">
               {onOpenProjectsHub && (
                 <button
                   type="button"
                   onClick={onOpenProjectsHub}
-                  className="px-4 py-2 rounded-lg bg-brand-primary hover:bg-brand-hover text-slate-950 font-bold text-xs flex items-center gap-1.5 transition-colors"
+                  className="px-4 py-2 rounded-control bg-accent-primary hover:bg-accent-hover text-accent-ink font-bold text-xs flex items-center gap-1.5 transition-colors"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                   <span>{t('openProjectsHub')}</span>
@@ -477,15 +510,15 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
               <button
                 type="button"
                 onClick={() => addCue()}
-                className="px-3.5 py-2 rounded-lg bg-obsidian-card hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium text-xs flex items-center gap-1.5 transition-colors"
+                className="px-3.5 py-2 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium text-xs flex items-center gap-1.5 transition-colors"
               >
-                <Plus className="w-3.5 h-3.5 text-brand-primary" />
+                <Plus className="w-3.5 h-3.5 text-accent-primary" />
                 <span>{t('addCue')}</span>
               </button>
             </div>
           </div>
         ) : filteredCues.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-slate-500 text-xs gap-2 p-6">
+          <div className="flex flex-col items-center justify-center h-full text-studio-secondary text-xs gap-2.5 p-6 text-center">
             <p>{t('gridNoMatchingCues')}</p>
             <button
               type="button"
@@ -493,7 +526,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
                 setFilterMode('all');
                 useProjectStore.getState().setSearchTerm('');
               }}
-              className="px-3 py-1.5 rounded-md bg-obsidian-card border border-obsidian-border text-brand-primary hover:bg-obsidian-hover"
+              className="px-3 py-1.5 rounded-control bg-studio-elevated border border-studio-border text-accent-primary hover:bg-studio-hover transition-colors"
             >
               {t('gridResetFilters')}
             </button>

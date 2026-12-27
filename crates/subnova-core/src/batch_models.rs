@@ -186,7 +186,7 @@ pub struct BatchJob {
     pub series_bible_id: Option<String>,
     #[serde(default = "default_true")]
     pub preserve_source_style: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub bidi_rlm_anchor: bool,
     #[serde(default = "default_true")]
     pub run_qa_gate: bool,

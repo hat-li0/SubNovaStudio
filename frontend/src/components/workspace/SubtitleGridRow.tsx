@@ -233,6 +233,138 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
 
   const warningTooltip = warnings.map((w) => w.message).join('\n');
 
+  const cpsBadge = (
+    <span
+      dir="ltr"
+      className={`inline-block px-1.5 py-0.5 rounded-badge text-[10px] font-mono tabular-nums ltr-isolated font-semibold ${
+        isCpsHigh
+          ? 'bg-status-danger/15 text-status-danger border border-status-danger/50'
+          : 'bg-studio-hover text-studio-secondary border border-studio-border-subtle'
+      }`}
+    >
+      {cps.toFixed(1)}
+    </span>
+  );
+
+  const reviewAndStatusControls = (
+    <div className="flex items-center justify-center gap-1 flex-wrap" title={warningTooltip || undefined}>
+      <button
+        type="button"
+        onClick={handleCycleReviewStatus}
+        title={`Review status: ${reviewStatus}`}
+        aria-label={`Cycle review status (current: ${reviewStatus})`}
+        className={`p-1 rounded-badge border transition-colors shrink-0 ${
+          reviewStatus === 'locked'
+            ? 'bg-accent-soft text-accent-primary border-accent-primary/60'
+            : reviewStatus === 'flagged'
+            ? 'bg-status-warning/15 text-status-warning border-status-warning/60'
+            : reviewStatus === 'reviewed'
+            ? 'bg-status-success/15 text-status-success border-status-success/60'
+            : 'bg-studio-canvas text-studio-secondary border-studio-border hover:text-studio-primary'
+        }`}
+      >
+        {reviewStatus === 'locked' ? (
+          <Lock className="w-3 h-3" />
+        ) : reviewStatus === 'flagged' ? (
+          <Flag className="w-3 h-3" />
+        ) : reviewStatus === 'reviewed' ? (
+          <CheckCircle2 className="w-3 h-3" />
+        ) : (
+          <Circle className="w-3 h-3" />
+        )}
+      </button>
+      {mediaPath && (
+        <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={handleToggleFramePreview}
+            title={t('vlmFramePreviewBtn')}
+            aria-label={t('vlmFramePreviewBtn')}
+            aria-expanded={framePopoverOpen}
+            className={`p-1 rounded-badge border transition-colors shrink-0 ${
+              framePopoverOpen
+                ? 'bg-accent-soft text-accent-primary border-accent-primary/60'
+                : 'border-studio-border bg-studio-canvas text-studio-secondary hover:text-accent-primary hover:border-accent-primary/50'
+            }`}
+          >
+            <Camera className="w-3 h-3" />
+          </button>
+          {framePopoverOpen && (
+            <div className="absolute top-full end-0 mt-1.5 z-40 w-60 max-w-[calc(100vw-2rem)] rounded-panel bg-studio-elevated border border-studio-border shadow-2xl p-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[10px] text-studio-primary">
+                <span className="font-semibold truncate">{t('vlmFramePreviewTitle')}</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span dir="ltr" className="font-mono text-studio-secondary tabular-nums ltr-isolated">
+                    {formatTimestamp(Math.round((cue.start_ms + cue.end_ms) / 2))}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFramePopoverOpen(false)}
+                    aria-label={t('closeBtn')}
+                    className="p-0.5 rounded-badge text-studio-secondary hover:text-studio-primary hover:bg-studio-hover"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+              {frameLoading ? (
+                <div className="h-28 rounded-control bg-studio-canvas border border-studio-border-subtle flex items-center justify-center text-accent-primary">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                </div>
+              ) : frameError ? (
+                <div className="p-2 rounded-control bg-status-danger/15 border border-status-danger/40 text-[10px] text-status-danger text-center">
+                  {frameError}
+                </div>
+              ) : frameDataUrl ? (
+                <img
+                  src={frameDataUrl}
+                  alt={t('vlmFramePreviewTitle')}
+                  className="w-full rounded-control border border-studio-border-subtle object-cover aspect-video bg-black"
+                />
+              ) : null}
+            </div>
+          )}
+        </div>
+      )}
+      {onOpenAlternatives && (
+        <button
+          type="button"
+          disabled={isLocked || isTranslating}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenAlternatives(cue, e.currentTarget.getBoundingClientRect());
+          }}
+          title={isLocked ? t('rowAltLockedTitle') : t('rowAltTitle')}
+          aria-label={isLocked ? t('rowAltLockedAria') : t('rowAltAria')}
+          className="p-1 rounded-badge border border-studio-border bg-studio-canvas text-accent-primary hover:bg-accent-soft hover:border-accent-primary/60 disabled:opacity-35 disabled:cursor-not-allowed transition-colors shrink-0"
+        >
+          <Sparkles className="w-3 h-3" />
+        </button>
+      )}
+      {isTranslating ? (
+        <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-badge bg-status-warning/15 text-status-warning border border-status-warning/50 font-mono">
+          <Sparkles className="w-2.5 h-2.5" /> Live
+        </span>
+      ) : hasError ? (
+        <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-badge bg-status-danger/15 text-status-danger border border-status-danger/40">
+          <AlertCircle className="w-3 h-3" /> {t('rowStatusError')}
+        </span>
+      ) : hasWarning ? (
+        <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-badge bg-status-warning/15 text-status-warning border border-status-warning/40">
+          <AlertTriangle className="w-3 h-3" /> {t('rowStatusWarning')}
+        </span>
+      ) : cue.translated_text.trim() ? (
+        <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-badge bg-status-success/15 text-status-success border border-status-success/40">
+          <Check className="w-3 h-3" /> {t('rowStatusClean')}
+        </span>
+      ) : (
+        <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-badge bg-studio-hover text-studio-secondary border border-studio-border-subtle">
+          <Info className="w-3 h-3" /> {t('rowStatusUntranslated')}
+        </span>
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={measureElement}
@@ -247,51 +379,93 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
         transform: `translateY(${virtualStart}px)`,
         contain: 'layout style',
       }}
-      className={`grid grid-cols-[44px_52px_115px_115px_64px_1fr_1fr_68px_142px] items-center px-3 py-2 border-b border-obsidian-border/60 text-xs cursor-pointer select-none ${
+      className={`flex flex-col gap-2 md:grid md:grid-cols-[44px_52px_115px_115px_64px_1fr_1fr_68px_142px] md:items-center md:gap-0 px-3 py-2.5 md:py-2 border-b border-studio-border-subtle border-s-2 text-xs cursor-pointer select-none transition-colors ${
         framePopoverOpen ? 'z-30 ' : ''
       }${
         isTranslating
-          ? 'bg-cyan-950/40 border-signal-cyan/60'
+          ? 'border-s-status-warning bg-status-warning/10'
           : isActive
-          ? 'bg-brand-primary/15 border-brand-primary/50'
+          ? 'border-s-accent-primary bg-studio-elevated'
           : isSelected
-          ? 'bg-obsidian-hover'
+          ? 'border-s-accent-primary/60 bg-studio-hover/70'
           : isLocked
-          ? 'bg-indigo-950/20 hover:bg-indigo-950/30'
+          ? 'border-s-transparent bg-accent-soft/30 hover:bg-accent-soft/50'
           : isFlagged
-          ? 'bg-amber-950/15 hover:bg-amber-950/25'
-          : 'hover:bg-obsidian-card/70'
+          ? 'border-s-transparent bg-status-warning/5 hover:bg-status-warning/10'
+          : 'border-s-transparent hover:bg-studio-hover/60'
       }`}
     >
-      {/* Select Checkbox */}
-      <div className="flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+      {/* Mobile Compact Meta Bar (< md) */}
+      <div className="flex md:hidden items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <label
+            className="inline-flex items-center justify-center min-w-[28px] min-h-[28px] -ms-1 cursor-pointer"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <input
+              type="checkbox"
+              aria-label={`Select cue ${cue.id}`}
+              checked={isSelected}
+              onChange={() => onToggleSelect(cue.id)}
+              className="w-4 h-4 rounded-badge border-studio-border bg-studio-hover accent-accent-primary focus:ring-0 cursor-pointer"
+            />
+          </label>
+          <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-studio-secondary font-medium">
+            #{cue.id}
+          </span>
+          <span
+            dir="ltr"
+            className="font-mono tabular-nums ltr-isolated text-[11px] text-studio-secondary"
+          >
+            {formatTimestamp(cue.start_ms)} {'-->'} {formatTimestamp(cue.end_ms)}
+          </span>
+          <span
+            dir="ltr"
+            className="font-mono tabular-nums ltr-isolated text-[10px] text-studio-muted"
+          >
+            {durationSec.toFixed(2)}s
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {cpsBadge}
+          {reviewAndStatusControls}
+        </div>
+      </div>
+
+      {/* Desktop Select Checkbox (>= md) */}
+      <div className="hidden md:flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
         <input
           type="checkbox"
+          aria-label={`Select cue ${cue.id}`}
           checked={isSelected}
           onChange={() => onToggleSelect(cue.id)}
-          className="rounded border-obsidian-border bg-obsidian-hover text-indigo-500 focus:ring-0 cursor-pointer"
+          className="rounded-badge border-studio-border bg-studio-hover accent-accent-primary focus:ring-0 cursor-pointer"
         />
       </div>
 
-      {/* ID */}
-      <div className="text-center font-mono text-slate-400 font-medium">{cue.id}</div>
+      {/* Desktop ID (>= md) */}
+      <div dir="ltr" className="hidden md:block text-center font-mono tabular-nums ltr-isolated text-studio-secondary font-medium">
+        {cue.id}
+      </div>
 
-      {/* Start MS */}
-      <div className="font-mono text-slate-300 flex items-center gap-1">
+      {/* Desktop Start MS (>= md) */}
+      <div dir="ltr" className="hidden md:flex font-mono tabular-nums ltr-isolated text-studio-primary/90 items-center gap-1">
         <span className="text-[11px]">{formatTimestamp(cue.start_ms)}</span>
       </div>
 
-      {/* End MS */}
-      <div className="font-mono text-slate-300 flex items-center gap-1">
+      {/* Desktop End MS (>= md) */}
+      <div dir="ltr" className="hidden md:flex font-mono tabular-nums ltr-isolated text-studio-primary/90 items-center gap-1">
         <span className="text-[11px]">{formatTimestamp(cue.end_ms)}</span>
       </div>
 
-      {/* Duration */}
-      <div className="text-center font-mono text-slate-400 text-[11px]">{durationSec.toFixed(2)}s</div>
+      {/* Desktop Duration (>= md) */}
+      <div dir="ltr" className="hidden md:block text-center font-mono tabular-nums ltr-isolated text-studio-secondary text-[11px]">
+        {durationSec.toFixed(2)}s
+      </div>
 
       {/* Source Text with Speaker Selector, Tags/Style Badges & Double-Click Edit */}
       <div
-        className="pe-3 overflow-hidden text-slate-200 flex items-center gap-1.5"
+        className="min-w-0 md:pe-3 overflow-hidden text-studio-primary/90 flex items-center gap-1.5 flex-wrap md:flex-nowrap"
         onDoubleClick={(e) => {
           e.stopPropagation();
           setIsEditingSource(true);
@@ -304,10 +478,10 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => onUpdateCue(cue.id, { speaker: e.target.value || null })}
               title={t('rowAssignSpeakerTitle')}
-              className={`text-[10px] px-1 py-0.5 rounded border outline-none shrink-0 max-w-[95px] cursor-pointer ${
+              className={`text-[10px] px-1 py-0.5 rounded-badge border outline-none shrink-0 max-w-[95px] cursor-pointer ${
                 speakerInWorkChars
-                  ? 'bg-brand-primary/15 border-brand-primary/40 text-brand-primary font-semibold'
-                  : 'bg-obsidian-hover border-obsidian-border text-slate-400'
+                  ? 'bg-accent-soft border-accent-primary/40 text-accent-primary font-semibold'
+                  : 'bg-studio-hover border-studio-border text-studio-secondary'
               }`}
             >
               <option value="">{t('rowSpeakerPlaceholder')}</option>
@@ -319,7 +493,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
             </select>
             {rawSpeaker && !speakerInWorkChars && (
               <span
-                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 font-medium shrink-0 max-w-[110px] truncate"
+                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-badge bg-accent-soft border border-accent-primary/35 text-accent-primary font-medium shrink-0 max-w-[110px] truncate"
                 title={rawSpeaker !== mappedSpeaker ? `${mappedSpeaker} (${rawSpeaker})` : rawSpeaker}
               >
                 <User className="w-2.5 h-2.5 shrink-0" />
@@ -330,7 +504,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
         ) : (
           rawSpeaker && (
             <span
-              className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 font-medium shrink-0 max-w-[110px] truncate"
+              className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-badge bg-accent-soft border border-accent-primary/35 text-accent-primary font-medium shrink-0 max-w-[110px] truncate"
               title={rawSpeaker !== mappedSpeaker ? `${mappedSpeaker} (${rawSpeaker})` : rawSpeaker}
             >
               <User className="w-2.5 h-2.5 shrink-0" />
@@ -339,17 +513,25 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
           )
         )}
         {isTopAligned && (
-          <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.2 rounded bg-amber-950/80 text-amber-300 border border-amber-800/50 font-mono shrink-0" title="Top On-Screen Text">
+          <span
+            dir="ltr"
+            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-badge bg-status-warning/15 text-status-warning border border-status-warning/40 font-mono tabular-nums ltr-isolated shrink-0"
+            title="Top On-Screen Text"
+          >
             <Compass className="w-2.5 h-2.5" /> Top
           </span>
         )}
         {hasPos && (
-          <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.2 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-800/50 font-mono shrink-0" title="Screen Coordinates Position">
+          <span
+            dir="ltr"
+            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-badge bg-accent-soft text-accent-primary border border-accent-primary/40 font-mono tabular-nums ltr-isolated shrink-0"
+            title="Screen Coordinates Position"
+          >
             <Move className="w-2.5 h-2.5" /> Pos
           </span>
         )}
         {isCustomStyle && (
-          <span className="inline-flex items-center text-[10px] px-1.5 py-0.2 rounded bg-obsidian-hover text-slate-300 border border-obsidian-subtle shrink-0">
+          <span className="inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-badge bg-studio-hover text-studio-secondary border border-studio-border shrink-0">
             {cue.style}
           </span>
         )}
@@ -357,6 +539,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
           <input
             autoFocus
             type="text"
+            dir="ltr"
             value={localSourceText}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => setLocalSourceText(e.target.value)}
@@ -370,10 +553,14 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
                 setIsEditingSource(false);
               }
             }}
-            className="w-full bg-obsidian-hover border border-brand-primary rounded px-2 py-0.5 text-xs text-slate-100 outline-none ltr-isolated"
+            className="w-full bg-studio-hover border border-accent-primary rounded-control px-2 py-0.5 text-xs text-studio-primary outline-none ltr-isolated"
           />
         ) : (
-          <span className="font-sans block whitespace-pre-wrap break-words leading-snug ltr-isolated" title={t('rowEditSourceTitle')}>
+          <span
+            dir="ltr"
+            className="font-sans block whitespace-pre-wrap break-words leading-snug ltr-isolated min-w-0"
+            title={t('rowEditSourceTitle')}
+          >
             {cue.text}
           </span>
         )}
@@ -381,7 +568,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
 
       {/* Translated Text (Target RTL) with Live Translation Visibility */}
       <div
-        className="ps-3 overflow-hidden text-right"
+        className="min-w-0 md:border-s md:border-studio-border-subtle md:ps-3 overflow-hidden text-start"
         dir="rtl"
         style={{ fontFamily: getArabicFontCssFamily(arabicFont) }}
         onClick={(e) => {
@@ -397,17 +584,17 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
             onChange={(e) => setLocalText(e.target.value)}
             onBlur={commitEdit}
             onKeyDown={handleKeyDown}
-            className="w-full bg-obsidian-hover border border-brand-primary rounded px-2 py-1 text-sm text-emerald-300 outline-none font-arabic arabic-text leading-relaxed resize-y min-h-[48px]"
+            className="w-full bg-studio-hover border border-accent-primary rounded-control px-2 py-1 text-[14px] leading-[1.6] text-studio-primary outline-none font-arabic arabic-text resize-y min-h-[48px]"
           />
         ) : isTranslating ? (
-          <div className="flex items-center justify-end gap-1.5 text-signal-cyan font-medium">
+          <div className="flex items-center justify-start gap-1.5 text-status-warning font-medium">
             <Sparkles className="w-3.5 h-3.5" />
             <span className="text-xs">{t('rowLiveTranslating')}</span>
           </div>
         ) : (
           <span
-            className={`block whitespace-pre-wrap break-words arabic-text text-[15px] leading-relaxed ${
-              cue.translated_text.trim() ? 'text-emerald-300 font-medium' : 'text-slate-600 italic'
+            className={`block whitespace-pre-wrap break-words arabic-text text-[14px] leading-[1.6] ${
+              cue.translated_text.trim() ? 'text-studio-primary font-medium' : 'text-studio-secondary italic'
             }`}
           >
             {cue.translated_text.trim() || t('rowClickToTranslate')}
@@ -415,133 +602,14 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
         )}
       </div>
 
-      {/* CPS Metric */}
-      <div className="text-center font-mono">
-        <span
-          className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-            isCpsHigh ? 'bg-rose-950/80 text-rose-400 border border-rose-800/60' : 'bg-slate-800/80 text-slate-300'
-          }`}
-        >
-          {cps.toFixed(1)}
-        </span>
+      {/* Desktop CPS Metric (>= md) */}
+      <div className="hidden md:block text-center font-mono">
+        {cpsBadge}
       </div>
 
-      {/* Review Status Toggle + QA Status / Live Badge */}
-      <div className="flex items-center justify-center gap-1" title={warningTooltip || undefined}>
-        <button
-          type="button"
-          onClick={handleCycleReviewStatus}
-          title={`Review status: ${reviewStatus}`}
-          aria-label={`Cycle review status (current: ${reviewStatus})`}
-          className={`p-1 rounded border transition-colors shrink-0 ${
-            reviewStatus === 'locked'
-              ? 'bg-indigo-950/80 text-indigo-300 border-indigo-500/70'
-              : reviewStatus === 'flagged'
-              ? 'bg-amber-950/80 text-amber-300 border-amber-500/70'
-              : reviewStatus === 'reviewed'
-              ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600/60'
-              : 'bg-obsidian-canvas text-slate-500 border-obsidian-border hover:text-slate-300'
-          }`}
-        >
-          {reviewStatus === 'locked' ? (
-            <Lock className="w-3 h-3" />
-          ) : reviewStatus === 'flagged' ? (
-            <Flag className="w-3 h-3" />
-          ) : reviewStatus === 'reviewed' ? (
-            <CheckCircle2 className="w-3 h-3" />
-          ) : (
-            <Circle className="w-3 h-3" />
-          )}
-        </button>
-        {mediaPath && (
-          <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={handleToggleFramePreview}
-              title={t('vlmFramePreviewBtn')}
-              aria-label={t('vlmFramePreviewBtn')}
-              aria-expanded={framePopoverOpen}
-              className={`p-1 rounded border transition-colors shrink-0 ${
-                framePopoverOpen
-                  ? 'bg-indigo-950/80 text-indigo-300 border-indigo-500/70'
-                  : 'border-obsidian-border bg-obsidian-canvas text-slate-400 hover:text-indigo-300 hover:border-indigo-500/50'
-              }`}
-            >
-              <Camera className="w-3 h-3" />
-            </button>
-            {framePopoverOpen && (
-              <div className="absolute top-full end-0 mt-1.5 z-40 w-60 rounded-lg bg-obsidian-elevated border border-obsidian-border shadow-2xl p-2 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-300">
-                  <span className="font-semibold truncate">{t('vlmFramePreviewTitle')}</span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="font-mono text-slate-400 tabular-nums ltr-isolated">
-                      {formatTimestamp(Math.round((cue.start_ms + cue.end_ms) / 2))}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setFramePopoverOpen(false)}
-                      aria-label={t('closeBtn')}
-                      className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-obsidian-hover"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-                {frameLoading ? (
-                  <div className="h-28 rounded bg-obsidian-canvas border border-obsidian-border flex items-center justify-center text-indigo-400">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  </div>
-                ) : frameError ? (
-                  <div className="p-2 rounded bg-rose-950/40 border border-rose-800/50 text-[10px] text-rose-300 text-center">
-                    {frameError}
-                  </div>
-                ) : frameDataUrl ? (
-                  <img
-                    src={frameDataUrl}
-                    alt={t('vlmFramePreviewTitle')}
-                    className="w-full rounded border border-obsidian-border object-cover aspect-video bg-black"
-                  />
-                ) : null}
-              </div>
-            )}
-          </div>
-        )}
-        {onOpenAlternatives && (
-          <button
-            type="button"
-            disabled={isLocked || isTranslating}
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenAlternatives(cue, e.currentTarget.getBoundingClientRect());
-            }}
-            title={isLocked ? t('rowAltLockedTitle') : t('rowAltTitle')}
-            aria-label={isLocked ? t('rowAltLockedAria') : t('rowAltAria')}
-            className="p-1 rounded border border-obsidian-border bg-obsidian-canvas text-cyan-400 hover:bg-cyan-950/70 hover:border-cyan-600/60 disabled:opacity-35 disabled:cursor-not-allowed transition-colors shrink-0"
-          >
-            <Sparkles className="w-3 h-3" />
-          </button>
-        )}
-        {isTranslating ? (
-          <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-indigo-900/90 text-indigo-200 border border-indigo-500/80 font-mono">
-            <Sparkles className="w-2.5 h-2.5" /> Live
-          </span>
-        ) : hasError ? (
-          <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-rose-950/70 text-rose-400 border border-rose-800/40">
-            <AlertCircle className="w-3 h-3" /> {t('rowStatusError')}
-          </span>
-        ) : hasWarning ? (
-          <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-950/70 text-amber-300 border border-amber-800/40">
-            <AlertTriangle className="w-3 h-3" /> {t('rowStatusWarning')}
-          </span>
-        ) : cue.translated_text.trim() ? (
-          <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/70 text-emerald-400 border border-emerald-800/40">
-            <Check className="w-3 h-3" /> {t('rowStatusClean')}
-          </span>
-        ) : (
-          <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-slate-800/50 text-slate-400">
-            <Info className="w-3 h-3" /> {t('rowStatusUntranslated')}
-          </span>
-        )}
+      {/* Desktop Review Status Toggle + QA Status / Live Badge (>= md) */}
+      <div className="hidden md:flex items-center justify-center">
+        {reviewAndStatusControls}
       </div>
     </div>
   );

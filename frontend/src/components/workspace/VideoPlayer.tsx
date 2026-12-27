@@ -150,8 +150,8 @@ function formatPlayerTime(ms: number): string {
 const PlayerTimeDisplay = React.memo<{ durationMs: number }>(({ durationMs }) => {
   const currentTimeMs = usePlayerStore((s) => s.currentTimeMs);
   return (
-    <div className="font-mono text-[11px] text-slate-400 ltr-isolated tabular-nums">
-      <span className="text-slate-200">{formatPlayerTime(currentTimeMs)}</span>
+    <div dir="ltr" className="font-mono text-[11px] text-studio-secondary ltr-isolated tabular-nums shrink-0">
+      <span className="text-studio-primary">{formatPlayerTime(currentTimeMs)}</span>
       {' / '}
       <span>{formatPlayerTime(durationMs)}</span>
     </div>
@@ -1248,7 +1248,7 @@ export const VideoPlayer: React.FC = () => {
 
   return (
     <div
-      className="relative flex flex-col h-full bg-obsidian-canvas border border-obsidian-border rounded-lg overflow-hidden select-none group"
+      className="relative flex flex-col h-full bg-studio-canvas border border-studio-border-subtle rounded-panel overflow-hidden select-none group"
     >
       {/* Video Container & Canvas Overlay */}
       <div
@@ -1286,29 +1286,29 @@ export const VideoPlayer: React.FC = () => {
 
         {/* Native libmpv Setup Card (inside Tauri when DLL is missing and fallback not chosen) */}
         {showMpvMissingCard && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-obsidian-canvas/95 p-4 pointer-events-auto">
-            <div className="flex flex-col items-center text-center gap-3 max-w-md w-full px-5 py-5 rounded-xl bg-obsidian-card border border-obsidian-border shadow-2xl">
-              <div className="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center">
-                <Cpu className="w-5 h-5 text-indigo-400" />
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-studio-canvas/95 p-4 pointer-events-auto">
+            <div className="flex flex-col items-center text-center gap-3 max-w-md w-full px-5 py-5 rounded-panel bg-studio-elevated border border-studio-border">
+              <div className="w-10 h-10 rounded-control bg-accent-soft border border-accent-primary/35 flex items-center justify-center">
+                <Cpu className="w-5 h-5 text-accent-primary" />
               </div>
-              <div className="text-sm font-semibold text-slate-100">
+              <div className="text-sm font-semibold text-studio-primary">
                 {t('mpvMissingTitle')}
               </div>
-              <p className="text-xs text-slate-400 leading-relaxed">
+              <p className="text-xs text-studio-secondary leading-relaxed">
                 {t('mpvMissingDesc')}
               </p>
 
               {mpvInfo.installing && (
                 <div className="w-full space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-indigo-300">
+                  <div className="flex items-center justify-between text-[11px] text-accent-primary">
                     <span>{t('mpvDownloadingLabel')}</span>
-                    <span className="font-mono tabular-nums">
+                    <span dir="ltr" className="font-mono tabular-nums ltr-isolated">
                       {Math.round(mpvInfo.installProgress)}%
                     </span>
                   </div>
-                  <div className="w-full h-1.5 rounded-full bg-obsidian-hover overflow-hidden">
+                  <div className="w-full h-1.5 rounded-badge bg-studio-hover overflow-hidden">
                     <div
-                      className="h-full bg-indigo-500 transition-all duration-150"
+                      className="h-full bg-accent-primary transition-all duration-150"
                       style={{
                         width: `${Math.max(4, Math.min(100, mpvInfo.installProgress))}%`,
                       }}
@@ -1318,7 +1318,7 @@ export const VideoPlayer: React.FC = () => {
               )}
 
               {(mpvInstallError || mpvInfo.error) && (
-                <div className="w-full px-3 py-2 rounded-lg bg-rose-950/60 border border-rose-500/40 text-[11px] text-rose-200 text-start break-words">
+                <div className="w-full px-3 py-2 rounded-control bg-status-danger/15 border border-status-danger/40 text-[11px] text-status-danger text-start break-words">
                   {t('mpvInstallFailed')}
                   {': '}
                   {mpvInstallError || mpvInfo.error}
@@ -1330,7 +1330,7 @@ export const VideoPlayer: React.FC = () => {
                   type="button"
                   disabled={mpvInfo.installing}
                   onClick={handleMpvInstall}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-xs font-medium text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-control bg-accent-primary hover:bg-accent-hover disabled:opacity-60 text-xs font-semibold text-accent-ink transition-colors cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" />
                   <span>
@@ -1341,7 +1341,7 @@ export const VideoPlayer: React.FC = () => {
                   type="button"
                   disabled={mpvInfo.installing}
                   onClick={handleMpvBrowseDll}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-obsidian-hover hover:bg-slate-700/70 disabled:opacity-60 border border-obsidian-border text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-studio-surface hover:bg-studio-hover disabled:opacity-60 border border-studio-border text-xs font-medium text-studio-primary transition-colors cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5 shrink-0" />
                   <span>{t('mpvBrowseDllBtn')}</span>
@@ -1351,7 +1351,7 @@ export const VideoPlayer: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setUseHtml5Fallback(true)}
-                className="text-[11px] text-slate-400 hover:text-slate-200 underline underline-offset-2 transition-colors cursor-pointer"
+                className="text-[11px] text-studio-secondary hover:text-studio-primary underline underline-offset-2 transition-colors cursor-pointer"
               >
                 {t('mpvUseHtml5Btn')}
               </button>
@@ -1440,12 +1440,14 @@ export const VideoPlayer: React.FC = () => {
       />
 
       {/* Media Player Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 min-w-0 px-3 py-2 bg-obsidian-card border-t border-obsidian-border text-xs text-slate-300">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+      <div className="flex flex-nowrap sm:flex-wrap items-center justify-between gap-x-1.5 sm:gap-x-2 gap-y-1 min-w-0 min-h-[44px] sm:min-h-[36px] px-2 sm:px-3 py-1 sm:py-1.5 bg-studio-surface border-t border-studio-border-subtle text-xs text-studio-primary">
+        <div className="flex items-center gap-x-2 sm:gap-x-3 gap-y-1 min-w-0">
           <button
+            type="button"
             onClick={togglePlay}
-            className="p-1.5 rounded-md hover:bg-obsidian-hover text-slate-200 hover:text-white transition-colors"
+            className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 p-1.5 rounded-control flex items-center justify-center hover:bg-studio-hover text-studio-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary transition-colors"
             title={t('playerPlayPauseTitle')}
+            aria-label={t('playerPlayPauseTitle')}
           >
             {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
           </button>
@@ -1455,7 +1457,7 @@ export const VideoPlayer: React.FC = () => {
 
           {/* Native libmpv Active Badge / Switch Back Button */}
           {nativeMpvActive && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-[10px] font-mono text-emerald-300">
+            <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-badge bg-status-success/10 border border-status-success/40 text-[10px] font-mono text-status-success">
               <Cpu className="w-2.5 h-2.5 shrink-0" />
               {t('mpvEngineBadge')}
             </span>
@@ -1464,7 +1466,7 @@ export const VideoPlayer: React.FC = () => {
             <button
               type="button"
               onClick={() => setUseHtml5Fallback(false)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-950/70 hover:bg-indigo-900/70 border border-indigo-500/40 text-[10px] font-medium text-indigo-200 transition-colors cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-control bg-accent-soft hover:bg-accent-primary/25 border border-accent-primary/40 text-[10px] font-medium text-accent-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary transition-colors cursor-pointer"
             >
               <Cpu className="w-2.5 h-2.5 shrink-0" />
               <span>{t('mpvSwitchNativeBtn')}</span>
@@ -1473,21 +1475,21 @@ export const VideoPlayer: React.FC = () => {
         </div>
 
         {/* Right Controls */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0">
+        <div className="flex items-center sm:flex-wrap sm:justify-end gap-x-1 sm:gap-x-1.5 gap-y-1 min-w-0">
           {/* Visual ASS Typesetting Mode Toggle */}
           <button
             type="button"
             onClick={toggleVisualAssEditMode}
             aria-pressed={visualAssEditMode}
             title={t('visualAssToggle')}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium transition-colors ${
+            className={`hidden sm:flex items-center gap-1 px-2 py-0.5 rounded-control border text-[10px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary transition-colors ${
               visualAssEditMode
-                ? 'bg-amber-950/70 border-amber-500/50 text-amber-200'
-                : 'bg-obsidian-hover hover:bg-slate-700/70 border-obsidian-border text-slate-400'
+                ? 'bg-status-warning/15 border-status-warning/50 text-status-warning'
+                : 'bg-studio-elevated hover:bg-studio-hover border-studio-border text-studio-secondary hover:text-studio-primary'
             }`}
           >
             <Crosshair className="w-3 h-3 shrink-0" />
-            <span className="hidden xl:inline">
+            <span className="hidden 2xl:inline">
               {visualAssEditMode ? t('visualAssActiveBadge') : t('visualAssToggle')}
             </span>
           </button>
@@ -1511,23 +1513,23 @@ export const VideoPlayer: React.FC = () => {
                   ? t('assLiveLoading')
                   : t('assLiveToggle')
             }
-            className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium transition-colors ${
+            className={`hidden sm:flex items-center gap-1 px-2 py-0.5 rounded-control border text-[10px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary transition-colors ${
               useLiveAss && liveAssReady
-                ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200'
+                ? 'bg-status-success/15 border-status-success/45 text-status-success'
                 : useLiveAss
-                  ? 'bg-indigo-950/70 border-indigo-500/50 text-indigo-200'
-                  : 'bg-obsidian-hover hover:bg-slate-700/70 border-obsidian-border text-slate-400'
+                  ? 'bg-accent-soft border-accent-primary/40 text-accent-primary'
+                  : 'bg-studio-elevated hover:bg-studio-hover border-studio-border text-studio-secondary hover:text-studio-primary'
             }`}
           >
             <Sparkles className="w-3 h-3 shrink-0" />
-            <span className="hidden xl:inline">
+            <span className="hidden 2xl:inline">
               {useLiveAss && liveAssReady ? t('assLiveActiveBadge') : t('assLiveToggle')}
             </span>
           </button>
 
           {/* Compact 4-Mode Overlay Switcher */}
           <div
-            className="flex items-center bg-obsidian-hover p-0.5 rounded border border-obsidian-border"
+            className="flex items-center bg-studio-elevated p-0.5 rounded-control border border-studio-border"
             role="group"
             aria-label={t('playerSubModeAria')}
           >
@@ -1540,12 +1542,12 @@ export const VideoPlayer: React.FC = () => {
                   onClick={() => setOverlayMode(m.id)}
                   aria-pressed={active}
                   title={m.title}
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors flex items-center justify-center ${
+                  className={`min-h-[34px] sm:min-h-0 px-1.5 py-0.5 rounded-badge text-[10px] font-semibold focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary transition-colors flex items-center justify-center ${
                     active
                       ? m.id === 'off'
-                        ? 'bg-slate-700 text-slate-100'
-                        : 'bg-indigo-600/90 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-studio-hover text-studio-primary'
+                        : 'bg-accent-primary text-accent-ink'
+                      : 'text-studio-secondary hover:text-studio-primary'
                   }`}
                 >
                   {m.id === 'off' ? <EyeOff className="w-3 h-3" /> : m.label}
@@ -1555,12 +1557,12 @@ export const VideoPlayer: React.FC = () => {
           </div>
 
           {/* Playback Speed */}
-          <div className="flex items-center gap-1 bg-obsidian-hover px-1.5 py-0.5 rounded border border-obsidian-border">
-            <FastForward className="w-3 h-3 text-slate-500" />
+          <div className="hidden sm:flex items-center gap-1 bg-studio-elevated px-1.5 py-0.5 rounded-control border border-studio-border">
+            <FastForward className="w-3 h-3 text-studio-muted" />
             <select
               value={playbackRate}
               onChange={(e) => changeRate(parseFloat(e.target.value))}
-              className="bg-transparent text-[11px] font-mono text-slate-300 outline-none cursor-pointer"
+              className="bg-transparent text-[11px] font-mono text-studio-primary outline-none cursor-pointer tabular-nums"
             >
               <option value="0.5">0.5x</option>
               <option value="0.75">0.75x</option>
@@ -1575,10 +1577,10 @@ export const VideoPlayer: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsFontBrowserOpen(true)}
-            className="flex items-center gap-1 bg-obsidian-hover hover:bg-slate-700/70 px-2 py-0.5 rounded border border-obsidian-border text-[10px] text-slate-200 transition-colors max-w-[140px]"
+            className="hidden sm:flex items-center gap-1 bg-studio-elevated hover:bg-studio-hover px-2 py-0.5 rounded-control border border-studio-border text-[10px] text-studio-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary transition-colors max-w-[140px]"
             title={t('playerChangeFontTitle', { font: getArabicFontLabel(arabicFont) })}
           >
-            <Type className="w-3 h-3 text-amber-400 shrink-0" />
+            <Type className="w-3 h-3 text-status-warning shrink-0" />
             <span className="truncate">
               {isSourceDefaultFont(arabicFont) ? t('playerSourceFontShort') : getArabicFontLabel(arabicFont).split(' (')[0]}
             </span>
@@ -1589,42 +1591,47 @@ export const VideoPlayer: React.FC = () => {
             type="button"
             onClick={() => setIsSandboxOpen((v) => !v)}
             aria-pressed={isSandboxOpen}
-            className={`relative flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] transition-colors ${
+            className={`hidden sm:flex relative items-center gap-1 px-2 py-0.5 rounded-control border text-[10px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary transition-colors ${
               isSandboxOpen
-                ? 'bg-indigo-950/80 border-indigo-500/60 text-indigo-200'
-                : 'bg-obsidian-hover hover:bg-slate-700/70 border-obsidian-border text-slate-200'
+                ? 'bg-accent-soft border-accent-primary/40 text-accent-primary'
+                : 'bg-studio-elevated hover:bg-studio-hover border-studio-border text-studio-primary'
             }`}
             title={t('playerStyleTitle')}
           >
-            <SlidersHorizontal className="w-3 h-3 text-indigo-400 shrink-0" />
-            <span className="hidden sm:inline">{t('playerStyleLabel')}</span>
+            <SlidersHorizontal className="w-3 h-3 text-accent-primary shrink-0" />
+            <span className="hidden 2xl:inline">{t('playerStyleLabel')}</span>
             {isCustomized && (
               <span
-                className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0"
+                className="w-1.5 h-1.5 rounded-full bg-accent-primary shrink-0"
                 aria-label={t('playerCustomStyleAria')}
               />
             )}
           </button>
 
           {/* Subtitle Font Size Stepper (Export Scale) */}
-          <div className="flex items-center gap-0.5 bg-obsidian-hover px-1 py-0.5 rounded border border-obsidian-border text-[10px]">
+          <div className="hidden sm:flex items-center gap-0.5 bg-studio-elevated px-1 py-0.5 rounded-control border border-studio-border text-[10px]">
             <button
               type="button"
               onClick={() =>
                 updateSandboxStyle({ exportFontSize: Math.max(24, sandboxStyle.exportFontSize - 2) })
               }
-              className="px-1 text-slate-300 hover:text-white"
+              className="px-1 text-studio-secondary hover:text-studio-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary rounded-badge"
               title={t('playerFontSmallerTitle')}
             >
               A-
             </button>
-            <span className="font-mono text-slate-400 px-0.5">{sandboxStyle.exportFontSize}</span>
+            <span
+              dir="ltr"
+              className="font-mono text-studio-secondary px-0.5 tabular-nums ltr-isolated"
+            >
+              {sandboxStyle.exportFontSize}
+            </span>
             <button
               type="button"
               onClick={() =>
                 updateSandboxStyle({ exportFontSize: Math.min(96, sandboxStyle.exportFontSize + 2) })
               }
-              className="px-1 text-slate-300 hover:text-white"
+              className="px-1 text-studio-secondary hover:text-studio-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary rounded-badge"
               title={t('playerFontLargerTitle')}
             >
               A+
@@ -1634,9 +1641,11 @@ export const VideoPlayer: React.FC = () => {
           {/* Volume */}
           <div className="flex items-center gap-1">
             <button
+              type="button"
               onClick={toggleMute}
-              className="p-1.5 rounded-md hover:bg-obsidian-hover text-slate-400 hover:text-slate-200 transition-colors"
+              className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 p-1.5 rounded-control flex items-center justify-center hover:bg-studio-hover text-studio-secondary hover:text-studio-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary transition-colors"
               title={t('playerMuteTitle')}
+              aria-label={t('playerMuteTitle')}
             >
               {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
@@ -1660,16 +1669,17 @@ export const VideoPlayer: React.FC = () => {
                 }
               }}
               aria-label={t('playerVolumeAria')}
-              className="w-16 accent-brand-primary cursor-pointer"
+              className="hidden sm:block w-16 accent-accent-primary cursor-pointer"
             />
           </div>
 
           {/* Fullscreen */}
           <button
+            type="button"
             onClick={toggleFullscreen}
             title={t('playerFullscreenTitle')}
             aria-label={t('playerFullscreenTitle')}
-            className="p-1.5 rounded-md hover:bg-obsidian-hover text-slate-400 hover:text-slate-200 transition-colors"
+            className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 p-1.5 rounded-control flex items-center justify-center hover:bg-studio-hover text-studio-secondary hover:text-studio-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary transition-colors"
           >
             <Maximize2 className="w-4 h-4" />
           </button>

@@ -91,6 +91,7 @@ export interface GlossaryEntry {
   notes?: string | null;
   gender?: string | null;
   category?: string | null;
+  keep_original?: boolean;
 }
 
 export interface QAWarning {

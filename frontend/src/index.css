@@ -10,11 +10,49 @@
   font-display: swap;
 }
 
+:root {
+  /* Surfaces */
+  --bg-canvas: #0A0B0E;
+  --bg-canvas-rgb: 10 11 14;
+  --bg-surface: #111318;
+  --bg-surface-rgb: 17 19 24;
+  --bg-elevated: #181B22;
+  --bg-elevated-rgb: 24 27 34;
+  --bg-hover: #1F242D;
+  --bg-hover-rgb: 31 36 45;
+
+  /* Borders */
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.20);
+
+  /* Text */
+  --text-primary: #F3F4F6;
+  --text-primary-rgb: 243 244 246;
+  --text-secondary: #9CA3AF;
+  --text-secondary-rgb: 156 163 175;
+  --text-muted: #6B7280;
+  --text-muted-rgb: 107 114 128;
+
+  /* Brand & Semantic Accents */
+  --accent-primary: #38BDF8;
+  --accent-primary-rgb: 56 189 248;
+  --accent-hover: #0EA5E9;
+  --accent-hover-rgb: 14 165 233;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --status-success: #22C55E;
+  --status-success-rgb: 34 197 94;
+  --status-warning: #F59E0B;
+  --status-warning-rgb: 245 158 11;
+  --status-danger: #EF4444;
+  --status-danger-rgb: 239 68 68;
+}
+
 @layer base {
   body {
-    background-color: #080A0E;
-    color: #F1F5F9;
-    font-family: 'Cairo', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Noto Sans Arabic', system-ui, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'IBM Plex Sans Arabic', 'Cairo', 'Segoe UI', system-ui, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
@@ -23,45 +61,46 @@
   samp,
   pre,
   .font-mono {
-    font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    font-family: 'JetBrains Mono', 'Cascadia Code', monospace;
+    font-variant-numeric: tabular-nums;
   }
 
   *:focus-visible {
-    outline: 2px solid #F59E0B;
+    outline: 2px solid var(--accent-primary);
     outline-offset: 2px;
   }
 }
 
-/* Sleek cinema-desk dark scrollbars */
+/* Precision dark studio scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #080A0E;
+  background: var(--bg-canvas);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #232A38;
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #364156;
+  background: rgba(255, 255, 255, 0.24);
 }
 
 /* Arabic RTL typography & BiDi isolation */
 [dir="rtl"] {
-  font-family: 'Cairo', 'Segoe UI', 'Noto Sans Arabic', Tahoma, system-ui, sans-serif;
+  font-family: 'IBM Plex Sans Arabic', 'Cairo', 'Segoe UI', system-ui, sans-serif;
   letter-spacing: normal;
 }
 
 .arabic-text {
   direction: rtl;
-  text-align: right;
+  text-align: start;
   unicode-bidi: plaintext;
-  line-height: 1.65;
+  line-height: 1.6;
 }
 
 .ltr-isolated {

@@ -50,6 +50,20 @@ pub fn resolve_api_key(
     None
 }
 
+const MAX_TRANSIENT_ATTEMPTS: usize = 3;
+const MAX_RETRY_AFTER_SECS: u64 = 10;
+
+fn retry_backoff_delay(attempt: usize, retry_after_header: Option<&reqwest::header::HeaderValue>) -> Duration {
+    if let Some(secs) = retry_after_header
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+    {
+        return Duration::from_secs(secs.min(MAX_RETRY_AFTER_SECS));
+    }
+    let exp_secs = 1u64 << attempt.min(2); // 1s, 2s, 4s
+    Duration::from_secs(exp_secs)
+}
+
 fn build_cloud_client() -> AiResult<Client> {
     Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -99,8 +113,26 @@ impl CloudOpenAIAdapter {
         user_prompt: &str,
         temperature: f64,
     ) -> AiResult<LlmChatResult> {
-        self.chat_with_user_content(model, system_prompt, serde_json::json!(user_prompt), temperature)
+        self.chat_with_options(model, system_prompt, user_prompt, temperature, true)
             .await
+    }
+
+    pub async fn chat_with_options(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+        expect_json: bool,
+    ) -> AiResult<LlmChatResult> {
+        self.chat_with_user_content(
+            model,
+            system_prompt,
+            serde_json::json!(user_prompt),
+            temperature,
+            expect_json,
+        )
+        .await
     }
 
     pub async fn chat_with_images(
@@ -111,8 +143,30 @@ impl CloudOpenAIAdapter {
         temperature: f64,
         images_base64: &[String],
     ) -> AiResult<LlmChatResult> {
+        self.chat_with_images_with_options(
+            model,
+            system_prompt,
+            user_prompt,
+            temperature,
+            images_base64,
+            true,
+        )
+        .await
+    }
+
+    pub async fn chat_with_images_with_options(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+        images_base64: &[String],
+        expect_json: bool,
+    ) -> AiResult<LlmChatResult> {
         if images_base64.is_empty() {
-            return self.chat(model, system_prompt, user_prompt, temperature).await;
+            return self
+                .chat_with_options(model, system_prompt, user_prompt, temperature, expect_json)
+                .await;
         }
         let mut content_parts = Vec::with_capacity(1 + images_base64.len());
         content_parts.push(serde_json::json!({ "type": "text", "text": user_prompt }));
@@ -122,8 +176,14 @@ impl CloudOpenAIAdapter {
                 "image_url": { "url": format!("data:image/jpeg;base64,{b64}") }
             }));
         }
-        self.chat_with_user_content(model, system_prompt, serde_json::Value::Array(content_parts), temperature)
-            .await
+        self.chat_with_user_content(
+            model,
+            system_prompt,
+            serde_json::Value::Array(content_parts),
+            temperature,
+            expect_json,
+        )
+        .await
     }
 
     async fn chat_with_user_content(
@@ -132,41 +192,72 @@ impl CloudOpenAIAdapter {
         system_prompt: &str,
         user_content: serde_json::Value,
         temperature: f64,
+        expect_json: bool,
     ) -> AiResult<LlmChatResult> {
-        let sys_with_contract = format!(
-            "{system_prompt}\n\nOUTPUT CONTRACT: You MUST return a valid JSON object with a 'translations' key: {{\"translations\": [{{\"id\": 1, \"translation\": \"...\"}}]}}"
-        );
+        let sys_prompt = if expect_json {
+            format!(
+                "{system_prompt}\n\nOUTPUT CONTRACT: You MUST return a valid JSON object with a 'translations' key: {{\"translations\": [{{\"id\": 1, \"translation\": \"...\"}}]}}"
+            )
+        } else {
+            system_prompt.to_string()
+        };
         let url = format!("{}/chat/completions", self.base_url);
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "model": model,
             "messages": [
-                { "role": "system", "content": sys_with_contract },
+                { "role": "system", "content": sys_prompt },
                 { "role": "user", "content": user_content },
             ],
             "temperature": temperature,
-            "response_format": { "type": "json_object" },
         });
+        if expect_json {
+            body["response_format"] = serde_json::json!({ "type": "json_object" });
+        }
 
-        let resp = self
-            .client
-            .post(&url)
-            .bearer_auth(&self.api_key)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| AiError::ConnectionFailed(e.to_string()))?;
+        let mut last_err = None;
+        let mut resp_opt = None;
+        for attempt in 0..MAX_TRANSIENT_ATTEMPTS {
+            let resp = self
+                .client
+                .post(&url)
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| AiError::ConnectionFailed(e.to_string()))?;
 
-        let status = resp.status();
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(AiError::AuthRequired("Invalid API key".to_string()));
+            let status = resp.status();
+            if status.as_u16() == 401 || status.as_u16() == 403 {
+                return Err(AiError::AuthRequired("Invalid API key".to_string()));
+            }
+            if status.as_u16() == 429 || status.is_server_error() {
+                let delay = retry_backoff_delay(attempt, resp.headers().get(reqwest::header::RETRY_AFTER));
+                let err_text = resp.text().await.unwrap_or_default();
+                last_err = Some(if status.as_u16() == 429 {
+                    AiError::RateLimited("Cloud API rate limit exceeded".to_string())
+                } else {
+                    AiError::ProviderError(format!("HTTP {status}: {err_text}"))
+                });
+                if attempt + 1 < MAX_TRANSIENT_ATTEMPTS {
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                break;
+            }
+            if !status.is_success() {
+                let err_text = resp.text().await.unwrap_or_default();
+                return Err(AiError::ProviderError(format!("HTTP {status}: {err_text}")));
+            }
+            resp_opt = Some(resp);
+            break;
         }
-        if status.as_u16() == 429 {
-            return Err(AiError::RateLimited("Cloud API rate limit exceeded".to_string()));
-        }
-        if !status.is_success() {
-            let err_text = resp.text().await.unwrap_or_default();
-            return Err(AiError::ProviderError(format!("HTTP {status}: {err_text}")));
-        }
+        let resp = match resp_opt {
+            Some(r) => r,
+            None => {
+                return Err(last_err
+                    .unwrap_or_else(|| AiError::ProviderError("Request failed".to_string())));
+            }
+        };
 
         let val: serde_json::Value = resp
             .json()
@@ -320,27 +411,51 @@ impl ClaudeAdapter {
             ],
         });
 
-        let resp = self
-            .client
-            .post(&url)
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", "2023-06-01")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| AiError::ConnectionFailed(e.to_string()))?;
+        let mut last_err = None;
+        let mut resp_opt = None;
+        for attempt in 0..MAX_TRANSIENT_ATTEMPTS {
+            let resp = self
+                .client
+                .post(&url)
+                .header("x-api-key", &self.api_key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| AiError::ConnectionFailed(e.to_string()))?;
 
-        let status = resp.status();
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(AiError::AuthRequired("Invalid Anthropic API key".to_string()));
+            let status = resp.status();
+            if status.as_u16() == 401 || status.as_u16() == 403 {
+                return Err(AiError::AuthRequired("Invalid Anthropic API key".to_string()));
+            }
+            if status.as_u16() == 429 || status.is_server_error() {
+                let delay = retry_backoff_delay(attempt, resp.headers().get(reqwest::header::RETRY_AFTER));
+                let err_text = resp.text().await.unwrap_or_default();
+                last_err = Some(if status.as_u16() == 429 {
+                    AiError::RateLimited("Claude API rate limit exceeded".to_string())
+                } else {
+                    AiError::ProviderError(format!("HTTP {status}: {err_text}"))
+                });
+                if attempt + 1 < MAX_TRANSIENT_ATTEMPTS {
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                break;
+            }
+            if !status.is_success() {
+                let err_text = resp.text().await.unwrap_or_default();
+                return Err(AiError::ProviderError(format!("HTTP {status}: {err_text}")));
+            }
+            resp_opt = Some(resp);
+            break;
         }
-        if status.as_u16() == 429 {
-            return Err(AiError::RateLimited("Claude API rate limit exceeded".to_string()));
-        }
-        if !status.is_success() {
-            let err_text = resp.text().await.unwrap_or_default();
-            return Err(AiError::ProviderError(format!("HTTP {status}: {err_text}")));
-        }
+        let resp = match resp_opt {
+            Some(r) => r,
+            None => {
+                return Err(last_err
+                    .unwrap_or_else(|| AiError::ProviderError("Request failed".to_string())));
+            }
+        };
 
         let val: serde_json::Value = resp
             .json()
@@ -392,11 +507,24 @@ impl GeminiAdapter {
         user_prompt: &str,
         temperature: f64,
     ) -> AiResult<LlmChatResult> {
+        self.chat_with_options(model, system_prompt, user_prompt, temperature, true)
+            .await
+    }
+
+    pub async fn chat_with_options(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+        expect_json: bool,
+    ) -> AiResult<LlmChatResult> {
         self.chat_with_parts(
             model,
             system_prompt,
             vec![serde_json::json!({ "text": user_prompt })],
             temperature,
+            expect_json,
         )
         .await
     }
@@ -409,8 +537,30 @@ impl GeminiAdapter {
         temperature: f64,
         images_base64: &[String],
     ) -> AiResult<LlmChatResult> {
+        self.chat_with_images_with_options(
+            model,
+            system_prompt,
+            user_prompt,
+            temperature,
+            images_base64,
+            true,
+        )
+        .await
+    }
+
+    pub async fn chat_with_images_with_options(
+        &self,
+        model: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        temperature: f64,
+        images_base64: &[String],
+        expect_json: bool,
+    ) -> AiResult<LlmChatResult> {
         if images_base64.is_empty() {
-            return self.chat(model, system_prompt, user_prompt, temperature).await;
+            return self
+                .chat_with_options(model, system_prompt, user_prompt, temperature, expect_json)
+                .await;
         }
         let mut parts = Vec::with_capacity(1 + images_base64.len());
         parts.push(serde_json::json!({ "text": user_prompt }));
@@ -422,7 +572,7 @@ impl GeminiAdapter {
                 }
             }));
         }
-        self.chat_with_parts(model, system_prompt, parts, temperature)
+        self.chat_with_parts(model, system_prompt, parts, temperature, expect_json)
             .await
     }
 
@@ -432,11 +582,18 @@ impl GeminiAdapter {
         system_prompt: &str,
         parts: Vec<serde_json::Value>,
         temperature: f64,
+        expect_json: bool,
     ) -> AiResult<LlmChatResult> {
         let url = format!(
             "{}/models/{}:generateContent?key={}",
             self.base_url, model, self.api_key
         );
+        let mut generation_config = serde_json::json!({
+            "temperature": temperature,
+        });
+        if expect_json {
+            generation_config["responseMimeType"] = serde_json::json!("application/json");
+        }
         let body = serde_json::json!({
             "systemInstruction": {
                 "parts": [{ "text": system_prompt }]
@@ -451,31 +608,52 @@ impl GeminiAdapter {
                 { "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT", "threshold": "BLOCK_NONE" },
                 { "category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_NONE" }
             ],
-            "generationConfig": {
-                "temperature": temperature,
-                "responseMimeType": "application/json"
-            }
+            "generationConfig": generation_config
         });
 
-        let resp = self
-            .client
-            .post(&url)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| AiError::ConnectionFailed(e.to_string()))?;
+        let mut last_err = None;
+        let mut resp_opt = None;
+        for attempt in 0..MAX_TRANSIENT_ATTEMPTS {
+            let resp = self
+                .client
+                .post(&url)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| AiError::ConnectionFailed(e.to_string()))?;
 
-        let status = resp.status();
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(AiError::AuthRequired("Invalid Gemini API key".to_string()));
+            let status = resp.status();
+            if status.as_u16() == 401 || status.as_u16() == 403 {
+                return Err(AiError::AuthRequired("Invalid Gemini API key".to_string()));
+            }
+            if status.as_u16() == 429 || status.is_server_error() {
+                let delay = retry_backoff_delay(attempt, resp.headers().get(reqwest::header::RETRY_AFTER));
+                let err_text = resp.text().await.unwrap_or_default();
+                last_err = Some(if status.as_u16() == 429 {
+                    AiError::RateLimited("Gemini API rate limit (429)".to_string())
+                } else {
+                    AiError::ProviderError(format!("HTTP {status}: {err_text}"))
+                });
+                if attempt + 1 < MAX_TRANSIENT_ATTEMPTS {
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                break;
+            }
+            if !status.is_success() {
+                let err_text = resp.text().await.unwrap_or_default();
+                return Err(AiError::ProviderError(format!("HTTP {status}: {err_text}")));
+            }
+            resp_opt = Some(resp);
+            break;
         }
-        if status.as_u16() == 429 {
-            return Err(AiError::RateLimited("Gemini API rate limit (429)".to_string()));
-        }
-        if !status.is_success() {
-            let err_text = resp.text().await.unwrap_or_default();
-            return Err(AiError::ProviderError(format!("HTTP {status}: {err_text}")));
-        }
+        let resp = match resp_opt {
+            Some(r) => r,
+            None => {
+                return Err(last_err
+                    .unwrap_or_else(|| AiError::ProviderError("Request failed".to_string())));
+            }
+        };
 
         let val: serde_json::Value = resp
             .json()

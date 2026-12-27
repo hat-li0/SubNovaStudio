@@ -436,14 +436,49 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
             <label className="text-[11px] text-slate-400 mb-1 block">
               {isAr ? 'مفتاح API' : 'API Key'}
             </label>
-            <input
-              type="password"
-              dir="ltr"
-              value={config.api_key || ''}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder="sk-..."
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 font-mono text-[11px] outline-none"
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                type="password"
+                dir="ltr"
+                value={config.api_key || ''}
+                onChange={(e) => setApiKey(e.target.value)}
+                onBlur={async () => {
+                  const val = (config.api_key || '').trim();
+                  try {
+                    if (val) {
+                      await api.saveProviderKey(config.provider, val);
+                    } else {
+                      await api.deleteProviderKey(config.provider);
+                    }
+                    window.dispatchEvent(new CustomEvent('subnova-health-refresh'));
+                  } catch {}
+                }}
+                placeholder="sk-..."
+                className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 font-mono text-[11px] outline-none"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const val = (config.api_key || '').trim();
+                  try {
+                    if (val) {
+                      await api.saveProviderKey(config.provider, val);
+                      useToastStore.getState().addToast('success', t('selectorTokenSaved'));
+                    } else {
+                      await api.deleteProviderKey(config.provider);
+                    }
+                    window.dispatchEvent(new CustomEvent('subnova-health-refresh'));
+                    onRefreshModels();
+                  } catch (e: unknown) {
+                    const msg = e instanceof Error ? e.message : t('selectorTokenSaveFailed');
+                    useToastStore.getState().addToast('error', msg);
+                  }
+                }}
+                className="px-2.5 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium shrink-0 transition-colors"
+              >
+                {t('selectorSaveBtn')}
+              </button>
+            </div>
           </div>
           <div>
             <label className="text-[11px] text-slate-400 mb-1 flex items-center justify-between">
