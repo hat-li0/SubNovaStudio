@@ -118,6 +118,10 @@ interface SettingsState {
   setCustomInstruction: (instruction: string) => void;
   setSkipSongs: (skip: boolean) => void;
   setSkipSigns: (skip: boolean) => void;
+  setBidiRlmAnchor: (enabled: boolean) => void;
+  setUseTranslationCache: (enabled: boolean) => void;
+  setEnableVlmContext: (enabled: boolean) => void;
+  setVlmMaxCueChars: (maxChars: number) => void;
   setArabicFontName: (font: string) => void;
   setAvailableModels: (models: string[]) => void;
   setAvailableModelDetails: (details: ProviderModelInfo[]) => void;
@@ -137,6 +141,10 @@ interface ProviderProfile {
   temperature: number;
   context_prev_count: number;
   context_next_count: number;
+  smooth_pc_mode?: boolean;
+  gpu_yield_ms?: number;
+  local_num_batch?: number;
+  local_num_ctx?: number | null;
 }
 
 function getStoredProviderProfiles(): Record<string, ProviderProfile> {
@@ -324,6 +332,9 @@ const defaultConfig: TranslationConfig = {
   skip_songs: true,
   skip_signs: false,
   bidi_rlm_anchor: true,
+  use_translation_cache: true,
+  enable_vlm_context: false,
+  vlm_max_cue_chars: 32,
   arabic_font_name: DEFAULT_ARABIC_FONT,
 };
 
@@ -392,6 +403,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setProvider: (provider) => {
     const { config: cur, apiKeys, endpoints } = get();
     const profiles = getStoredProviderProfiles();
+    const isCurLocal = LOCAL_PROVIDERS.includes(cur.provider);
     profiles[cur.provider] = {
       model: cur.model,
       batch_size: cur.batch_size,
@@ -399,6 +411,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       temperature: cur.temperature,
       context_prev_count: cur.context_prev_count,
       context_next_count: cur.context_next_count,
+      ...(isCurLocal
+        ? {
+            smooth_pc_mode: cur.smooth_pc_mode,
+            gpu_yield_ms: cur.gpu_yield_ms,
+            local_num_batch: cur.local_num_batch,
+            local_num_ctx: cur.local_num_ctx,
+          }
+        : {}),
     };
     saveProviderProfiles(profiles);
     const savedProfile = profiles[provider];
@@ -471,13 +491,35 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const min_p = isLocal ? 0.05 : 0.0;
     const context_prev_count = 3;
     const context_next_count = 1;
-    const smooth_pc_mode = isLocal ? (cur.smooth_pc_mode ?? true) : false;
-    const gpu_yield_ms = isLocal ? (smooth_pc_mode ? Math.max(100, cur.gpu_yield_ms || 150) : 0) : 0;
-    const local_num_batch = isLocal ? (smooth_pc_mode ? 256 : 512) : undefined;
-    const local_num_ctx = isLocal ? (cur.local_num_ctx ?? null) : null;
+    const smooth_pc_mode = isLocal ? (savedProfile?.smooth_pc_mode ?? true) : false;
+    const gpu_yield_ms = isLocal ? (savedProfile?.gpu_yield_ms ?? (smooth_pc_mode ? 150 : 0)) : 0;
+    const local_num_batch = isLocal ? (savedProfile?.local_num_batch ?? (smooth_pc_mode ? 256 : 512)) : undefined;
+    const local_num_ctx = isLocal ? (savedProfile?.local_num_ctx ?? null) : null;
 
     const endpoint = resolveProviderEndpoint(provider, endpoints, defaultEndpoint);
     const activeKey = apiKeys[provider] || '';
+
+    const nextBatchSize = savedProfile?.batch_size ?? batchSize;
+    const nextConcurrency = savedProfile?.concurrency ?? (isLocal && smooth_pc_mode ? 1 : concurrency);
+    const nextTemperature = savedProfile?.temperature ?? temperature;
+    const nextContextPrev = savedProfile?.context_prev_count ?? context_prev_count;
+    const nextContextNext = savedProfile?.context_next_count ?? context_next_count;
+
+    let nextPreset = cur.translation_preset;
+    let nextBatchSizeExplicit = cur.batch_size_explicit;
+    if (nextPreset && nextPreset !== 'custom') {
+      const activeSpec = get().presets.find((p) => p.id === nextPreset);
+      if (
+        activeSpec &&
+        ((activeSpec.batch_size !== null && activeSpec.batch_size !== nextBatchSize) ||
+          (activeSpec.temperature !== null && activeSpec.temperature !== nextTemperature) ||
+          (activeSpec.prev_ctx !== null && activeSpec.prev_ctx !== nextContextPrev) ||
+          (activeSpec.next_ctx !== null && activeSpec.next_ctx !== nextContextNext))
+      ) {
+        nextPreset = 'custom';
+        nextBatchSizeExplicit = true;
+      }
+    }
 
     const updated: TranslationConfig = {
       ...cur,
@@ -485,11 +527,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       endpoint_url: endpoint,
       api_key: activeKey,
       model: savedProfile?.model ?? model,
-      batch_size: savedProfile?.batch_size ?? batchSize,
-      concurrency: savedProfile?.concurrency ?? (isLocal && smooth_pc_mode ? 1 : concurrency),
-      temperature: savedProfile?.temperature ?? temperature,
-      context_prev_count: savedProfile?.context_prev_count ?? context_prev_count,
-      context_next_count: savedProfile?.context_next_count ?? context_next_count,
+      batch_size: nextBatchSize,
+      concurrency: nextConcurrency,
+      temperature: nextTemperature,
+      context_prev_count: nextContextPrev,
+      context_next_count: nextContextNext,
+      translation_preset: nextPreset,
+      batch_size_explicit: nextBatchSizeExplicit,
       repeat_penalty,
       top_p,
       min_p,
@@ -779,6 +823,36 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   setSkipSigns: (skip_signs) => {
     const updated = { ...get().config, skip_signs };
+    saveConfigToStorage(updated);
+    set({ config: updated });
+  },
+
+  setBidiRlmAnchor: (bidi_rlm_anchor) => {
+    const updated = { ...get().config, bidi_rlm_anchor };
+    saveConfigToStorage(updated);
+    set({ config: updated });
+  },
+
+  setUseTranslationCache: (use_translation_cache) => {
+    const updated = { ...get().config, use_translation_cache };
+    saveConfigToStorage(updated);
+    set({ config: updated });
+  },
+
+  setEnableVlmContext: (enable_vlm_context) => {
+    const cur = get().config;
+    const updated = {
+      ...cur,
+      enable_vlm_context,
+      vlm_max_cue_chars: cur.vlm_max_cue_chars ?? 32,
+    };
+    saveConfigToStorage(updated);
+    set({ config: updated });
+  },
+
+  setVlmMaxCueChars: (maxChars) => {
+    const clamped = Number.isFinite(maxChars) ? Math.max(4, Math.min(120, Math.round(maxChars))) : 32;
+    const updated = { ...get().config, vlm_max_cue_chars: clamped };
     saveConfigToStorage(updated);
     set({ config: updated });
   },

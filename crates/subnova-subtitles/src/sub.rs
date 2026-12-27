@@ -95,17 +95,19 @@ pub fn serialize_sub(cues: &[SubtitleCue], opts: &SerializeOptions, include_fps_
                 }
             }
             ExportMode::Bilingual => {
-                let tr = if cue.translated_text.trim().is_empty() {
+                if cue.translated_text.trim().is_empty() {
                     cue.text.clone()
-                } else if opts.bidi_rlm_anchor {
-                    anchor_arabic_bidi(&cue.translated_text)
                 } else {
-                    cue.translated_text.clone()
-                };
-                if cue.text.trim().is_empty() {
-                    tr
-                } else {
-                    format!("{tr}|{}", cue.text)
+                    let tr = if opts.bidi_rlm_anchor {
+                        anchor_arabic_bidi(&cue.translated_text)
+                    } else {
+                        cue.translated_text.clone()
+                    };
+                    if cue.text.trim().is_empty() {
+                        tr
+                    } else {
+                        format!("{tr}|{}", cue.text)
+                    }
                 }
             }
         };
@@ -122,5 +124,37 @@ mod tests {
     #[test]
     fn static_regexes_compile() {
         assert!(sub_line_re().is_some());
+    }
+
+    #[test]
+    fn bilingual_export_does_not_duplicate_source_when_translation_empty() {
+        let cues = vec![
+            SubtitleCue {
+                id: 1,
+                start_ms: 1000,
+                end_ms: 2000,
+                text: "Hello world".to_string(),
+                translated_text: "   ".to_string(),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 2,
+                start_ms: 3000,
+                end_ms: 4000,
+                text: "Good morning".to_string(),
+                translated_text: "صباح الخير".to_string(),
+                ..Default::default()
+            },
+        ];
+        let opts = SerializeOptions {
+            mode: ExportMode::Bilingual,
+            bidi_rlm_anchor: false,
+            fps: 25.0,
+            ..Default::default()
+        };
+        let out = serialize_sub(&cues, &opts, false);
+        assert!(out.contains("{25}{50}Hello world\n"), "got: {out}");
+        assert!(!out.contains("Hello world|Hello world"), "got: {out}");
+        assert!(out.contains("{75}{100}صباح الخير|Good morning\n"), "got: {out}");
     }
 }

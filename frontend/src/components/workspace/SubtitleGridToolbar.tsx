@@ -66,7 +66,11 @@ export const SubtitleGridToolbar: React.FC<Props> = ({
 
   const handleReplaceAll = () => {
     if (!searchTerm.trim()) return;
-    applyRegexReplace(searchTerm, replaceTerm, 'translated_text', { useRegex, matchCase });
+    const result = applyRegexReplace(searchTerm, replaceTerm, 'translated_text', { useRegex, matchCase });
+    if (!result.ok) {
+      addToast('error', result.error);
+      return;
+    }
     addToast('success', t('toolbarReplaceDone'));
   };
 

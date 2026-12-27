@@ -20,8 +20,13 @@ pub fn linear_drift_sync(
     t2_orig: i64,
     t2_target: i64,
 ) {
+    let (t1_orig, t1_target, t2_orig, t2_target) = if t1_orig > t2_orig {
+        (t2_orig, t2_target, t1_orig, t1_target)
+    } else {
+        (t1_orig, t1_target, t2_orig, t2_target)
+    };
     let denom = t2_orig - t1_orig;
-    if denom <= 0 {
+    if denom == 0 {
         shift_time(cues, t1_target - t1_orig);
         return;
     }
@@ -349,5 +354,24 @@ mod tests {
         assert_eq!(apply_audio_sync_alignment(&mut cues, 500, -1.0, true), 0);
         assert_eq!(apply_audio_sync_alignment(&mut cues, 500, f64::NAN, true), 0);
         assert_eq!((cues[0].start_ms, cues[0].end_ms), (1000, 2000));
+    }
+
+    #[test]
+    fn linear_drift_sync_swaps_reversed_anchor_points() {
+        let mut forward = vec![
+            cue(1, 1000, 2000, 0, CueReviewStatus::Draft),
+            cue(2, 5000, 6000, 0, CueReviewStatus::Draft),
+            cue(3, 11_000, 12_000, 0, CueReviewStatus::Draft),
+        ];
+        let mut reversed = forward.clone();
+
+        linear_drift_sync(&mut forward, 1000, 2000, 11_000, 14_000);
+        linear_drift_sync(&mut reversed, 11_000, 14_000, 1000, 2000);
+
+        for (a, b) in forward.iter().zip(reversed.iter()) {
+            assert_eq!((a.start_ms, a.end_ms), (b.start_ms, b.end_ms));
+        }
+        assert_eq!(reversed[0].start_ms, 2000);
+        assert_eq!(reversed[2].start_ms, 14_000);
     }
 }

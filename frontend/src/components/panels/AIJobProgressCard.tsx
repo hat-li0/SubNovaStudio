@@ -23,14 +23,29 @@ export const AIJobProgressCard: React.FC<Props> = ({
   onFilterUntranslated,
 }) => {
   const t = useI18nStore((s) => s.t);
-  const translatedCount = activeJob.translated_cues ?? activeJob.completed_cues;
-  const skippedCount = activeJob.skipped_cues ?? 0;
-  const untranslatedCount = activeJob.untranslated_cues ?? activeJob.failed_cues ?? 0;
+  const toSafeCount = (v: unknown): number => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  };
+  const totalCues = toSafeCount(activeJob.total_cues);
+  const completedCount = toSafeCount(activeJob.completed_cues);
+  const translatedCount =
+    activeJob.translated_cues !== undefined && Number.isFinite(Number(activeJob.translated_cues))
+      ? toSafeCount(activeJob.translated_cues)
+      : completedCount;
+  const skippedCount = toSafeCount(activeJob.skipped_cues);
+  const rawUntranslated = toSafeCount(activeJob.untranslated_cues ?? activeJob.failed_cues);
+  const untranslatedCount =
+    activeJob.status === 'failed' && rawUntranslated === 0 && totalCues > translatedCount + skippedCount
+      ? Math.max(0, totalCues - translatedCount - skippedCount)
+      : rawUntranslated;
+  const currentBatch = toSafeCount(activeJob.current_batch);
+  const totalBatches = toSafeCount(activeJob.total_batches);
   const isPartialCompleted = activeJob.status === 'completed' && untranslatedCount > 0;
 
   const percent =
-    activeJob.total_cues > 0
-      ? Math.min(100, Math.max(0, Math.round(((translatedCount + skippedCount) / activeJob.total_cues) * 100)))
+    totalCues > 0
+      ? Math.min(100, Math.max(0, Math.round(((translatedCount + skippedCount) / totalCues) * 100)))
       : 0;
 
   const isRunningOrPaused = activeJob.status === 'running' || activeJob.status === 'paused';
@@ -97,7 +112,7 @@ export const AIJobProgressCard: React.FC<Props> = ({
       <div className="flex items-center justify-between text-[11px] text-studio-secondary gap-2">
         <span className="flex items-center gap-1">
           <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-studio-primary">
-            {translatedCount} / {activeJob.total_cues}
+            {translatedCount} / {totalCues}
           </span>
           <span>{t('jobCuesUnit')}</span>
           <span dir="ltr" className="font-mono tabular-nums ltr-isolated">({percent}%)</span>
@@ -106,7 +121,7 @@ export const AIJobProgressCard: React.FC<Props> = ({
           <span className="flex items-center gap-1">
             <span>{t('jobBatchLabel')}</span>
             <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-studio-primary">
-              {activeJob.current_batch} / {activeJob.total_batches}
+              {currentBatch} / {totalBatches}
             </span>
           </span>
         </div>

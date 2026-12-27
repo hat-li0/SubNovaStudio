@@ -199,7 +199,9 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
           </button>
           <button
             type="button"
-            onClick={() => setProvider('gemini')}
+            onClick={() => {
+              if (isLocal) setProvider('gemini');
+            }}
             className={`flex items-center justify-center gap-1.5 py-1.5 rounded text-xs font-medium transition-colors ${
               !isLocal ? 'bg-obsidian-hover text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
             }`}

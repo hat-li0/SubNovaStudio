@@ -1,4 +1,6 @@
-use crate::ass::{extract_header, normalize_text_newlines, parse_ass, serialize_ass};
+use crate::ass::{
+    extract_header, normalize_text_newlines, parse_ass, parse_ass_timestamp_ms, serialize_ass,
+};
 use crate::sbv::{parse_sbv, serialize_sbv};
 use crate::srt::{parse_srt, serialize_srt};
 use crate::sub::{parse_sub, serialize_sub};
@@ -92,6 +94,26 @@ pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
     decoded.trim_start_matches('\u{FEFF}').to_string()
 }
 
+fn is_ass_dialogue_line(line: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix("Dialogue:") else {
+        return false;
+    };
+    let mut parts = rest.splitn(10, ',');
+    let Some(_layer) = parts.next() else {
+        return false;
+    };
+    let Some(start) = parts.next() else {
+        return false;
+    };
+    let Some(end) = parts.next() else {
+        return false;
+    };
+    if parts.count() < 7 {
+        return false;
+    }
+    parse_ass_timestamp_ms(start).is_some() && parse_ass_timestamp_ms(end).is_some()
+}
+
 pub fn detect_format(filename: Option<&str>, content: &str) -> Option<SubtitleFormat> {
     let norm = normalize_text_newlines(content);
     let trimmed = norm.trim_start();
@@ -99,7 +121,6 @@ pub fn detect_format(filename: Option<&str>, content: &str) -> Option<SubtitleFo
     if trimmed.contains("[Script Info]")
         || trimmed.contains("[V4+ Styles]")
         || trimmed.contains("[Events]")
-        || trimmed.lines().any(|l| l.trim_start().starts_with("Dialogue:"))
     {
         return Some(SubtitleFormat::Ass);
     }
@@ -114,6 +135,9 @@ pub fn detect_format(filename: Option<&str>, content: &str) -> Option<SubtitleFo
     }
     if trimmed.contains("-->") {
         return Some(SubtitleFormat::Srt);
+    }
+    if trimmed.lines().any(is_ass_dialogue_line) {
+        return Some(SubtitleFormat::Ass);
     }
 
     filename
@@ -209,5 +233,15 @@ mod tests {
             be_bytes.extend_from_slice(&unit.to_be_bytes());
         }
         assert_eq!(decode_subtitle_bytes(&be_bytes), sample);
+    }
+
+    #[test]
+    fn detect_format_does_not_misclassify_srt_with_dialogue_literal_as_ass() {
+        let srt = "1\n00:00:01,000 --> 00:00:03,000\nDialogue: Hello world\n";
+        assert_eq!(detect_format(Some("sample.srt"), srt), Some(SubtitleFormat::Srt));
+        assert_eq!(detect_format(None, srt), Some(SubtitleFormat::Srt));
+
+        let bare_ass = "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello world\n";
+        assert_eq!(detect_format(None, bare_ass), Some(SubtitleFormat::Ass));
     }
 }

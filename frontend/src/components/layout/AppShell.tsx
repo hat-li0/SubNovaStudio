@@ -606,21 +606,31 @@ export const AppShell: React.FC = () => {
               useTaskStore.getState().applyWsTaskProgress(msg.data);
             } else if (msg.event === 'translation_progress') {
               if (activeProject && msg.data?.project_id && msg.data.project_id !== activeProject.id) return;
-              const remainingUntranslated = msg.data.untranslated_cues ?? msg.data.failed_cues ?? 0;
+              const prev = useProjectStore.getState().activeJob;
+              const sameJob = prev && prev.id === msg.data.job_id ? prev : null;
+              const totalCues = msg.data.total ?? sameJob?.total_cues ?? 0;
+              const completedCues = msg.data.completed ?? sameJob?.completed_cues ?? 0;
+              const translatedCues = msg.data.translated_cues ?? sameJob?.translated_cues ?? 0;
+              const skippedCues = msg.data.skipped_cues ?? sameJob?.skipped_cues ?? 0;
+              const remainingUntranslated =
+                msg.data.untranslated_cues ??
+                msg.data.failed_cues ??
+                sameJob?.untranslated_cues ??
+                (msg.data.status === 'failed' ? Math.max(0, totalCues - translatedCues - skippedCues) : 0);
               const hasFailed = remainingUntranslated > 0;
               setActiveJob({
                 id: msg.data.job_id,
                 project_id: msg.data.project_id,
                 status: msg.data.status,
-                total_cues: msg.data.total,
-                completed_cues: msg.data.completed,
-                failed_cues: msg.data.failed_cues ?? remainingUntranslated,
-                translated_cues: msg.data.translated_cues,
-                skipped_cues: msg.data.skipped_cues,
-                untranslated_cues: msg.data.untranslated_cues,
-                untranslated_cue_ids: msg.data.untranslated_cue_ids,
-                current_batch: msg.data.current_batch,
-                total_batches: msg.data.total_batches,
+                total_cues: totalCues,
+                completed_cues: completedCues,
+                failed_cues: msg.data.failed_cues ?? sameJob?.failed_cues ?? remainingUntranslated,
+                translated_cues: translatedCues,
+                skipped_cues: skippedCues,
+                untranslated_cues: msg.data.untranslated_cues ?? sameJob?.untranslated_cues ?? remainingUntranslated,
+                untranslated_cue_ids: msg.data.untranslated_cue_ids ?? sameJob?.untranslated_cue_ids,
+                current_batch: msg.data.current_batch ?? sameJob?.current_batch ?? 0,
+                total_batches: msg.data.total_batches ?? sameJob?.total_batches ?? 0,
                 error_message:
                   msg.data.status === 'failed' || (msg.data.status === 'completed' && hasFailed)
                     ? (msg.data.message || null)

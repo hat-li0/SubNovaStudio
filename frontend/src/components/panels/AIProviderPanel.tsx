@@ -47,6 +47,10 @@ export const AIProviderPanel: React.FC = () => {
   const setCustomInstruction = useSettingsStore((s) => s.setCustomInstruction);
   const setSkipSongs = useSettingsStore((s) => s.setSkipSongs);
   const setSkipSigns = useSettingsStore((s) => s.setSkipSigns);
+  const setBidiRlmAnchor = useSettingsStore((s) => s.setBidiRlmAnchor);
+  const setUseTranslationCache = useSettingsStore((s) => s.setUseTranslationCache);
+  const setEnableVlmContext = useSettingsStore((s) => s.setEnableVlmContext);
+  const setVlmMaxCueChars = useSettingsStore((s) => s.setVlmMaxCueChars);
   const setArabicFontName = useSettingsStore((s) => s.setArabicFontName);
   const linkedWork = useWorksStore((s) => s.linkedWork);
   const openStudio = useWorksStore((s) => s.openStudio);
@@ -136,6 +140,10 @@ export const AIProviderPanel: React.FC = () => {
   useEffect(() => {
     refreshModels(false);
   }, [config.provider, config.endpoint_url, config.api_key]);
+
+  useEffect(() => {
+    setEstimate(null);
+  }, [config.provider, config.model, selectedCueIds]);
 
   const handleEstimate = async () => {
     if (!currentProject) return;
@@ -357,7 +365,7 @@ export const AIProviderPanel: React.FC = () => {
           <input
             type="checkbox"
             checked={Boolean(config.bidi_rlm_anchor)}
-            onChange={(e) => useSettingsStore.setState((s) => ({ config: { ...s.config, bidi_rlm_anchor: e.target.checked } }))}
+            onChange={(e) => setBidiRlmAnchor(e.target.checked)}
             className="accent-accent-primary"
           />
           <span>{t('aiBidiRlm')}</span>
@@ -366,7 +374,7 @@ export const AIProviderPanel: React.FC = () => {
           <input
             type="checkbox"
             checked={config.use_translation_cache ?? true}
-            onChange={(e) => useSettingsStore.setState((s) => ({ config: { ...s.config, use_translation_cache: e.target.checked } }))}
+            onChange={(e) => setUseTranslationCache(e.target.checked)}
             className="accent-accent-primary"
           />
           <span>{t('aiUseTm')}</span>
@@ -428,15 +436,7 @@ export const AIProviderPanel: React.FC = () => {
             type="checkbox"
             disabled={isTranslating}
             checked={Boolean(config.enable_vlm_context)}
-            onChange={(e) =>
-              useSettingsStore.setState((s) => ({
-                config: {
-                  ...s.config,
-                  enable_vlm_context: e.target.checked,
-                  vlm_max_cue_chars: s.config.vlm_max_cue_chars ?? 32,
-                },
-              }))
-            }
+            onChange={(e) => setEnableVlmContext(e.target.checked)}
             className="rounded border-studio-border bg-studio-elevated accent-accent-primary cursor-pointer w-4 h-4 shrink-0 disabled:opacity-50"
           />
         </label>
@@ -461,10 +461,7 @@ export const AIProviderPanel: React.FC = () => {
             value={config.vlm_max_cue_chars ?? 32}
             onChange={(e) => {
               const parsed = parseInt(e.target.value, 10);
-              const clamped = Number.isFinite(parsed) ? Math.max(4, Math.min(120, parsed)) : 32;
-              useSettingsStore.setState((s) => ({
-                config: { ...s.config, vlm_max_cue_chars: clamped },
-              }));
+              setVlmMaxCueChars(Number.isFinite(parsed) ? parsed : 32);
             }}
             className="w-16 bg-studio-elevated border border-studio-border rounded-control px-1.5 py-1 text-center font-mono tabular-nums text-xs text-accent-primary outline-none focus:border-accent-primary ltr-isolated disabled:opacity-45"
           />
@@ -561,7 +558,7 @@ export const AIProviderPanel: React.FC = () => {
       </div>
 
       {/* Advanced Sampling Controls (Collapsible) */}
-      <div className="border border-studio-border rounded-panel overflow-hidden bg-studio-canvas">
+      <div className="shrink-0 border border-studio-border rounded-panel overflow-hidden bg-studio-canvas">
         <button
           type="button"
           onClick={() => setShowAdvanced(!showAdvanced)}

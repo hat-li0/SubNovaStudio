@@ -805,6 +805,77 @@ impl TranslationQueueManager {
         };
 
         let already_running = {
+            let jobs = self.jobs.read().await;
+            jobs.values().any(|j| {
+                j.project_id == project.id
+                    && matches!(j.status, JobStatus::Running | JobStatus::Paused)
+            })
+        };
+
+        if already_running {
+            return TranslationJob {
+                id: job_id,
+                project_id: project.id,
+                status: JobStatus::Failed,
+                total_cues: 0,
+                completed_cues: 0,
+                failed_cues: 0,
+                translated_cues: 0,
+                skipped_cues: 0,
+                untranslated_cues: 0,
+                untranslated_cue_ids: Vec::new(),
+                current_batch: 0,
+                total_batches: 0,
+                error_message: Some(DUPLICATE_JOB_ERROR.to_string()),
+            };
+        }
+
+        if !is_local_provider(&cfg.provider) {
+            let key = resolve_api_key(&cfg.provider, cfg.api_key.as_deref(), &self.vault);
+            if key.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                let message = format!("Missing API key for provider {:?}", cfg.provider);
+                let untranslated_cue_ids: Vec<i64> = target_cues.iter().map(|c| c.id).collect();
+                let failed_job = TranslationJob {
+                    id: job_id.clone(),
+                    project_id: project.id.clone(),
+                    status: JobStatus::Failed,
+                    total_cues,
+                    completed_cues: 0,
+                    failed_cues: total_cues,
+                    translated_cues: 0,
+                    skipped_cues: 0,
+                    untranslated_cues: total_cues,
+                    untranslated_cue_ids: untranslated_cue_ids.clone(),
+                    current_batch: 0,
+                    total_batches,
+                    error_message: Some(message.clone()),
+                };
+                self.jobs.write().await.insert(job_id.clone(), failed_job.clone());
+                self.record_finished_job(&job_id).await;
+                self.prune_finished_jobs(MAX_RETAINED_FINISHED_JOBS).await;
+                ws_broadcast(
+                    "translation_progress",
+                    serde_json::json!({
+                        "project_id": project.id,
+                        "job_id": job_id,
+                        "status": "failed",
+                        "message": message,
+                        "total": total_cues,
+                        "completed": 0,
+                        "failed_cues": total_cues,
+                        "translated_cues": 0,
+                        "skipped_cues": 0,
+                        "untranslated_cues": total_cues,
+                        "untranslated_cue_ids": untranslated_cue_ids,
+                        "current_batch": 0,
+                        "total_batches": total_batches,
+                    }),
+                );
+                return failed_job;
+            }
+        }
+
+        let job_inserted = {
             let mut jobs = self.jobs.write().await;
             let mut controls = self.controls.write().await;
             let has_active = jobs.values().any(|j| {
@@ -812,15 +883,15 @@ impl TranslationQueueManager {
                     && matches!(j.status, JobStatus::Running | JobStatus::Paused)
             });
             if has_active {
-                true
+                false
             } else {
                 jobs.insert(job_id.clone(), job.clone());
                 controls.insert(job_id.clone(), ctrl.clone());
-                false
+                true
             }
         };
 
-        if already_running {
+        if !job_inserted {
             return TranslationJob {
                 id: job_id,
                 project_id: project.id,
@@ -1853,8 +1924,12 @@ impl TranslationQueueManager {
                                     }
                                 }
                             }
-                            Err(AiError::ConnectionFailed(msg)) => {
-                                return Err(AiError::ConnectionFailed(msg));
+                            Err(
+                                err @ (AiError::ConnectionFailed(_)
+                                | AiError::AuthRequired(_)
+                                | AiError::InvalidEndpoint(_)),
+                            ) => {
+                                return Err(err);
                             }
                             Err(_) => {}
                         }
@@ -1925,8 +2000,13 @@ impl TranslationQueueManager {
             }
             Some(Err(err)) => {
                 self.release_claims(env, &leader_keys).await;
-                if let AiError::ConnectionFailed(msg) = err {
-                    return Err(msg);
+                match err {
+                    AiError::ConnectionFailed(msg)
+                    | AiError::AuthRequired(msg)
+                    | AiError::InvalidEndpoint(msg) => {
+                        return Err(msg);
+                    }
+                    _ => {}
                 }
                 let dup_count: usize = in_batch_duplicates.values().map(Vec::len).sum();
                 out.failed += to_translate.len() + dup_count;
@@ -1952,13 +2032,46 @@ impl TranslationQueueManager {
         message: &str,
         ws_broadcast: &WsBroadcastFn,
     ) {
-        if let Some(j) = self.jobs.write().await.get_mut(job_id) {
-            j.status = JobStatus::Failed;
-            j.error_message = Some(message.to_string());
-        }
+        let snapshot = {
+            let mut jobs = self.jobs.write().await;
+            if let Some(j) = jobs.get_mut(job_id) {
+                j.status = JobStatus::Failed;
+                j.error_message = Some(message.to_string());
+                if j.untranslated_cues == 0 && j.total_cues > 0 {
+                    j.untranslated_cues = j
+                        .total_cues
+                        .saturating_sub(j.translated_cues + j.skipped_cues);
+                }
+                j.failed_cues = j.failed_cues.max(j.untranslated_cues);
+                Some((
+                    j.completed_cues,
+                    j.total_cues,
+                    j.current_batch,
+                    j.total_batches,
+                    j.translated_cues,
+                    j.skipped_cues,
+                    j.failed_cues,
+                    j.untranslated_cues,
+                    j.untranslated_cue_ids.clone(),
+                ))
+            } else {
+                None
+            }
+        };
         self.controls.write().await.remove(job_id);
         self.record_finished_job(job_id).await;
         self.prune_finished_jobs(MAX_RETAINED_FINISHED_JOBS).await;
+        let (
+            completed,
+            total,
+            current_batch,
+            total_batches,
+            translated_cues,
+            skipped_cues,
+            failed_cues,
+            untranslated_cues,
+            untranslated_cue_ids,
+        ) = snapshot.unwrap_or_default();
         ws_broadcast(
             "translation_progress",
             serde_json::json!({
@@ -1966,6 +2079,15 @@ impl TranslationQueueManager {
                 "job_id": job_id,
                 "status": "failed",
                 "message": message,
+                "total": total,
+                "completed": completed,
+                "failed_cues": failed_cues,
+                "translated_cues": translated_cues,
+                "skipped_cues": skipped_cues,
+                "untranslated_cues": untranslated_cues,
+                "untranslated_cue_ids": untranslated_cue_ids,
+                "current_batch": current_batch,
+                "total_batches": total_batches,
             }),
         );
     }
@@ -1976,12 +2098,39 @@ impl TranslationQueueManager {
         project_id: &str,
         ws_broadcast: &WsBroadcastFn,
     ) {
-        if let Some(j) = self.jobs.write().await.get_mut(job_id) {
-            j.status = JobStatus::Cancelled;
-        }
+        let snapshot = {
+            let mut jobs = self.jobs.write().await;
+            if let Some(j) = jobs.get_mut(job_id) {
+                j.status = JobStatus::Cancelled;
+                Some((
+                    j.completed_cues,
+                    j.total_cues,
+                    j.current_batch,
+                    j.total_batches,
+                    j.translated_cues,
+                    j.skipped_cues,
+                    j.failed_cues,
+                    j.untranslated_cues,
+                    j.untranslated_cue_ids.clone(),
+                ))
+            } else {
+                None
+            }
+        };
         self.controls.write().await.remove(job_id);
         self.record_finished_job(job_id).await;
         self.prune_finished_jobs(MAX_RETAINED_FINISHED_JOBS).await;
+        let (
+            completed,
+            total,
+            current_batch,
+            total_batches,
+            translated_cues,
+            skipped_cues,
+            failed_cues,
+            untranslated_cues,
+            untranslated_cue_ids,
+        ) = snapshot.unwrap_or_default();
         ws_broadcast(
             "translation_progress",
             serde_json::json!({
@@ -1989,6 +2138,15 @@ impl TranslationQueueManager {
                 "job_id": job_id,
                 "status": "cancelled",
                 "message": "Translation cancelled",
+                "total": total,
+                "completed": completed,
+                "failed_cues": failed_cues,
+                "translated_cues": translated_cues,
+                "skipped_cues": skipped_cues,
+                "untranslated_cues": untranslated_cues,
+                "untranslated_cue_ids": untranslated_cue_ids,
+                "current_batch": current_batch,
+                "total_batches": total_batches,
             }),
         );
     }
@@ -2649,5 +2807,205 @@ mod parallel_wave_tests {
                 .count();
             assert!(hits <= 1, "{needle} translated {hits} times");
         }
+    }
+
+    fn make_test_mgr(dir: &TempDir) -> TranslationQueueManager {
+        let db = Database::open(&dir.path().join("test.sqlite3")).expect("open db");
+        let app_cfg = AppConfig::for_test(dir.path(), None);
+        let vault = SecretVault::new(dir.path().join("vault.json"));
+        let cache = SessionTranslationCache::new(db.clone());
+        TranslationQueueManager::new(db, app_cfg, vault, cache)
+    }
+
+    fn make_test_project(id: &str, cues: Vec<SubtitleCue>) -> Project {
+        Project {
+            id: id.to_string(),
+            name: id.to_string(),
+            work_id: None,
+            series_bible_id: None,
+            media_path: None,
+            media_filename: None,
+            media_duration_sec: None,
+            source_dir: None,
+            original_filename: None,
+            raw_ass_header: None,
+            source_lang: "English".to_string(),
+            target_lang: "Arabic".to_string(),
+            style_preset: "modern_standard_arabic".to_string(),
+            created_at: 1.0,
+            updated_at: 1.0,
+            cues,
+            glossary: vec![],
+            speaker_map: Default::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn start_job_fails_immediately_for_cloud_provider_without_api_key() {
+        let dir = TempDir::new().expect("tempdir");
+        let mgr = make_test_mgr(&dir);
+        let project = make_test_project("no-key-proj", vec![cue(1, "Hello"), cue(2, "World")]);
+        mgr.db.create_project(&project).expect("create project");
+
+        let cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "batch_size": 2,
+            "batch_size_explicit": true
+        }))
+        .expect("config");
+
+        let events = Arc::new(tokio::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let events_clone = events.clone();
+        let ws: WsBroadcastFn = Arc::new(move |_event: &str, payload: serde_json::Value| {
+            if let Ok(mut guard) = events_clone.try_lock() {
+                guard.push(payload);
+            }
+        });
+
+        let job = mgr.start_job(project, cfg, ws).await;
+        assert_eq!(job.status, JobStatus::Failed);
+        assert_eq!(job.total_cues, 2);
+        assert_eq!(job.failed_cues, 2);
+        assert_eq!(job.untranslated_cues, 2);
+        assert_eq!(job.total_batches, 1);
+        assert!(job.error_message.as_deref().unwrap_or("").contains("Missing API key"));
+        assert!(!mgr.controls.read().await.contains_key(&job.id));
+        assert!(mgr.jobs.read().await.contains_key(&job.id));
+
+        let ev = events.lock().await;
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0]["status"], "failed");
+        assert_eq!(ev[0]["total"], 2);
+        assert_eq!(ev[0]["completed"], 0);
+        assert_eq!(ev[0]["failed_cues"], 2);
+        assert_eq!(ev[0]["translated_cues"], 0);
+        assert_eq!(ev[0]["skipped_cues"], 0);
+        assert_eq!(ev[0]["untranslated_cues"], 2);
+        assert_eq!(ev[0]["current_batch"], 0);
+        assert_eq!(ev[0]["total_batches"], 1);
+    }
+
+    #[tokio::test]
+    async fn process_batch_propagates_auth_and_invalid_endpoint_as_fatal_job_errors() {
+        for (provider, endpoint, expected_sub) in [
+            ("openai", "http://169.254.169.254/latest", "blocked"),
+            ("lmstudio", "http://127.0.0.1:1/v1", "401"),
+        ] {
+            let dir = TempDir::new().expect("tempdir");
+            let mgr = make_test_mgr(&dir);
+            let server = MockServer::start().await;
+            let ep = if provider == "lmstudio" {
+                Mock::given(method("POST"))
+                    .and(path("/v1/chat/completions"))
+                    .respond_with(ResponseTemplate::new(401).set_body_string("unauthorized"))
+                    .mount(&server)
+                    .await;
+                format!("{}/v1", server.uri())
+            } else {
+                endpoint.to_string()
+            };
+
+            let project = make_test_project(&format!("fatal-{provider}"), vec![cue(1, "Hi")]);
+            mgr.db.create_project(&project).expect("create project");
+
+            let cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+                "provider": provider,
+                "endpoint_url": ep,
+                "api_key": "dummy-key",
+                "model": "test-model",
+                "batch_size": 1,
+                "batch_size_explicit": true,
+                "translation_preset": "custom",
+                "use_translation_cache": false
+            }))
+            .expect("config");
+
+            let events = Arc::new(tokio::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+            let events_clone = events.clone();
+            let ws: WsBroadcastFn = Arc::new(move |_event: &str, payload: serde_json::Value| {
+                if let Ok(mut guard) = events_clone.try_lock() {
+                    guard.push(payload);
+                }
+            });
+
+            let job = mgr.start_job(project, cfg, ws).await;
+            let finished = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while mgr.is_session_running(&format!("fatal-{provider}")).await {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await;
+            assert!(finished.is_ok(), "job did not finish for {provider}");
+
+            let saved = mgr
+                .jobs
+                .read()
+                .await
+                .get(&job.id)
+                .cloned()
+                .expect("job recorded");
+            assert_eq!(saved.status, JobStatus::Failed, "expected failed for {provider}");
+            assert!(
+                saved
+                    .error_message
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .contains(&expected_sub.to_ascii_lowercase()),
+                "unexpected error for {provider}: {:?}",
+                saved.error_message
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn fail_job_emits_all_progress_fields() {
+        let dir = TempDir::new().expect("tempdir");
+        let mgr = make_test_mgr(&dir);
+        let job_id = "fail-payload-job";
+        mgr.jobs.write().await.insert(
+            job_id.to_string(),
+            TranslationJob {
+                id: job_id.to_string(),
+                project_id: "proj-1".to_string(),
+                status: JobStatus::Running,
+                total_cues: 10,
+                completed_cues: 4,
+                failed_cues: 0,
+                translated_cues: 3,
+                skipped_cues: 1,
+                untranslated_cues: 0,
+                untranslated_cue_ids: vec![5, 6],
+                current_batch: 2,
+                total_batches: 5,
+                error_message: None,
+            },
+        );
+
+        let events = Arc::new(tokio::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let events_clone = events.clone();
+        let ws: WsBroadcastFn = Arc::new(move |_event: &str, payload: serde_json::Value| {
+            if let Ok(mut guard) = events_clone.try_lock() {
+                guard.push(payload);
+            }
+        });
+
+        mgr.fail_job(job_id, "proj-1", "boom", &ws).await;
+
+        let ev = events.lock().await;
+        assert_eq!(ev.len(), 1);
+        let p = &ev[0];
+        assert_eq!(p["status"], "failed");
+        assert_eq!(p["message"], "boom");
+        assert_eq!(p["total"], 10);
+        assert_eq!(p["completed"], 4);
+        assert_eq!(p["translated_cues"], 3);
+        assert_eq!(p["skipped_cues"], 1);
+        assert_eq!(p["untranslated_cues"], 6);
+        assert_eq!(p["failed_cues"], 6);
+        assert_eq!(p["untranslated_cue_ids"], serde_json::json!([5, 6]));
+        assert_eq!(p["current_batch"], 2);
+        assert_eq!(p["total_batches"], 5);
     }
 }

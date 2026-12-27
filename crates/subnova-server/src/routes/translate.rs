@@ -5,15 +5,15 @@ use axum::http::{header, HeaderMap};
 use axum::Json;
 use serde::Deserialize;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use subnova_ai::cloud::{resolve_api_key, CloudOpenAIAdapter};
 use subnova_ai::local::LocalAIAdapter;
 use subnova_ai::prompt_builder::is_local_provider;
 use subnova_ai::{AiError, ModelListResult};
 use subnova_core::{
     all_translation_presets, load_translation_settings, save_translation_settings,
-    ConnectionDiagnosticCode, ConnectionTestResult, ProviderId, TranslationConfig, TranslationJob,
-    TranslationPresetSetting, BATCH_SIZE_MAX, BATCH_SIZE_MIN,
+    validate_endpoint_url, ConnectionDiagnosticCode, ConnectionTestResult, ProviderId,
+    TranslationConfig, TranslationJob, TranslationPresetSetting, BATCH_SIZE_MAX, BATCH_SIZE_MIN,
 };
 
 #[derive(Debug, Deserialize)]
@@ -259,30 +259,178 @@ async fn fetch_models_internal(
     }
 
     if provider == ProviderId::Claude {
-        return Ok(ModelListResult {
-            provider: "claude".to_string(),
-            models: vec![
+        let Some(api_key) = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) else {
+            return Ok(ModelListResult {
+                provider: "claude".to_string(),
+                models: Vec::new(),
+                model_details: Vec::new(),
+                error: Some("Missing API key for claude".to_string()),
+                auth_required: Some(true),
+            });
+        };
+        let raw_base = endpoint_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("https://api.anthropic.com/v1");
+        validate_endpoint_url(raw_base).map_err(|e| ApiError::bad_request(e.to_string()))?;
+        let base_url = raw_base.trim_end_matches('/');
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let url = format!("{base_url}/models");
+        let resp = match client
+            .get(&url)
+            .header("x-api-key", &api_key)
+            .header("anthropic-version", "2023-06-01")
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                return Ok(ModelListResult {
+                    provider: "claude".to_string(),
+                    models: Vec::new(),
+                    model_details: Vec::new(),
+                    error: Some(e.to_string()),
+                    auth_required: Some(false),
+                });
+            }
+        };
+        let status = resp.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Ok(ModelListResult {
+                provider: "claude".to_string(),
+                models: Vec::new(),
+                model_details: Vec::new(),
+                error: Some(format!("HTTP {status}: Invalid API key or unauthorized")),
+                auth_required: Some(true),
+            });
+        }
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            let detail = if body.trim().is_empty() {
+                format!("HTTP {status}")
+            } else {
+                format!("HTTP {status}: {}", body.trim())
+            };
+            return Ok(ModelListResult {
+                provider: "claude".to_string(),
+                models: Vec::new(),
+                model_details: Vec::new(),
+                error: Some(detail),
+                auth_required: Some(false),
+            });
+        }
+        let body: serde_json::Value = resp.json().await.unwrap_or_default();
+        let mut models: Vec<String> = body
+            .get("data")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| item.get("id").and_then(|v| v.as_str()))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if models.is_empty() {
+            models = vec![
                 "claude-sonnet-4-20250514".to_string(),
                 "claude-3-5-sonnet-20241022".to_string(),
                 "claude-3-5-haiku-20241022".to_string(),
-            ],
+            ];
+        }
+        return Ok(ModelListResult {
+            provider: "claude".to_string(),
+            models,
             model_details: Vec::new(),
             error: None,
-            auth_required: None,
+            auth_required: Some(false),
         });
     }
 
     if provider == ProviderId::Gemini {
-        return Ok(ModelListResult {
-            provider: "gemini".to_string(),
-            models: vec![
+        let Some(api_key) = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) else {
+            return Ok(ModelListResult {
+                provider: "gemini".to_string(),
+                models: Vec::new(),
+                model_details: Vec::new(),
+                error: Some("Missing API key for gemini".to_string()),
+                auth_required: Some(true),
+            });
+        };
+        let raw_base = endpoint_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("https://generativelanguage.googleapis.com/v1beta");
+        validate_endpoint_url(raw_base).map_err(|e| ApiError::bad_request(e.to_string()))?;
+        let base_url = raw_base.trim_end_matches('/');
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let url = format!("{base_url}/models");
+        let resp = match client.get(&url).query(&[("key", api_key.as_str())]).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                return Ok(ModelListResult {
+                    provider: "gemini".to_string(),
+                    models: Vec::new(),
+                    model_details: Vec::new(),
+                    error: Some(e.to_string()),
+                    auth_required: Some(false),
+                });
+            }
+        };
+        let status = resp.status();
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Ok(ModelListResult {
+                provider: "gemini".to_string(),
+                models: Vec::new(),
+                model_details: Vec::new(),
+                error: Some(format!("HTTP {status}: Invalid API key or unauthorized")),
+                auth_required: Some(true),
+            });
+        }
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            let detail = if body.trim().is_empty() {
+                format!("HTTP {status}")
+            } else {
+                format!("HTTP {status}: {}", body.trim())
+            };
+            return Ok(ModelListResult {
+                provider: "gemini".to_string(),
+                models: Vec::new(),
+                model_details: Vec::new(),
+                error: Some(detail),
+                auth_required: Some(false),
+            });
+        }
+        let body: serde_json::Value = resp.json().await.unwrap_or_default();
+        let mut models: Vec<String> = body
+            .get("models")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| item.get("name").and_then(|v| v.as_str()))
+                    .map(|name| name.strip_prefix("models/").unwrap_or(name).to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if models.is_empty() {
+            models = vec![
                 "gemini-2.5-flash".to_string(),
                 "gemini-2.5-pro".to_string(),
                 "gemini-2.0-flash".to_string(),
-            ],
+            ];
+        }
+        return Ok(ModelListResult {
+            provider: "gemini".to_string(),
+            models,
             model_details: Vec::new(),
             error: None,
-            auth_required: None,
+            auth_required: Some(false),
         });
     }
 
@@ -587,5 +735,168 @@ mod tests {
 
         let (code, _, _) = classify_connection_error("openai", Some("unexpected boom"), false);
         assert_eq!(code, ConnectionDiagnosticCode::UnknownError);
+    }
+
+    fn test_state(dir: &tempfile::TempDir) -> AppState {
+        let config = subnova_core::AppConfig::for_test(dir.path(), None);
+        let db = subnova_db::Database::open(&dir.path().join("translate_test.sqlite3"))
+            .expect("open db");
+        AppState::new(config, db, None, false)
+    }
+
+    #[tokio::test]
+    async fn claude_and_gemini_require_api_key() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let state = test_state(&dir);
+
+        for provider in ["claude", "gemini"] {
+            let res = fetch_models_internal(&state, provider, None, None)
+                .await
+                .expect("ok");
+            assert!(res.models.is_empty());
+            assert_eq!(res.auth_required, Some(true));
+            assert!(res.error.as_deref().unwrap_or("").contains("Missing API key"));
+            let (code, _, _) = classify_connection_error(provider, res.error.as_deref(), true);
+            assert_eq!(code, ConnectionDiagnosticCode::InvalidApiKey);
+        }
+    }
+
+    #[tokio::test]
+    async fn claude_models_probe_handles_200_401_and_500() {
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let state = test_state(&dir);
+
+        // 200 OK
+        let ok_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .and(header("x-api-key", "sk-test"))
+            .and(header("anthropic-version", "2023-06-01"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [{ "id": "claude-custom-model" }]
+            })))
+            .mount(&ok_server)
+            .await;
+        let ok_res = fetch_models_internal(
+            &state,
+            "claude",
+            Some(&format!("{}/v1", ok_server.uri())),
+            Some("sk-test".to_string()),
+        )
+        .await
+        .expect("ok");
+        assert!(ok_res.error.is_none());
+        assert_eq!(ok_res.models, vec!["claude-custom-model"]);
+
+        // 401 Invalid key
+        let auth_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(401).set_body_string("unauthorized"))
+            .mount(&auth_server)
+            .await;
+        let auth_res = fetch_models_internal(
+            &state,
+            "claude",
+            Some(&format!("{}/v1", auth_server.uri())),
+            Some("bad-key".to_string()),
+        )
+        .await
+        .expect("ok");
+        assert!(auth_res.models.is_empty());
+        assert_eq!(auth_res.auth_required, Some(true));
+        let (code, _, _) = classify_connection_error("claude", auth_res.error.as_deref(), true);
+        assert_eq!(code, ConnectionDiagnosticCode::InvalidApiKey);
+
+        // 500 Proxy/upstream failure
+        let err_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("bad gateway"))
+            .mount(&err_server)
+            .await;
+        let err_res = fetch_models_internal(
+            &state,
+            "claude",
+            Some(&format!("{}/v1", err_server.uri())),
+            Some("sk-test".to_string()),
+        )
+        .await
+        .expect("ok");
+        assert!(err_res.models.is_empty());
+        assert_eq!(err_res.auth_required, Some(false));
+        assert!(err_res.error.as_deref().unwrap_or("").contains("500"));
+    }
+
+    #[tokio::test]
+    async fn gemini_models_probe_handles_200_403_and_500() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let state = test_state(&dir);
+
+        // 200 OK
+        let ok_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1beta/models"))
+            .and(query_param("key", "gk-test"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "models": [{ "name": "models/gemini-2.5-flash" }, { "name": "gemini-custom" }]
+            })))
+            .mount(&ok_server)
+            .await;
+        let ok_res = fetch_models_internal(
+            &state,
+            "gemini",
+            Some(&format!("{}/v1beta", ok_server.uri())),
+            Some("gk-test".to_string()),
+        )
+        .await
+        .expect("ok");
+        assert!(ok_res.error.is_none());
+        assert_eq!(ok_res.models, vec!["gemini-2.5-flash", "gemini-custom"]);
+
+        // 403 Invalid key
+        let auth_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1beta/models"))
+            .respond_with(ResponseTemplate::new(403).set_body_string("forbidden"))
+            .mount(&auth_server)
+            .await;
+        let auth_res = fetch_models_internal(
+            &state,
+            "gemini",
+            Some(&format!("{}/v1beta", auth_server.uri())),
+            Some("bad-key".to_string()),
+        )
+        .await
+        .expect("ok");
+        assert!(auth_res.models.is_empty());
+        assert_eq!(auth_res.auth_required, Some(true));
+        let (code, _, _) = classify_connection_error("gemini", auth_res.error.as_deref(), true);
+        assert_eq!(code, ConnectionDiagnosticCode::InvalidApiKey);
+
+        // 500 Proxy/upstream failure
+        let err_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1beta/models"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("server error"))
+            .mount(&err_server)
+            .await;
+        let err_res = fetch_models_internal(
+            &state,
+            "gemini",
+            Some(&format!("{}/v1beta", err_server.uri())),
+            Some("gk-test".to_string()),
+        )
+        .await
+        .expect("ok");
+        assert!(err_res.models.is_empty());
+        assert_eq!(err_res.auth_required, Some(false));
+        assert!(err_res.error.as_deref().unwrap_or("").contains("500"));
     }
 }

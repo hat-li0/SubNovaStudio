@@ -538,6 +538,7 @@ pub fn serialize_ass(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
         opts.remap_latin_fonts && opts.mode != ExportMode::Source && !use_source_default;
     let should_fix_arabic = opts.mode != ExportMode::Source;
 
+    let mut used_default_header = false;
     let mut header = match (&opts.raw_ass_header, opts.preserve_source_style) {
         (Some(raw), true) => {
             let (raw_header_body, _, _) = split_preserved_header_parts(raw);
@@ -549,10 +550,14 @@ pub fn serialize_ass(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
                     raw.trim_end().to_string()
                 }
             } else {
+                used_default_header = true;
                 default_ass_header(&opts.font_name, opts.font_size, is_bilingual)
             }
         }
-        _ => default_ass_header(&opts.font_name, opts.font_size, is_bilingual),
+        _ => {
+            used_default_header = true;
+            default_ass_header(&opts.font_name, opts.font_size, is_bilingual)
+        }
     };
     if should_remap_fonts {
         let mut arabic_styles: HashSet<String> = HashSet::new();
@@ -588,8 +593,17 @@ pub fn serialize_ass(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
     for cue in sorted {
         let start = format_ass_timestamp(cue.start_ms);
         let end = format_ass_timestamp(cue.end_ms.max(cue.start_ms));
-        let style = cue.style.as_deref().unwrap_or("Default");
+        let style = if used_default_header {
+            "Default"
+        } else {
+            cue.style.as_deref().unwrap_or("Default")
+        };
         let speaker = cue.speaker.as_deref().unwrap_or("");
+        let effect = if cue.effect.starts_with("vtt:") {
+            ""
+        } else {
+            cue.effect.as_str()
+        };
 
         let format_line = |raw: &str, attach_tags: bool, bidi: bool, remap_fonts: bool, fix_orthography: bool| -> String {
             let mut text = raw.to_string();
@@ -615,7 +629,7 @@ pub fn serialize_ass(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
                 let text = format_line(&cue.text, false, false, false, false);
                 out.push_str(&format!(
                     "Dialogue: {},{},{},{},{},{},{},{},{},{}\n",
-                    cue.layer, start, end, style, speaker, cue.margin_l, cue.margin_r, cue.margin_v, cue.effect, text
+                    cue.layer, start, end, style, speaker, cue.margin_l, cue.margin_r, cue.margin_v, effect, text
                 ));
             }
             ExportMode::Translated => {
@@ -627,26 +641,35 @@ pub fn serialize_ass(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
                 let text = format_line(chosen, true, opts.bidi_rlm_anchor, should_remap_fonts, should_fix_arabic);
                 out.push_str(&format!(
                     "Dialogue: {},{},{},{},{},{},{},{},{},{}\n",
-                    cue.layer, start, end, style, speaker, cue.margin_l, cue.margin_r, cue.margin_v, cue.effect, text
+                    cue.layer, start, end, style, speaker, cue.margin_l, cue.margin_r, cue.margin_v, effect, text
                 ));
             }
             ExportMode::Bilingual => {
-                let primary = if cue.translated_text.trim().is_empty() {
-                    &cue.text
-                } else {
-                    &cue.translated_text
-                };
-                let tr_text = format_line(primary, true, opts.bidi_rlm_anchor, should_remap_fonts, should_fix_arabic);
-                out.push_str(&format!(
-                    "Dialogue: {},{},{},{},{},{},{},{},{},{}\n",
-                    cue.layer, start, end, style, speaker, cue.margin_l, cue.margin_r, cue.margin_v, cue.effect, tr_text
-                ));
-                if !cue.text.trim().is_empty() {
+                if cue.translated_text.trim().is_empty() {
                     let src_text = format_line(&cue.text, false, false, false, false);
                     out.push_str(&format!(
-                        "Dialogue: {},{},{},SubNova_Source,{},{},{},{},{},{}\n",
-                        cue.layer, start, end, speaker, cue.margin_l, cue.margin_r, cue.margin_v, cue.effect, src_text
+                        "Dialogue: {},{},{},{},{},{},{},{},{},{}\n",
+                        cue.layer, start, end, style, speaker, cue.margin_l, cue.margin_r, cue.margin_v, effect, src_text
                     ));
+                } else {
+                    let tr_text = format_line(
+                        &cue.translated_text,
+                        true,
+                        opts.bidi_rlm_anchor,
+                        should_remap_fonts,
+                        should_fix_arabic,
+                    );
+                    out.push_str(&format!(
+                        "Dialogue: {},{},{},{},{},{},{},{},{},{}\n",
+                        cue.layer, start, end, style, speaker, cue.margin_l, cue.margin_r, cue.margin_v, effect, tr_text
+                    ));
+                    if !cue.text.trim().is_empty() {
+                        let src_text = format_line(&cue.text, false, false, false, false);
+                        out.push_str(&format!(
+                            "Dialogue: {},{},{},SubNova_Source,{},{},{},{},{},{}\n",
+                            cue.layer, start, end, speaker, cue.margin_l, cue.margin_r, cue.margin_v, effect, src_text
+                        ));
+                    }
                 }
             }
         }
@@ -731,5 +754,83 @@ mod tests {
             ass[styles_pos..events_pos].contains("Style: Default,"),
             "expected default style before [Events], got:\n{ass}"
         );
+    }
+
+    #[test]
+    fn serialize_ass_uses_default_style_when_header_falls_back_or_not_preserved() {
+        let cue = SubtitleCue {
+            id: 1,
+            start_ms: 0,
+            end_ms: 1000,
+            text: "Hello".to_string(),
+            translated_text: "مرحبا".to_string(),
+            style: Some("Fancy".to_string()),
+            ..Default::default()
+        };
+        let opts = SerializeOptions {
+            mode: ExportMode::Translated,
+            preserve_source_style: false,
+            bidi_rlm_anchor: false,
+            ..Default::default()
+        };
+        let ass = serialize_ass(&[cue], &opts);
+        let dialogue = ass
+            .lines()
+            .find(|l| l.starts_with("Dialogue:"))
+            .expect("expected dialogue line");
+        assert!(
+            dialogue.contains(",Default,"),
+            "expected Default style in dialogue line: {dialogue}"
+        );
+        assert!(
+            !dialogue.contains(",Fancy,"),
+            "did not expect undefined Fancy style: {dialogue}"
+        );
+    }
+
+    #[test]
+    fn serialize_ass_bilingual_does_not_duplicate_untranslated_source() {
+        let cue = SubtitleCue {
+            id: 1,
+            start_ms: 0,
+            end_ms: 1000,
+            text: "Hello world".to_string(),
+            translated_text: String::new(),
+            style: Some("Default".to_string()),
+            ..Default::default()
+        };
+        let opts = SerializeOptions {
+            mode: ExportMode::Bilingual,
+            bidi_rlm_anchor: false,
+            ..Default::default()
+        };
+        let ass = serialize_ass(&[cue], &opts);
+        let dialogues: Vec<&str> = ass.lines().filter(|l| l.starts_with("Dialogue:")).collect();
+        assert_eq!(dialogues.len(), 1, "expected 1 dialogue line, got {dialogues:?}");
+        assert!(dialogues[0].ends_with(",Hello world"));
+        assert!(!dialogues[0].contains("SubNova_Source"));
+    }
+
+    #[test]
+    fn serialize_ass_strips_internal_vtt_metadata_from_effect() {
+        let cue = SubtitleCue {
+            id: 1,
+            start_ms: 0,
+            end_ms: 1000,
+            text: "Hello".to_string(),
+            effect: "vtt:id=NOTEBOOK\x1fsettings=line:10%".to_string(),
+            ..Default::default()
+        };
+        let opts = SerializeOptions {
+            mode: ExportMode::Source,
+            ..Default::default()
+        };
+        let ass = serialize_ass(&[cue], &opts);
+        let dialogue = ass
+            .lines()
+            .find(|l| l.starts_with("Dialogue:"))
+            .expect("expected dialogue line");
+        assert!(!dialogue.contains("vtt:"), "VTT metadata leaked: {dialogue}");
+        assert!(dialogue.ends_with(",0,0,0,,Hello"), "unexpected dialogue: {dialogue}");
     }
 }

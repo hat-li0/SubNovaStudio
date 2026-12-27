@@ -34,7 +34,14 @@ export const ProjectsHub: React.FC<Props> = ({
   onConsumePendingDrop,
 }) => {
   const { currentProject, setProject } = useProjectStore();
-  const { setVideoSrc, setAudioSrc } = usePlayerStore();
+  const { setVideoSrc, setAudioSrc, setDurationMs, setCurrentTimeMs, setIsPlaying } = usePlayerStore();
+  const resetPlayerState = () => {
+    setVideoSrc(null);
+    setAudioSrc(null);
+    setDurationMs(0);
+    setCurrentTimeMs(0);
+    setIsPlaying(false);
+  };
   const t = useI18nStore((s) => s.t);
   const locale = useI18nStore((s) => s.locale);
 
@@ -91,14 +98,14 @@ export const ProjectsHub: React.FC<Props> = ({
       cancellable: false,
     });
     try {
+      await useProjectStore.getState().flushPendingSave();
       const fullProj = await api.getProject(projId);
       setProject(fullProj);
       if (fullProj.media_path) {
         setVideoSrc(`/media/stream?path=${encodeURIComponent(fullProj.media_path)}`);
         runBackgroundWaveformExtraction(fullProj.id, fullProj.media_path, fullProj.original_filename || fullProj.name).catch(() => {});
       } else {
-        setVideoSrc(null);
-        setAudioSrc(null);
+        resetPlayerState();
       }
       useTaskStore.getState().completeTask(taskId, t('hubOpeningProjectDone'), 500);
       onClose();
@@ -125,8 +132,10 @@ export const ProjectsHub: React.FC<Props> = ({
       (locale === 'ar' ? `مشروع ${projects.length + 1}` : `Project ${projects.length + 1}`);
     setErrorMessage(null);
     try {
+      await useProjectStore.getState().flushPendingSave();
       const newP = await api.createProject(name);
       setProject(newP);
+      resetPlayerState();
       setNewProjectName('');
       onClose();
     } catch (e: any) {
@@ -140,7 +149,10 @@ export const ProjectsHub: React.FC<Props> = ({
     e.stopPropagation();
     try {
       await api.deleteProject(projId);
-      if (currentProject?.id === projId) setProject(null);
+      if (currentProject?.id === projId) {
+        setProject(null);
+        resetPlayerState();
+      }
       setProjects((prev) => prev.filter((p) => p.id !== projId));
     } catch (err: any) {
       setErrorMessage(
@@ -160,6 +172,7 @@ export const ProjectsHub: React.FC<Props> = ({
     setImportStage(t('hubPreparingFileStage'));
     setErrorMessage(null);
     try {
+      await useProjectStore.getState().flushPendingSave();
       await openLocalPathFlow({
         filePath,
         filename,
@@ -323,6 +336,7 @@ export const ProjectsHub: React.FC<Props> = ({
       cancellable: false,
     });
     try {
+      await useProjectStore.getState().flushPendingSave();
       const p = await api.createProject(
         locale === 'ar'
           ? 'تجريبي: ترجمة Cyberpunk 2077'
@@ -332,6 +346,7 @@ export const ProjectsHub: React.FC<Props> = ({
       p.glossary = getDemoGlossary() as any;
       await api.updateProject(p);
       setProject(p);
+      resetPlayerState();
       useTaskStore.getState().completeTask(taskId, t('hubLoadingDemoDone'), 500);
       onClose();
     } catch (err: any) {

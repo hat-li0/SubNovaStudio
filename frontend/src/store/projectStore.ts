@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { Project, SubtitleCue, QAWarning, TranslationJob, GlossaryEntry, CueReviewStatus, CueDeltaEvent, CueDeltaPatch } from '../core/types';
 import { api } from '../services/api';
 import { useHistoryStore } from './historyStore';
+import { useToastStore } from './toastStore';
+import { useI18nStore } from './i18nStore';
 
 export type GridFilterMode = 'all' | 'untranslated' | 'qa_issues' | 'signs' | 'flagged' | 'locked';
 
@@ -36,7 +38,7 @@ interface ProjectState {
   applyBatchCompleted: (updates: { id: number; translation: string }[]) => void;
   addCue: (afterId?: number) => void;
   deleteSelectedCues: () => void;
-  mergeAdjacentCues: () => void;
+  mergeAdjacentCues: () => { ok: boolean; reason?: 'insufficient' | 'non_adjacent' };
   splitCueAtTime: (id: number, splitMs: number) => void;
   setQAWarnings: (warnings: QAWarning[]) => void;
   setActiveJob: (job: TranslationJob | null) => void;
@@ -49,7 +51,7 @@ interface ProjectState {
     replacement: string,
     targetField: 'translated_text' | 'text',
     options?: { useRegex?: boolean; matchCase?: boolean }
-  ) => void;
+  ) => { ok: true; replacedCount: number } | { ok: false; error: string };
   saveCurrentProject: () => Promise<boolean>;
   flushPendingSave: () => Promise<void>;
   mergeProjectGlossary: (projectId: string, entries: GlossaryEntry[]) => void;
@@ -167,12 +169,16 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       patchMap.set(patch.cue_id, patch);
     }
     const isTranslation = event.source === 'translation';
+    let hasStartMsChange = false;
     const updatedCues = state.cues.map((cue) => {
       const patch = patchMap.get(cue.id);
       if (!patch) return cue;
       if (isTranslation && cue.review_status === 'locked') return cue;
       const next: SubtitleCue = { ...cue };
-      if (patch.start_ms !== undefined) next.start_ms = patch.start_ms;
+      if (patch.start_ms !== undefined) {
+        next.start_ms = patch.start_ms;
+        hasStartMsChange = true;
+      }
       if (patch.end_ms !== undefined) next.end_ms = patch.end_ms;
       if (patch.text !== undefined) next.text = patch.text;
       if (patch.translated_text !== undefined) next.translated_text = patch.translated_text;
@@ -180,6 +186,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (patch.review_status !== undefined) next.review_status = patch.review_status;
       return next;
     });
+    if (hasStartMsChange) {
+      updatedCues.sort((a, b) => (a.start_ms - b.start_ms) || (a.id - b.id));
+    }
     const nextTranslating = isTranslation
       ? state.activeTranslatingCueIds.filter((id) => !patchMap.has(id))
       : state.activeTranslatingCueIds;
@@ -340,15 +349,38 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   mergeAdjacentCues: () => {
     const { cues, selectedCueIds } = get();
-    if (selectedCueIds.length < 2) return;
+    if (selectedCueIds.length < 2) {
+      return { ok: false, reason: 'insufficient' };
+    }
+
+    const selectedSet = new Set(selectedCueIds);
+    const sortedAll = [...cues].sort((a, b) => (a.start_ms - b.start_ms) || (a.id - b.id));
+    const selectedIndices: number[] = [];
+    sortedAll.forEach((c, i) => {
+      if (selectedSet.has(c.id)) selectedIndices.push(i);
+    });
+    if (selectedIndices.length < 2) {
+      return { ok: false, reason: 'insufficient' };
+    }
+    for (let i = 1; i < selectedIndices.length; i++) {
+      if (selectedIndices[i] !== selectedIndices[i - 1] + 1) {
+        const isAr = useI18nStore.getState().locale === 'ar';
+        useToastStore
+          .getState()
+          .addToast(
+            'warning',
+            isAr
+              ? 'يمكن دمج الأسطر المتجاورة فقط.'
+              : 'Only adjacent subtitle cues can be merged.'
+          );
+        return { ok: false, reason: 'non_adjacent' };
+      }
+    }
+
     useHistoryStore.getState().pushState(cues);
 
-    const sortedSelected = cues
-      .filter((c) => selectedCueIds.includes(c.id))
-      .sort((a, b) => a.start_ms - b.start_ms);
-
+    const sortedSelected = selectedIndices.map((i) => sortedAll[i]);
     const first = sortedSelected[0];
-    const last = sortedSelected[sortedSelected.length - 1];
 
     const mergedText = sortedSelected.map((c) => c.text).join(' ');
     const mergedTrans = sortedSelected
@@ -358,21 +390,22 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
     const mergedCue: SubtitleCue = {
       ...first,
-      end_ms: last.end_ms,
+      end_ms: Math.max(...sortedSelected.map((c) => c.end_ms)),
       text: mergedText,
       translated_text: mergedTrans,
     };
 
-    const remaining = cues
-      .filter((c) => !selectedCueIds.includes(c.id))
+    const remaining = sortedAll
+      .filter((c) => !selectedSet.has(c.id))
       .concat(mergedCue)
-      .sort((a, b) => a.start_ms - b.start_ms);
+      .sort((a, b) => (a.start_ms - b.start_ms) || (a.id - b.id));
 
     dirtyVersion += 1;
     requiresFullProjectSave = true;
     pendingCuePatches.clear();
     set({ cues: remaining, selectedCueIds: [mergedCue.id], activeCueId: mergedCue.id, isDirty: true });
     scheduleAutoSave(get);
+    return { ok: true };
   },
 
   splitCueAtTime: (id, splitMs) => {
@@ -466,34 +499,35 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   applyRegexReplace: (pattern, replacement, targetField, options) => {
     const { cues } = get();
-    if (!pattern) return;
-    useHistoryStore.getState().pushState(cues);
+    if (!pattern) return { ok: true, replacedCount: 0 };
     const useRegex = options?.useRegex ?? false;
     const matchCase = options?.matchCase ?? false;
     const flags = matchCase ? 'g' : 'gi';
     const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let regex: RegExp;
     try {
       const sourcePat = useRegex ? pattern : escapeRegExp(pattern);
-      const regex = new RegExp(sourcePat, flags);
-      const updated = cues.map((c) => {
-        const val = c[targetField] || '';
-        return { ...c, [targetField]: val.replace(regex, replacement) };
-      });
-      dirtyVersion += 1;
-      requiresFullProjectSave = true;
-      pendingCuePatches.clear();
-      set({ cues: updated, isDirty: true });
-    } catch {
-      const updated = cues.map((c) => {
-        const val = c[targetField] || '';
-        return { ...c, [targetField]: val.replaceAll(pattern, replacement) };
-      });
-      dirtyVersion += 1;
-      requiresFullProjectSave = true;
-      pendingCuePatches.clear();
-      set({ cues: updated, isDirty: true });
+      regex = new RegExp(sourcePat, flags);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-    scheduleAutoSave(get);
+    let replacedCount = 0;
+    const updated = cues.map((c) => {
+      const val = c[targetField] || '';
+      const matches = val.match(regex);
+      if (!matches || matches.length === 0) return c;
+      replacedCount += matches.length;
+      return { ...c, [targetField]: val.replace(regex, replacement) };
+    });
+    if (replacedCount > 0) {
+      useHistoryStore.getState().pushState(cues);
+      dirtyVersion += 1;
+      requiresFullProjectSave = true;
+      pendingCuePatches.clear();
+      set({ cues: updated, isDirty: true });
+      scheduleAutoSave(get);
+    }
+    return { ok: true, replacedCount };
   },
 
   saveCurrentProject: async () => {

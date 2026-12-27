@@ -96,17 +96,19 @@ pub fn serialize_sbv(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
                 }
             }
             ExportMode::Bilingual => {
-                let tr = if cue.translated_text.trim().is_empty() {
+                if cue.translated_text.trim().is_empty() {
                     cue.text.clone()
-                } else if opts.bidi_rlm_anchor {
-                    anchor_arabic_bidi(&cue.translated_text)
                 } else {
-                    cue.translated_text.clone()
-                };
-                if cue.text.trim().is_empty() {
-                    tr
-                } else {
-                    format!("{tr}\n{}", cue.text)
+                    let tr = if opts.bidi_rlm_anchor {
+                        anchor_arabic_bidi(&cue.translated_text)
+                    } else {
+                        cue.translated_text.clone()
+                    };
+                    if cue.text.trim().is_empty() {
+                        tr
+                    } else {
+                        format!("{tr}\n{}", cue.text)
+                    }
                 }
             }
         };
@@ -122,5 +124,24 @@ mod tests {
     #[test]
     fn static_regexes_compile() {
         assert!(sbv_ts_re().is_some());
+    }
+
+    #[test]
+    fn serialize_sbv_bilingual_does_not_duplicate_untranslated_source() {
+        let cue = SubtitleCue {
+            id: 1,
+            start_ms: 1000,
+            end_ms: 2000,
+            text: "Hello world".to_string(),
+            translated_text: String::new(),
+            ..Default::default()
+        };
+        let opts = SerializeOptions {
+            mode: ExportMode::Bilingual,
+            bidi_rlm_anchor: false,
+            ..Default::default()
+        };
+        let out = serialize_sbv(&[cue], &opts);
+        assert_eq!(out, "0:00:01.000,0:00:02.000\nHello world\n\n");
     }
 }
