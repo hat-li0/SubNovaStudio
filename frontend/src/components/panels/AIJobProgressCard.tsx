@@ -29,17 +29,26 @@ export const AIJobProgressCard: React.FC<Props> = ({
   };
   const totalCues = toSafeCount(activeJob.total_cues);
   const completedCount = toSafeCount(activeJob.completed_cues);
-  const translatedCount =
-    activeJob.translated_cues !== undefined && Number.isFinite(Number(activeJob.translated_cues))
-      ? toSafeCount(activeJob.translated_cues)
-      : completedCount;
+  const hasFiniteTranslated =
+    activeJob.translated_cues !== undefined && Number.isFinite(Number(activeJob.translated_cues));
+  const translatedCount = hasFiniteTranslated
+    ? toSafeCount(activeJob.translated_cues)
+    : completedCount;
   const skippedCount = toSafeCount(activeJob.skipped_cues);
-  const displayedProgressCount = Math.max(completedCount, translatedCount + skippedCount);
   const rawUntranslated = toSafeCount(activeJob.untranslated_cues ?? activeJob.failed_cues);
   const untranslatedCount =
     activeJob.status === 'failed' && rawUntranslated === 0 && totalCues > translatedCount + skippedCount
       ? Math.max(0, totalCues - translatedCount - skippedCount)
       : rawUntranslated;
+  const isTerminal =
+    activeJob.status === 'completed' ||
+    activeJob.status === 'failed' ||
+    activeJob.status === 'cancelled';
+  const displayedProgressCount =
+    (activeJob.status === 'completed' && untranslatedCount > 0) ||
+    (isTerminal && hasFiniteTranslated)
+      ? translatedCount + skippedCount
+      : Math.max(completedCount, translatedCount + skippedCount);
   const currentBatch = toSafeCount(activeJob.current_batch);
   const totalBatches = toSafeCount(activeJob.total_batches);
   const isPartialCompleted = activeJob.status === 'completed' && untranslatedCount > 0;

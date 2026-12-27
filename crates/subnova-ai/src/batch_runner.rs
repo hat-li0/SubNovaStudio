@@ -1498,8 +1498,14 @@ impl BatchRunnerManager {
         };
 
         let raw_content = if let Some(adapter) = local_adapter {
-            let _gen_guard =
-                subnova_core::GeneratingGuard::start(self.embedded_ai.clone(), &cfg.model);
+            let _gen_guard = if cfg.provider == ProviderId::Embedded {
+                Some(subnova_core::GeneratingGuard::start(
+                    self.embedded_ai.clone(),
+                    &cfg.model,
+                ))
+            } else {
+                None
+            };
             let yield_ms = cfg.gpu_yield_ms.unwrap_or(0);
             let res = adapter
                 .chat(

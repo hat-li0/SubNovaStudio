@@ -206,7 +206,7 @@ pub async fn get_health(State(state): State<AppState>) -> Json<HealthResponse> {
             snap.state,
             subnova_core::EmbeddedEngineState::Ready
                 | subnova_core::EmbeddedEngineState::AutoRecovered
-        ) || is_generating;
+        );
         local_ai.embedded_state = match snap.state {
             subnova_core::EmbeddedEngineState::Idle => "idle",
             subnova_core::EmbeddedEngineState::Loading => "loading",

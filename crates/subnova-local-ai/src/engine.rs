@@ -196,6 +196,7 @@ struct RunningEngine {
 #[derive(Clone)]
 pub struct LlamaServerManager {
     active: Arc<tokio::sync::Mutex<Option<RunningEngine>>>,
+    start_lock: Arc<tokio::sync::Mutex<()>>,
     next_generation: Arc<Mutex<u64>>,
     last_activity: Arc<Mutex<Instant>>,
     active_generations: Arc<AtomicUsize>,
@@ -213,6 +214,7 @@ impl LlamaServerManager {
     pub fn new() -> Self {
         Self {
             active: Arc::new(tokio::sync::Mutex::new(None)),
+            start_lock: Arc::new(tokio::sync::Mutex::new(())),
             next_generation: Arc::new(Mutex::new(1)),
             last_activity: Arc::new(Mutex::new(Instant::now())),
             active_generations: Arc::new(AtomicUsize::new(0)),
@@ -267,12 +269,59 @@ impl LlamaServerManager {
             .clone()
     }
 
+    /// Waits for any in-flight startup or auto-recovery transition to complete.
+    pub async fn wait_for_start_in_flight(&self) {
+        let _guard = self.start_lock.lock().await;
+    }
+
     /// Returns `(port, api_key, model_id)` if an active `llama-server` instance is running.
     pub async fn active_connection(&self) -> Option<(u16, String, String)> {
-        let guard = self.active.lock().await;
-        guard
-            .as_ref()
-            .map(|r| (r.port, r.api_key.clone(), r.cfg.model_id.clone()))
+        let dead_running = {
+            let mut guard = self.active.lock().await;
+            let exited = guard
+                .as_mut()
+                .map(|r| matches!(r.child.try_wait(), Ok(Some(_))))
+                .unwrap_or(false);
+            if exited {
+                guard.take()
+            } else {
+                return guard
+                    .as_ref()
+                    .map(|r| (r.port, r.api_key.clone(), r.cfg.model_id.clone()));
+            }
+        };
+
+        if let Some(mut running) = dead_running {
+            if let Some(handle) = running.stderr_task.take() {
+                handle.abort();
+            }
+            if let Some(handle) = running.idle_task.take() {
+                handle.abort();
+            }
+            drop(running._job_guard);
+
+            if self.status_snapshot().state != EngineLifecycleState::Stopped {
+                let tail = self.recent_stderr_tail(10);
+                let notice_en = if tail.is_empty() {
+                    "llama-server exited unexpectedly.".to_string()
+                } else {
+                    format!("llama-server exited unexpectedly:\n{tail}")
+                };
+                let event = EngineStatusEvent {
+                    state: EngineLifecycleState::Error,
+                    backend: Some(running.cfg.backend),
+                    model_id: Some(running.cfg.model_id),
+                    port: None,
+                    ctx_size: Some(running.cfg.ctx_size),
+                    ngl: Some(running.cfg.ngl),
+                    notice_ar: Some("توقف محرك الذكاء الاصطناعي المحلي بشكل غير متوقع.".to_string()),
+                    notice_en: Some(notice_en),
+                };
+                self.record_and_emit(&running.on_event, event);
+            }
+        }
+
+        None
     }
 
     /// Starts `llama-server`, waits for `/health` to return HTTP 200, and attaches watchdogs.
@@ -347,6 +396,30 @@ impl LlamaServerManager {
 
     #[allow(clippy::type_complexity)]
     fn start_internal<'a>(
+        &'a self,
+        cfg: EngineLaunchConfig,
+        on_event: EngineEventCallback,
+        oom_retried: bool,
+        vulkan_retried: bool,
+        notice_ar: Option<String>,
+        notice_en: Option<String>,
+    ) -> Pin<Box<dyn Future<Output = LocalAiResult<(u16, String)>> + Send + 'a>> {
+        Box::pin(async move {
+            let _start_guard = self.start_lock.lock().await;
+            self.start_unlocked(
+                cfg,
+                on_event,
+                oom_retried,
+                vulkan_retried,
+                notice_ar,
+                notice_en,
+            )
+            .await
+        })
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn start_unlocked<'a>(
         &'a self,
         cfg: EngineLaunchConfig,
         on_event: EngineEventCallback,
@@ -552,7 +625,7 @@ impl LlamaServerManager {
                         retry_cfg.ctx_size, retry_cfg.ngl
                     );
                     return self
-                        .start_internal(
+                        .start_unlocked(
                             retry_cfg,
                             on_event,
                             true,
@@ -602,6 +675,38 @@ impl LlamaServerManager {
             notice_ar,
             notice_en,
         };
+
+        if let Ok(Some(exit_status)) = child.try_wait() {
+            if let Some(handle) = stderr_task {
+                handle.abort();
+            }
+            if let Some(handle) = idle_task {
+                handle.abort();
+            }
+            drop(job_guard);
+            let tail = self.recent_stderr_tail(10);
+            let notice_en = if tail.is_empty() {
+                format!("llama-server exited immediately after health check ({exit_status}).")
+            } else {
+                format!(
+                    "llama-server exited immediately after health check ({exit_status}):\n{tail}"
+                )
+            };
+            let err_event = EngineStatusEvent {
+                state: EngineLifecycleState::Error,
+                backend: Some(cfg.backend),
+                model_id: Some(cfg.model_id.clone()),
+                port: None,
+                ctx_size: Some(cfg.ctx_size),
+                ngl: Some(cfg.ngl),
+                notice_ar: Some(
+                    "توقف محرك الذكاء الاصطناعي المحلي بعد بدء التشغيل مباشرة.".to_string(),
+                ),
+                notice_en: Some(notice_en.clone()),
+            };
+            self.record_and_emit(&on_event, err_event);
+            return Err(LocalAiError::Engine(notice_en));
+        }
 
         {
             let mut guard = self.active.lock().await;
@@ -1004,5 +1109,72 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("segfault in ggml_backend"));
+    }
+
+    #[tokio::test]
+    async fn active_connection_clears_exited_child_and_emits_error() {
+        let mgr = LlamaServerManager::new();
+        let events = Arc::new(Mutex::new(Vec::<EngineStatusEvent>::new()));
+        let events_cb = Arc::clone(&events);
+        let on_event: EngineEventCallback = Arc::new(move |evt| {
+            events_cb.lock().unwrap().push(evt);
+        });
+
+        let mut child = spawn_dummy_child();
+        let job_guard = attach_child(&child).expect("attach job guard");
+        let _ = child.kill().await;
+
+        let generation = mgr.allocate_generation();
+        {
+            let mut guard = mgr.active.lock().await;
+            *guard = Some(RunningEngine {
+                generation,
+                child,
+                _job_guard: job_guard,
+                port: 18081,
+                api_key: "dead-key".to_string(),
+                cfg: EngineLaunchConfig {
+                    model_id: "test-model".to_string(),
+                    backend: BackendKind::Vulkan,
+                    ngl: 20,
+                    ctx_size: 4096,
+                    ..EngineLaunchConfig::default()
+                },
+                oom_retried: false,
+                vulkan_retried: false,
+                on_event,
+                stderr_task: None,
+                idle_task: None,
+            });
+        }
+
+        assert!(mgr.active_connection().await.is_none());
+        assert_eq!(mgr.status_snapshot().state, EngineLifecycleState::Error);
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].state, EngineLifecycleState::Error);
+    }
+
+    #[tokio::test]
+    async fn wait_for_start_in_flight_serializes_with_start_lock() {
+        let mgr = LlamaServerManager::new();
+        let guard = mgr.start_lock.lock().await;
+
+        let waiter_mgr = mgr.clone();
+        let waiter = tokio::spawn(async move {
+            waiter_mgr.wait_for_start_in_flight().await;
+        });
+
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(
+            !waiter.is_finished(),
+            "wait_for_start_in_flight must block while start_lock is held"
+        );
+
+        drop(guard);
+        tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .expect("waiter should complete once start_lock is released")
+            .expect("waiter task should not panic");
     }
 }

@@ -178,7 +178,7 @@ impl Drop for TeeLogWriter {
             let line = String::from_utf8_lossy(&self.buf);
             let mut disk_guard = DISK_LOG_SINK
                 .get()
-                .and_then(|m| m.lock().ok());
+                .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()));
             for part in line.lines() {
                 subnova_core::diagnostics::push_log_line(part);
                 if let Some(ref mut disk) = disk_guard {

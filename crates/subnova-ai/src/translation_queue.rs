@@ -414,10 +414,14 @@ impl TranslationQueueManager {
             let temp = cfg.temperature.min(0.25);
 
             let raw_content = if let Some(adapter) = local_adapter.as_ref() {
-                let _gen_guard = subnova_core::GeneratingGuard::start(
-                    self.embedded_ai.clone(),
-                    &cfg.model,
-                );
+                let _gen_guard = if cfg.provider == ProviderId::Embedded {
+                    Some(subnova_core::GeneratingGuard::start(
+                        self.embedded_ai.clone(),
+                        &cfg.model,
+                    ))
+                } else {
+                    None
+                };
                 let yield_ms = cfg.gpu_yield_ms.unwrap_or(0);
                 let res = adapter
                     .chat(
@@ -618,8 +622,14 @@ impl TranslationQueueManager {
 
         let raw_content = if is_local_provider(&cfg.provider) {
             let adapter = self.create_local_adapter(&cfg).await?;
-            let _gen_guard =
-                subnova_core::GeneratingGuard::start(self.embedded_ai.clone(), &cfg.model);
+            let _gen_guard = if cfg.provider == ProviderId::Embedded {
+                Some(subnova_core::GeneratingGuard::start(
+                    self.embedded_ai.clone(),
+                    &cfg.model,
+                ))
+            } else {
+                None
+            };
             let yield_ms = cfg.gpu_yield_ms.unwrap_or(0);
             let res = adapter
                 .chat(
@@ -1227,6 +1237,7 @@ impl TranslationQueueManager {
                     .filter(|c| {
                         !c.review_status.is_locked()
                             && !is_non_translatable_cue(c, cfg.skip_songs, cfg.skip_signs)
+                            && !extract_clean_dialogue(&c.text).0.is_empty()
                     })
                     .filter(|c| {
                         all_cues_map
@@ -1700,8 +1711,14 @@ impl TranslationQueueManager {
         }
 
         let raw_content = if let Some(adapter) = local_adapter {
-            let _gen_guard =
-                subnova_core::GeneratingGuard::start(self.embedded_ai.clone(), &cfg.model);
+            let _gen_guard = if cfg.provider == ProviderId::Embedded {
+                Some(subnova_core::GeneratingGuard::start(
+                    self.embedded_ai.clone(),
+                    &cfg.model,
+                ))
+            } else {
+                None
+            };
             let yield_ms = cfg.gpu_yield_ms.unwrap_or(0);
             let res = if images_base64.is_empty() {
                 adapter

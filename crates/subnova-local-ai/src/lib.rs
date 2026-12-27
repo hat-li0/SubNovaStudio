@@ -13,7 +13,6 @@ pub mod telemetry;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -459,7 +458,6 @@ pub struct LocalAiRuntime {
     engine: Arc<engine::LlamaServerManager>,
     gpu_coordinator: Arc<gpu_coordinator::GpuResourceManager>,
     telemetry: telemetry::TokenTelemetryTracker,
-    generating_lease_held: AtomicBool,
     download_controller: Arc<AsyncMutex<Option<downloader::DownloadController>>>,
     lifecycle_lock: Arc<AsyncMutex<()>>,
     cached_hardware: Arc<AsyncMutex<Option<HardwareCapabilities>>>,
@@ -480,7 +478,6 @@ impl LocalAiRuntime {
             engine: Arc::new(engine::LlamaServerManager::new()),
             gpu_coordinator: Arc::new(gpu_coordinator::GpuResourceManager::new(0)),
             telemetry: telemetry::TokenTelemetryTracker::new(),
-            generating_lease_held: AtomicBool::new(false),
             download_controller: Arc::new(AsyncMutex::new(None)),
             lifecycle_lock: Arc::new(AsyncMutex::new(())),
             cached_hardware: Arc::new(AsyncMutex::new(None)),
@@ -1007,6 +1004,22 @@ impl EmbeddedAiRuntime for LocalAiRuntime {
                             model_id: active_model,
                         });
                     }
+                } else {
+                    self.engine.wait_for_start_in_flight().await;
+                    if let Some((port, api_key, active_model)) = self.engine.active_connection().await {
+                        let matches_model = model_id
+                            .as_deref()
+                            .map(|m| m.is_empty() || m == active_model)
+                            .unwrap_or(true);
+                        if matches_model {
+                            self.engine.touch_activity();
+                            return Ok(EmbeddedEndpoint {
+                                base_url: format!("http://127.0.0.1:{port}/v1"),
+                                api_key,
+                                model_id: active_model,
+                            });
+                        }
+                    }
                 }
             }
 
@@ -1092,25 +1105,12 @@ impl EmbeddedAiRuntime for LocalAiRuntime {
 
     fn set_generating(&self, model: Option<&str>, is_generating: bool) {
         if is_generating {
-            if self
-                .generating_lease_held
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-            {
-                self.engine.begin_generation();
-            } else {
-                self.engine.touch_activity();
-            }
-        } else if self
-            .generating_lease_held
-            .compare_exchange(true, false, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            self.engine.end_generation();
+            self.engine.begin_generation();
         } else {
-            self.engine.touch_activity();
+            self.engine.end_generation();
         }
-        let snap = self.telemetry.set_generating(model, is_generating);
+        let still_generating = self.engine.active_generation_count() > 0;
+        let snap = self.telemetry.set_generating(model, still_generating);
         self.emit_token_telemetry(snap);
     }
 
@@ -1193,5 +1193,25 @@ mod tests {
         assert_eq!(recorded[0].session_completion_tokens, 20);
         assert_eq!(recorded[0].session_prompt_tokens, 10);
         assert_eq!(recorded[1].session_completion_tokens, 0);
+    }
+
+    #[test]
+    fn overlapping_set_generating_leases_stay_active_until_last_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = AppConfig::for_test(dir.path(), None);
+        let rt = LocalAiRuntime::new(cfg);
+
+        rt.set_generating(Some("test-model"), true);
+        rt.set_generating(Some("test-model"), true);
+        assert_eq!(rt.engine.active_generation_count(), 2);
+        assert!(rt.get_token_telemetry().is_generating);
+
+        rt.set_generating(Some("test-model"), false);
+        assert_eq!(rt.engine.active_generation_count(), 1);
+        assert!(rt.get_token_telemetry().is_generating);
+
+        rt.set_generating(Some("test-model"), false);
+        assert_eq!(rt.engine.active_generation_count(), 0);
+        assert!(!rt.get_token_telemetry().is_generating);
     }
 }
