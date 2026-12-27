@@ -6,8 +6,9 @@ use crate::gemma4_profile::{
 use crate::json_repairer::repair_and_parse_translations;
 use crate::local::LocalAIAdapter;
 use crate::prompt_builder::{
-    apply_preset_and_model_defaults, build_system_prompt, build_user_prompt, is_local_provider,
-    match_batch_glossary,
+    apply_preset_and_model_defaults, build_system_prompt, build_user_prompt,
+    enrich_cues_with_speaker_context, is_local_provider, match_batch_glossary,
+    merge_series_bible_into_glossary,
 };
 use crate::translategemma_profile::{
     build_translategemma_user_prompt, parse_translategemma_response,
@@ -866,27 +867,34 @@ impl BatchRunnerManager {
                 cue.translated_text = tr.clone();
             }
         }
-        if let Some(ref bid) = job.series_bible_id {
-            if let Some(bible) = self.load_series_bible_for_job(job).await {
-                let sb_block = crate::continuity::build_compact_series_bible_context(
-                    &bible,
-                    &cues,
-                    900,
-                );
-                if !sb_block.is_empty() {
-                    let existing = cfg.custom_instruction.take().unwrap_or_default();
-                    let combined = if existing.trim().is_empty() {
-                        sb_block
-                    } else if existing.contains(&sb_block) {
-                        existing
-                    } else {
-                        format!("{existing}\n{sb_block}")
-                    };
-                    cfg.custom_instruction = Some(combined);
-                }
+        let loaded_bible = self.load_series_bible_for_job(job).await;
+        if let Some(ref bible) = loaded_bible {
+            let sb_block = crate::continuity::build_compact_series_bible_context(
+                bible,
+                &cues,
+                900,
+            );
+            if !sb_block.is_empty() {
+                let existing = cfg.custom_instruction.take().unwrap_or_default();
+                let combined = if existing.trim().is_empty() {
+                    sb_block
+                } else if existing.contains(&sb_block) {
+                    existing
+                } else {
+                    format!("{existing}\n{sb_block}")
+                };
+                cfg.custom_instruction = Some(combined);
             }
+        }
+        if let Some(ref bid) = job.series_bible_id {
             let _ = self.propagate_series_tm_to_cues(bid, &mut cues).await;
         }
+        let merged_glossary: Vec<GlossaryEntry> = if let Some(ref bible) = loaded_bible {
+            merge_series_bible_into_glossary(bible, glossary)
+        } else {
+            glossary.to_vec()
+        };
+        let effective_glossary: &[GlossaryEntry] = &merged_glossary;
         ep.completed_cues = cues
             .iter()
             .filter(|c| !c.translated_text.trim().is_empty())
@@ -955,10 +963,23 @@ impl BatchRunnerManager {
                 Vec::new()
             };
 
+            let next_ctx: Vec<SubtitleCue> = if cfg.context_next_count == 0 {
+                Vec::new()
+            } else if let Some(last_item) = chunk_items.last() {
+                if let Some(pos) = cues.iter().position(|c| c.id == last_item.0.id) {
+                    let start = pos + 1;
+                    let end = (start + cfg.context_next_count).min(cues.len());
+                    cues[start..end].to_vec()
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+
             let mut problem_tries = 0usize;
             let mut translated_map: Option<HashMap<i64, String>> = None;
 
-            let effective_glossary: &[GlossaryEntry] = glossary;
             while problem_tries < MAX_PROBLEM_RETRIES {
                 if !self.wait_if_paused(ctrl).await {
                     return Err((BatchEpisodeStatus::Pending, "Cancelled".to_string()));
@@ -970,6 +991,8 @@ impl BatchRunnerManager {
                         effective_glossary,
                         &chunk_items,
                         &prev_ctx,
+                        &next_ctx,
+                        loaded_bible.as_ref(),
                     )
                     .await
                 {
@@ -984,6 +1007,8 @@ impl BatchRunnerManager {
                                     effective_glossary,
                                     &chunk_items,
                                     &prev_ctx,
+                                    &next_ctx,
+                                    loaded_bible.as_ref(),
                                 )
                                 .await
                             {
@@ -1082,7 +1107,15 @@ impl BatchRunnerManager {
             }
             let single = vec![(cue.clone(), clean, meta.clone())];
             if let Ok(m) = self
-                .translate_batch_chunk(&isolated_cfg, local_adapter.as_ref(), glossary, &single, &[])
+                .translate_batch_chunk(
+                    &isolated_cfg,
+                    local_adapter.as_ref(),
+                    effective_glossary,
+                    &single,
+                    &[],
+                    &[],
+                    loaded_bible.as_ref(),
+                )
                 .await
             {
                 if let Some(raw_tr) = m.get(&cue.id) {
@@ -1275,10 +1308,20 @@ impl BatchRunnerManager {
         glossary: &'a [GlossaryEntry],
         items: &'a [(SubtitleCue, String, FormatMetadata)],
         prev_ctx: &'a [SubtitleCue],
+        next_ctx: &'a [SubtitleCue],
+        series_bible: Option<&'a SeriesBible>,
     ) -> BoxedBatchTranslateFuture<'a> {
         Box::pin(async move {
             match self
-                .translate_batch_chunk(cfg, local_adapter, glossary, items, prev_ctx)
+                .translate_batch_chunk(
+                    cfg,
+                    local_adapter,
+                    glossary,
+                    items,
+                    prev_ctx,
+                    next_ctx,
+                    series_bible,
+                )
                 .await
             {
                 Ok(m) => Ok(m),
@@ -1291,6 +1334,8 @@ impl BatchRunnerManager {
                             glossary,
                             &items[..mid],
                             prev_ctx,
+                            next_ctx,
+                            series_bible,
                         )
                         .await?;
                     let right = self
@@ -1300,6 +1345,8 @@ impl BatchRunnerManager {
                             glossary,
                             &items[mid..],
                             prev_ctx,
+                            next_ctx,
+                            series_bible,
                         )
                         .await?;
                     let mut merged = left;
@@ -1318,12 +1365,22 @@ impl BatchRunnerManager {
         glossary: &[GlossaryEntry],
         items: &[(SubtitleCue, String, FormatMetadata)],
         prev_ctx: &[SubtitleCue],
+        next_ctx: &[SubtitleCue],
+        series_bible: Option<&SeriesBible>,
     ) -> AiResult<HashMap<i64, String>> {
         let mut out = HashMap::new();
         for item in items {
             let single = std::slice::from_ref(item);
             let m = self
-                .translate_batch_chunk(cfg, local_adapter, glossary, single, prev_ctx)
+                .translate_batch_chunk(
+                    cfg,
+                    local_adapter,
+                    glossary,
+                    single,
+                    prev_ctx,
+                    next_ctx,
+                    series_bible,
+                )
                 .await?;
             out.extend(m);
         }
@@ -1337,9 +1394,11 @@ impl BatchRunnerManager {
         glossary: &[GlossaryEntry],
         items: &[(SubtitleCue, String, FormatMetadata)],
         prev_ctx: &[SubtitleCue],
+        next_ctx: &[SubtitleCue],
+        series_bible: Option<&SeriesBible>,
     ) -> AiResult<HashMap<i64, String>> {
         let glossary_terms: Vec<String> = glossary.iter().map(|g| g.term.clone()).collect();
-        let cues_for_prompt: Vec<SubtitleCue> = items
+        let raw_cues_for_prompt: Vec<SubtitleCue> = items
             .iter()
             .map(|(c, clean, _)| {
                 let mut cloned = c.clone();
@@ -1347,15 +1406,38 @@ impl BatchRunnerManager {
                 cloned
             })
             .collect();
-        let expected_ids: Vec<i64> = cues_for_prompt.iter().map(|c| c.id).collect();
 
         let use_tg =
             should_use_translategemma_fast_profile(&cfg.model, &cfg.translategemma_fast_profile);
         let use_g4 = !use_tg && should_use_gemma4_profile(&cfg.model, &cfg.gemma4_fast_profile);
         let is_small_local = is_local_provider(&cfg.provider);
         let active_glossary: &[GlossaryEntry] = if cfg.glossary_injection { glossary } else { &[] };
-        let batch_glossary =
-            match_batch_glossary(active_glossary, &cues_for_prompt, prev_ctx, &[]);
+        let empty_speaker_map: HashMap<String, String> = HashMap::new();
+        let cues_for_prompt = enrich_cues_with_speaker_context(
+            &raw_cues_for_prompt,
+            &empty_speaker_map,
+            series_bible,
+            active_glossary,
+        );
+        let prev_ctx_enriched = enrich_cues_with_speaker_context(
+            prev_ctx,
+            &empty_speaker_map,
+            series_bible,
+            active_glossary,
+        );
+        let next_ctx_enriched = enrich_cues_with_speaker_context(
+            next_ctx,
+            &empty_speaker_map,
+            series_bible,
+            active_glossary,
+        );
+        let expected_ids: Vec<i64> = cues_for_prompt.iter().map(|c| c.id).collect();
+        let batch_glossary = match_batch_glossary(
+            active_glossary,
+            &cues_for_prompt,
+            &prev_ctx_enriched,
+            &next_ctx_enriched,
+        );
 
         let (sys_prompt, user_prompt, expect_json) = if use_tg && !cfg.isolated_retry {
             let up = build_translategemma_user_prompt(
@@ -1370,8 +1452,8 @@ impl BatchRunnerManager {
             let up = build_gemma4_user_prompt_with_next(
                 &cfg.model,
                 &cues_for_prompt,
-                prev_ctx,
-                &[],
+                &prev_ctx_enriched,
+                &next_ctx_enriched,
                 &batch_glossary,
             );
             (Some(sp), up, false)
@@ -1380,8 +1462,8 @@ impl BatchRunnerManager {
             let up = build_user_prompt(
                 cfg,
                 &cues_for_prompt,
-                prev_ctx,
-                &[],
+                &prev_ctx_enriched,
+                &next_ctx_enriched,
                 &batch_glossary,
                 is_small_local,
             );

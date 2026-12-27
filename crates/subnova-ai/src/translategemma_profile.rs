@@ -55,6 +55,7 @@ pub fn build_static_translategemma_prefix(source_lang: &str, target_lang: &str) 
     let (tgt_name, tgt_code) = lang_code_lookup(target_lang);
     let arabic_rules = if tgt_code == "ar" {
         "Keep speaker/addressee gender & number consistent (never mix masculine/feminine). \
+         Default to masculine Arabic when speaker/addressee gender is genuinely ambiguous. \
          Transliterate foreign names phonetically (Moses->موزيس not موسى; Hannes->هانيس not هاننيس). \
          Translate idioms naturally (Hey->مهلاً/اسمع; All hands->يا رجال; We're screwed->انتهى أمرنا).\n"
     } else {

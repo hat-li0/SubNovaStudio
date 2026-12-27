@@ -10,8 +10,9 @@ use crate::prompt_builder::{
     apply_preset_and_model_defaults, build_alternatives_system_prompt,
     build_alternatives_user_prompt, build_condense_system_prompt, build_condense_user_prompt,
     build_system_prompt, build_user_prompt, compute_condense_char_budget, compute_glossary_hash,
-    compute_prompt_context_hash, is_local_provider, make_session_dedup_key_with_context,
-    match_batch_glossary, parse_alternatives_response, CondenseCueInput, CueAlternative,
+    compute_prompt_context_hash, enrich_cues_with_speaker_context, is_local_provider,
+    make_session_dedup_key_with_context, match_batch_glossary, merge_series_bible_into_glossary,
+    parse_alternatives_response, CondenseCueInput, CueAlternative,
 };
 use crate::session_cache::{InflightClaim, SessionTranslationCache};
 use crate::translategemma_profile::{
@@ -989,6 +990,7 @@ impl TranslationQueueManager {
                     };
                     cfg.custom_instruction = Some(combined);
                 }
+                project.glossary = merge_series_bible_into_glossary(&bible, &project.glossary);
                 loaded_series_bible = Some(bible);
             }
         }
@@ -1524,19 +1526,35 @@ impl TranslationQueueManager {
                 cloned
             })
             .collect();
-        let cues_for_prompt = crate::prompt_builder::enrich_cues_with_speaker_metadata(
-            &raw_cues_for_prompt,
-            speaker_map,
-            series_bible,
-        );
-        let expected_ids: Vec<i64> = cues_for_prompt.iter().map(|c| c.id).collect();
-
         let use_tg = should_use_translategemma_fast_profile(&cfg.model, &cfg.translategemma_fast_profile);
         let use_g4 = !use_tg && should_use_gemma4_profile(&cfg.model, &cfg.gemma4_fast_profile);
         let is_small_local = is_local_provider(&cfg.provider);
         let active_glossary: &[GlossaryEntry] = if cfg.glossary_injection { glossary } else { &[] };
-        let batch_glossary =
-            match_batch_glossary(active_glossary, &cues_for_prompt, prev_ctx, next_ctx);
+        let cues_for_prompt = enrich_cues_with_speaker_context(
+            &raw_cues_for_prompt,
+            speaker_map,
+            series_bible,
+            active_glossary,
+        );
+        let prev_ctx_enriched = enrich_cues_with_speaker_context(
+            prev_ctx,
+            speaker_map,
+            series_bible,
+            active_glossary,
+        );
+        let next_ctx_enriched = enrich_cues_with_speaker_context(
+            next_ctx,
+            speaker_map,
+            series_bible,
+            active_glossary,
+        );
+        let expected_ids: Vec<i64> = cues_for_prompt.iter().map(|c| c.id).collect();
+        let batch_glossary = match_batch_glossary(
+            active_glossary,
+            &cues_for_prompt,
+            &prev_ctx_enriched,
+            &next_ctx_enriched,
+        );
 
         let (sys_prompt, mut user_prompt, expect_json) = if use_tg && !cfg.isolated_retry {
             let up = build_translategemma_user_prompt(
@@ -1551,8 +1569,8 @@ impl TranslationQueueManager {
             let up = build_gemma4_user_prompt_with_next(
                 &cfg.model,
                 &cues_for_prompt,
-                prev_ctx,
-                next_ctx,
+                &prev_ctx_enriched,
+                &next_ctx_enriched,
                 &batch_glossary,
             );
             (Some(sp), up, false)
@@ -1561,8 +1579,8 @@ impl TranslationQueueManager {
             let up = build_user_prompt(
                 cfg,
                 &cues_for_prompt,
-                prev_ctx,
-                next_ctx,
+                &prev_ctx_enriched,
+                &next_ctx_enriched,
                 &batch_glossary,
                 is_small_local,
             );

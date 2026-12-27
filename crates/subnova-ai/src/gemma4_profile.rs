@@ -214,6 +214,7 @@ fn build_gemma4_system_prompt_inner(
              Rules:\n\
              - Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural; NEVER mix masculine and feminine forms for the same addressee.\n\
              - NO FEMININE OVER-GENERALIZATION: Use feminine verbs/pronouns ONLY when the speaker or addressee is clearly female; never carry feminine forms over to male speakers in the same scene.\n\
+             - DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
              - ANTI-LITERAL: Never translate idioms/calls literally (\"Hey\"->«مهلاً/اسمع» not «مرحباً»; \"All hands\"->«يا رجال/استعدوا جميعاً» not «جميع الأيدي»; \"We're screwed\"->«انتهى أمرنا/وقعنا في ورطة»).\n\
              - Translate meaning for common nouns; transliterate foreign names phonetically (\"Moses\"->«موزيس» not «موسى», \"Hannes\"->«هانيس» not «هاننيس»); use exact Glossary terms with zero synonyms.\n\
              - Keep each [id] 1-to-1; no ASS tags, notes, or thinking.\n\
@@ -227,8 +228,9 @@ fn build_gemma4_system_prompt_inner(
              2. ANTI-LITERAL ARABIC: Translate idioms and urgent/military calls by context, never literally (\"Hey\" -> «مهلاً/اسمع» not «مرحباً»; \"All hands\" -> «يا رجال/استعدوا جميعاً» not «جميع الأيدي»; \"We're screwed\" -> «انتهى أمرنا/وقعنا في ورطة» not «لقد حطمنا!»).\n\
              3. GENDER & NUMBER: Strictly preserve masculine/feminine agreement (مذكر/مؤنث) and singular/dual/plural; NEVER mix masculine and feminine forms for the same addressee within a cue or across consecutive turns.\n\
              4. NO FEMININE OVER-GENERALIZATION: Use feminine verbs/pronouns ONLY when the speaker or addressee is clearly female; never carry feminine forms over to male speakers in the same scene.\n\
-             5. STRICT GLOSSARY & 1-TO-1 BOUNDARY: Use exact Glossary terms with zero synonyms; keep each [id] aligned 1-to-1; never merge lines or bleed context.\n\
-             6. CLEAN ARABIC: Zero leaked English words, no ASS tags, no explanations, no reasoning.\n\
+             5. DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
+             6. STRICT GLOSSARY & 1-TO-1 BOUNDARY: Use exact Glossary terms with zero synonyms; keep each [id] aligned 1-to-1; never merge lines or bleed context.\n\
+             7. CLEAN ARABIC: Zero leaked English words, no ASS tags, no explanations, no reasoning.\n\
              Output ONLY numbered lines in this exact format:\n\
              [id] النص العربي{pinned_block}{custom_inst}"
         ),
@@ -266,7 +268,14 @@ pub fn build_gemma4_user_prompt(
                 let (clean_src, _) = extract_clean_dialogue(&c.text);
                 let src_trunc: String = clean_src.chars().take(120).collect();
                 let tr_trunc: String = c.translated_text.trim().chars().take(120).collect();
-                format!("- {src_trunc} => {tr_trunc}")
+                let spk = c
+                    .speaker
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| format!("{v}: "))
+                    .unwrap_or_default();
+                format!("- {spk}{src_trunc} => {tr_trunc}")
             })
             .collect();
         sections.push(format!("[Context - Read Only]\n{}", ctx_lines.join("\n")));
@@ -325,7 +334,14 @@ pub fn build_gemma4_user_prompt_with_next(
                 let (clean_src, _) = extract_clean_dialogue(&c.text);
                 let src_trunc: String = clean_src.chars().take(120).collect();
                 let tr_trunc: String = c.translated_text.trim().chars().take(120).collect();
-                format!("- {src_trunc} => {tr_trunc}")
+                let spk = c
+                    .speaker
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| format!("{v}: "))
+                    .unwrap_or_default();
+                format!("- {spk}{src_trunc} => {tr_trunc}")
             })
             .collect();
         sections.push(format!("[Context - Read Only]\n{}", ctx_lines.join("\n")));
@@ -355,7 +371,14 @@ pub fn build_gemma4_user_prompt_with_next(
             .map(|c| {
                 let (clean_src, _) = extract_clean_dialogue(&c.text);
                 let src_trunc: String = clean_src.chars().take(120).collect();
-                format!("- {src_trunc}")
+                let spk = c
+                    .speaker
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| format!("{v}: "))
+                    .unwrap_or_default();
+                format!("- {spk}{src_trunc}")
             })
             .collect();
         sections.push(format!(
@@ -547,5 +570,41 @@ mod tests {
         assert!(unclosed_thought_re().is_some());
         assert!(numbered_line_re().is_some());
         assert!(header_line_re().is_some());
+    }
+
+    #[test]
+    fn gemma4_prompts_include_context_speakers_and_masculine_default() {
+        let edge_sys = build_gemma4_system_prompt("gemma4:e4b", "English", "Arabic", &[], None);
+        let large_sys = build_gemma4_system_prompt("gemma4:12b", "English", "Arabic", &[], None);
+        assert!(edge_sys.contains("DEFAULT MASCULINE WHEN AMBIGUOUS"));
+        assert!(large_sys.contains("DEFAULT MASCULINE WHEN AMBIGUOUS"));
+
+        let prev = vec![SubtitleCue {
+            id: 1,
+            text: "Watch out!".to_string(),
+            translated_text: "انتبه!".to_string(),
+            speaker: Some("Mikasa [female]".to_string()),
+            ..Default::default()
+        }];
+        let cues = vec![SubtitleCue {
+            id: 2,
+            text: "Got it.".to_string(),
+            speaker: Some("Eren [male]".to_string()),
+            ..Default::default()
+        }];
+        let next = vec![SubtitleCue {
+            id: 3,
+            text: "Over here!".to_string(),
+            speaker: Some("Armin [male]".to_string()),
+            ..Default::default()
+        }];
+
+        let user_basic = build_gemma4_user_prompt("gemma4:e4b", &cues, &prev, &[]);
+        assert!(user_basic.contains("- Mikasa [female]: Watch out! => انتبه!"));
+
+        let user_next =
+            build_gemma4_user_prompt_with_next("gemma4:e4b", &cues, &prev, &next, &[]);
+        assert!(user_next.contains("- Mikasa [female]: Watch out! => انتبه!"));
+        assert!(user_next.contains("- Armin [male]: Over here!"));
     }
 }

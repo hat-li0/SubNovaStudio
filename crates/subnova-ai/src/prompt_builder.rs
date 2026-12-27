@@ -323,6 +323,68 @@ pub fn match_batch_glossary(
     result
 }
 
+pub fn merge_series_bible_into_glossary(
+    bible: &subnova_core::SeriesBible,
+    glossary: &[GlossaryEntry],
+) -> Vec<GlossaryEntry> {
+    let mut merged: Vec<GlossaryEntry> = glossary.to_vec();
+    let mut seen: HashSet<String> = glossary
+        .iter()
+        .map(|g| g.term.trim().to_ascii_lowercase())
+        .filter(|k| !k.is_empty())
+        .collect();
+
+    for ch in &bible.characters {
+        let name = ch.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let key = name.to_ascii_lowercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        let target = {
+            let ar = ch.arabic_name.trim();
+            if ar.is_empty() {
+                name.to_string()
+            } else {
+                ar.to_string()
+            }
+        };
+        let gender_lower = ch.gender.trim().to_ascii_lowercase();
+        let gender = match gender_lower.as_str() {
+            "male" | "female" | "neutral" => Some(gender_lower),
+            _ => None,
+        };
+        let formality = {
+            let reg = ch.speech_register.trim();
+            (!reg.is_empty()).then(|| reg.to_string())
+        };
+        let address_rules = {
+            let addr = ch.addressing_notes.trim();
+            (!addr.is_empty()).then(|| addr.to_string())
+        };
+        let relationships_summary = {
+            let rel = ch.relationship_notes.trim();
+            (!rel.is_empty()).then(|| rel.to_string())
+        };
+        merged.push(GlossaryEntry {
+            term: name.to_string(),
+            target,
+            gender,
+            category: Some("character".to_string()),
+            aliases: ch.aliases.clone(),
+            formality,
+            address_rules,
+            relationships_summary,
+            is_pinned: ch.is_locked,
+            ..GlossaryEntry::default()
+        });
+    }
+
+    merged
+}
+
 pub fn format_batch_glossary_line(g: &GlossaryEntry) -> String {
     let term = g.term.trim();
     let target = g.target.trim();
@@ -346,10 +408,20 @@ pub fn format_batch_glossary_line(g: &GlossaryEntry) -> String {
             .filter(|s| !s.is_empty())
             .map(|f| format!(" | {f}"))
             .unwrap_or_default();
+        let addr = g
+            .address_rules
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|a| {
+                let capped: String = a.chars().take(60).collect();
+                format!(" | {capped}")
+            })
+            .unwrap_or_default();
         if !has_arabic_letters(target) && !g.keep_original {
-            return format!("- {term} [{tag}{form}] (transliterate name into Arabic)");
+            return format!("- {term} [{tag}{form}{addr}] (transliterate name into Arabic)");
         }
-        return format!("- {term} = {target} [{tag}{form}]");
+        return format!("- {term} = {target} [{tag}{form}{addr}]");
     }
 
     let plural_part = match (
@@ -574,6 +646,103 @@ pub fn enrich_cues_with_speaker_metadata(
         .collect()
 }
 
+/// Enriches cue speaker tags using `SeriesBible` (even when `speaker_map` is empty,
+/// matching direct ASS `Name`/speaker tags) and falls back to `glossary` entries with
+/// known gender (`male`, `female`, `neutral`) when no `SeriesBible` match is found.
+pub fn enrich_cues_with_speaker_context(
+    cues: &[SubtitleCue],
+    speaker_map: &std::collections::HashMap<String, String>,
+    bible: Option<&subnova_core::SeriesBible>,
+    glossary: &[GlossaryEntry],
+) -> Vec<SubtitleCue> {
+    if bible.is_none() && glossary.is_empty() {
+        return cues.to_vec();
+    }
+
+    cues.iter()
+        .map(|cue| {
+            let mut enriched = cue.clone();
+            let Some(raw_speaker) = cue
+                .speaker
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return enriched;
+            };
+
+            if let Some(bible) = bible {
+                if let Some(ch) =
+                    crate::continuity::resolve_speaker_character(raw_speaker, speaker_map, bible)
+                {
+                    let mut meta = Vec::with_capacity(3);
+                    let gender = ch.gender.trim();
+                    if !gender.is_empty() {
+                        meta.push(gender);
+                    }
+                    let pronoun = ch.pronoun_lock.trim();
+                    if !pronoun.is_empty() {
+                        meta.push(pronoun);
+                    }
+                    let register = ch.speech_register.trim();
+                    if !register.is_empty() {
+                        meta.push(register);
+                    }
+                    let label = if meta.is_empty() {
+                        ch.name.trim().to_string()
+                    } else {
+                        format!("{} [{}]", ch.name.trim(), meta.join("|"))
+                    };
+                    enriched.speaker = Some(label);
+                    return enriched;
+                }
+            }
+
+            let lookup_name = speaker_map
+                .get(raw_speaker)
+                .or_else(|| {
+                    speaker_map
+                        .iter()
+                        .find(|(k, _)| k.trim().eq_ignore_ascii_case(raw_speaker))
+                        .map(|(_, v)| v)
+                })
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(raw_speaker);
+            let lookup_lower = lookup_name.to_ascii_lowercase();
+
+            if let Some((entry, gender_norm)) = glossary.iter().find_map(|g| {
+                let gender_norm = g.gender.as_deref()?.trim().to_ascii_lowercase();
+                if !matches!(gender_norm.as_str(), "male" | "female" | "neutral") {
+                    return None;
+                }
+                let term_trim = g.term.trim();
+                let matches = (!term_trim.is_empty()
+                    && term_trim.to_ascii_lowercase() == lookup_lower)
+                    || g.aliases.iter().any(|a| {
+                        let a_trim = a.trim();
+                        !a_trim.is_empty() && a_trim.to_ascii_lowercase() == lookup_lower
+                    });
+                matches.then_some((g, gender_norm))
+            }) {
+                let term_label = entry.term.trim();
+                let mut meta = vec![gender_norm.as_str()];
+                if let Some(formality) = entry
+                    .formality
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    meta.push(formality);
+                }
+                enriched.speaker = Some(format!("{term_label} [{}]", meta.join("|")));
+            }
+
+            enriched
+        })
+        .collect()
+}
+
 /// Builds a system prompt with an optional compact, token-bounded `SeriesBible`
 /// gender/pronoun lock block appended when active.
 pub fn build_system_prompt_with_bible(
@@ -667,6 +836,7 @@ pub fn build_system_prompt(
              - NO CONTEXT BLEED: Reference lines are read-only; never copy or repeat prior lines.\n\
              - GENDER & NUMBER: Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural from context; NEVER mix masculine and feminine forms for the same addressee within a cue or across consecutive turns.\n\
              - NO FEMININE OVER-GENERALIZATION: لا تستخدم صيغة التأنيث إلا إذا كان السياق أو الاسم يشير بوضوح إلى الشخصية الأنثوية، ولا تعمّمها على المتحدثين الذكور في نفس المشهد.\n\
+             - DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
              - STRICT GLOSSARY: Use exact Glossary terms with zero synonym switching.\n\
              - Zero Leaked English: Translate every word into Arabic; no ASS tags, metadata labels, or notes.{glossary_str}{custom_instruction_str}\n\n\
              Return ONLY valid JSON:\n\
@@ -699,7 +869,8 @@ pub fn build_system_prompt(
          4. STRICT LINE BOUNDARY: Map each [id] 1-to-1; never merge or split lines. NEVER pull words or phrases from the next line [N+1].\n\
          5. Zero Leaked English & Clean Text: Translate every English word unless listed in Glossary. Use exact Glossary terms with zero synonym switching. No ASS tags ({{...}}), backslashes, or notes.\n\
          6. Gender, Number & Context: Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural from Characters & Previous/Upcoming Context. NEVER mix masculine and feminine forms for the same addressee within a cue or across consecutive turns. NO CONTEXT BLEED (do not repeat previous endings).\n   \
-         - NO FEMININE OVER-GENERALIZATION: لا تستخدم صيغة التأنيث إلا إذا كان السياق أو الاسم يشير بوضوح إلى الشخصية الأنثوية، ولا تعمّمها على المتحدثين الذكور في نفس المشهد.{glossary_str}{custom_instruction_str}\n\n\
+         - NO FEMININE OVER-GENERALIZATION: لا تستخدم صيغة التأنيث إلا إذا كان السياق أو الاسم يشير بوضوح إلى الشخصية الأنثوية، ولا تعمّمها على المتحدثين الذكور في نفس المشهد.\n\
+         - DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.{glossary_str}{custom_instruction_str}\n\n\
          OUTPUT (STRICT JSON ARRAY ONLY):\n\
          [{{\"id\": 1, \"translation\": \"النص المترجم\"}}]"
     )
@@ -714,6 +885,14 @@ pub fn build_user_prompt(
     is_small_local: bool,
 ) -> String {
     let mut parts = Vec::new();
+    let fmt_spk = |c: &SubtitleCue| -> String {
+        c.speaker
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("{s}: "))
+            .unwrap_or_default()
+    };
 
     if config.isolated_retry {
         if !batch_glossary.is_empty() {
@@ -727,7 +906,8 @@ pub fn build_user_prompt(
             .iter()
             .map(|c| {
                 let (clean, _) = extract_clean_dialogue(&c.text);
-                format!("[{}] {}", c.id, clean)
+                let spk_part = fmt_spk(c);
+                format!("[{}] {}{}", c.id, spk_part, clean)
             })
             .collect();
         parts.push(format!(
@@ -749,7 +929,8 @@ pub fn build_user_prompt(
                 .iter()
                 .map(|c| {
                     let (clean, _) = extract_clean_dialogue(&c.text);
-                    format!("#{} {} => {}", c.id, clean, c.translated_text.trim())
+                    let spk_part = fmt_spk(c);
+                    format!("#{} {}{} => {}", c.id, spk_part, clean, c.translated_text.trim())
                 })
                 .collect();
             parts.push(format!(
@@ -768,13 +949,29 @@ pub fn build_user_prompt(
             .iter()
             .map(|c| {
                 let (clean, _) = extract_clean_dialogue(&c.text);
-                format!("[{}] {}", c.id, clean)
+                let spk_part = fmt_spk(c);
+                format!("[{}] {}{}", c.id, spk_part, clean)
             })
             .collect();
         parts.push(format!(
             "[TRANSLATE ONLY THE LINES BELOW TO ARABIC JSON]\n{}",
             cue_lines.join("\n")
         ));
+        if !context_next.is_empty() {
+            let next_lines: Vec<String> = context_next
+                .iter()
+                .take(2)
+                .map(|c| {
+                    let (clean_next, _) = extract_clean_dialogue(&c.text);
+                    let spk_part = fmt_spk(c);
+                    format!("#{} {}{}", c.id, spk_part, clean_next)
+                })
+                .collect();
+            parts.push(format!(
+                "[UPCOMING CONTEXT — READ ONLY, DO NOT TRANSLATE]\n{}",
+                next_lines.join("\n")
+            ));
+        }
         return parts.join("\n\n");
     }
 
@@ -1350,5 +1547,235 @@ mod alternatives_tests {
         // Empty / malformed
         assert!(parse_alternatives_response("", false).is_empty());
         assert!(parse_alternatives_response("not valid output at all", false).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod gender_speaker_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use subnova_core::{CharacterCard, SeriesBible};
+
+    fn test_config() -> TranslationConfig {
+        serde_json::from_str("{}").expect("default TranslationConfig")
+    }
+
+    fn test_bible() -> SeriesBible {
+        SeriesBible {
+            id: "b-1".to_string(),
+            title: "Test Show".to_string(),
+            arabic_title: "عرض".to_string(),
+            description: String::new(),
+            world_notes: String::new(),
+            default_formality: "formal".to_string(),
+            characters: vec![
+                CharacterCard {
+                    id: "c-eren".to_string(),
+                    bible_id: "b-1".to_string(),
+                    name: "Eren".to_string(),
+                    arabic_name: "إيرين".to_string(),
+                    aliases: vec![],
+                    gender: "male".to_string(),
+                    pronoun_lock: "أنتَ".to_string(),
+                    speech_register: "blunt".to_string(),
+                    addressing_notes: String::new(),
+                    relationship_notes: String::new(),
+                    is_locked: true,
+                    created_at: 0.0,
+                    updated_at: 0.0,
+                },
+                CharacterCard {
+                    id: "c-mikasa".to_string(),
+                    bible_id: "b-1".to_string(),
+                    name: "Mikasa".to_string(),
+                    arabic_name: "ميكاسا".to_string(),
+                    aliases: vec!["Mikasa Ackerman".to_string()],
+                    gender: "female".to_string(),
+                    pronoun_lock: "أنتِ".to_string(),
+                    speech_register: "stoic".to_string(),
+                    addressing_notes: String::new(),
+                    relationship_notes: String::new(),
+                    is_locked: true,
+                    created_at: 0.0,
+                    updated_at: 0.0,
+                },
+                CharacterCard {
+                    id: "c-hange".to_string(),
+                    bible_id: "b-1".to_string(),
+                    name: "Hange".to_string(),
+                    arabic_name: "هانجي".to_string(),
+                    aliases: vec!["Zoë".to_string()],
+                    gender: "female".to_string(),
+                    pronoun_lock: "أنتِ".to_string(),
+                    speech_register: "energetic".to_string(),
+                    addressing_notes: "Address Levi casually and always keep feminine verbs in Arabic dialogue without drift".to_string(),
+                    relationship_notes: "Squad leader".to_string(),
+                    is_locked: false,
+                    created_at: 0.0,
+                    updated_at: 0.0,
+                },
+            ],
+            created_at: 0.0,
+            updated_at: 0.0,
+        }
+    }
+
+    #[test]
+    fn local_and_isolated_user_prompts_preserve_speaker_and_upcoming_context() {
+        let mut cfg = test_config();
+        cfg.translation_preset = Some(TranslationPresetSetting::Balanced);
+
+        let prev = vec![SubtitleCue {
+            id: 1,
+            text: "Are you okay?".to_string(),
+            translated_text: "هل أنت بخير؟".to_string(),
+            speaker: Some("Mikasa [female]".to_string()),
+            ..Default::default()
+        }];
+        let cues = vec![SubtitleCue {
+            id: 2,
+            text: "I am fine.".to_string(),
+            speaker: Some("Eren [male]".to_string()),
+            ..Default::default()
+        }];
+        let next = vec![
+            SubtitleCue {
+                id: 3,
+                text: "Let's move out!".to_string(),
+                speaker: Some("Armin [male]".to_string()),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 4,
+                text: "Right behind you.".to_string(),
+                speaker: Some("Mikasa [female]".to_string()),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 5,
+                text: "Should be capped out.".to_string(),
+                speaker: Some("Jean [male]".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let local_user = build_user_prompt(&cfg, &cues, &prev, &next, &[], true);
+        assert!(local_user.contains("#1 Mikasa [female]: Are you okay? => هل أنت بخير؟"));
+        assert!(local_user.contains("[2] Eren [male]: I am fine."));
+        assert!(local_user.contains("[UPCOMING CONTEXT — READ ONLY, DO NOT TRANSLATE]"));
+        assert!(local_user.contains("#3 Armin [male]: Let's move out!"));
+        assert!(local_user.contains("#4 Mikasa [female]: Right behind you."));
+        assert!(!local_user.contains("#5 Jean [male]"));
+
+        let mut iso_cfg = cfg.clone();
+        iso_cfg.isolated_retry = true;
+        let iso_user = build_user_prompt(&iso_cfg, &cues, &prev, &next, &[], true);
+        assert!(iso_user.contains("[2] Eren [male]: I am fine."));
+
+        let local_sys = build_system_prompt(&cfg, &[], true);
+        let cloud_sys = build_system_prompt(&cfg, &[], false);
+        assert!(local_sys.contains("DEFAULT MASCULINE WHEN AMBIGUOUS"));
+        assert!(cloud_sys.contains("DEFAULT MASCULINE WHEN AMBIGUOUS"));
+    }
+
+    #[test]
+    fn enrich_cues_with_speaker_context_handles_empty_speaker_map_and_glossary_fallback() {
+        let bible = test_bible();
+        let empty_map: HashMap<String, String> = HashMap::new();
+        let glossary = vec![GlossaryEntry {
+            term: "Historia".to_string(),
+            target: "هيستوريا".to_string(),
+            gender: Some("female".to_string()),
+            formality: Some("royal".to_string()),
+            aliases: vec!["Krista".to_string()],
+            ..Default::default()
+        }];
+        let cues = vec![
+            SubtitleCue {
+                id: 1,
+                text: "Stay back.".to_string(),
+                speaker: Some("Mikasa".to_string()),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 2,
+                text: "Wait for me!".to_string(),
+                speaker: Some("krista".to_string()),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 3,
+                text: "Open the gate.".to_string(),
+                speaker: Some("Guard".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        // Legacy helper remains a strict no-op when speaker_map is empty.
+        assert_eq!(
+            enrich_cues_with_speaker_metadata(&cues, &empty_map, Some(&bible)),
+            cues
+        );
+
+        // New helper enriches direct ASS speakers from SeriesBible without speaker_map,
+        // and falls back to glossary gender/formality.
+        let enriched =
+            enrich_cues_with_speaker_context(&cues, &empty_map, Some(&bible), &glossary);
+        assert_eq!(
+            enriched[0].speaker.as_deref(),
+            Some("Mikasa [female|أنتِ|stoic]")
+        );
+        assert_eq!(
+            enriched[1].speaker.as_deref(),
+            Some("Historia [female|royal]")
+        );
+        assert_eq!(enriched[2].speaker.as_deref(), Some("Guard"));
+
+        // Works Archive / glossary-only path when SeriesBible is None.
+        let glossary_only =
+            enrich_cues_with_speaker_context(&cues, &empty_map, None, &glossary);
+        assert_eq!(glossary_only[0].speaker.as_deref(), Some("Mikasa"));
+        assert_eq!(
+            glossary_only[1].speaker.as_deref(),
+            Some("Historia [female|royal]")
+        );
+    }
+
+    #[test]
+    fn merge_series_bible_into_glossary_feeds_mid_episode_characters_without_overwriting() {
+        let bible = test_bible();
+        let user_glossary = vec![GlossaryEntry {
+            term: "eren".to_string(),
+            target: "إيرين ييغر".to_string(),
+            gender: Some("male".to_string()),
+            ..Default::default()
+        }];
+
+        let merged = merge_series_bible_into_glossary(&bible, &user_glossary);
+        let eren_entries: Vec<&GlossaryEntry> = merged
+            .iter()
+            .filter(|g| g.term.eq_ignore_ascii_case("eren"))
+            .collect();
+        assert_eq!(eren_entries.len(), 1);
+        assert_eq!(eren_entries[0].target, "إيرين ييغر");
+
+        let mid_cue = SubtitleCue {
+            id: 42,
+            text: "Hange found a clue!".to_string(),
+            ..Default::default()
+        };
+        let matched = match_batch_glossary(&merged, &[mid_cue], &[], &[]);
+        let hange = matched
+            .iter()
+            .find(|g| g.term == "Hange")
+            .expect("mid-episode SeriesBible character matched for batch");
+        assert_eq!(hange.target, "هانجي");
+        assert_eq!(hange.category.as_deref(), Some("character"));
+        assert_eq!(hange.gender.as_deref(), Some("female"));
+
+        let line = format_batch_glossary_line(hange);
+        assert!(line.contains("FEMALE / مؤنث"));
+        assert!(line.contains("Address Levi casually"));
+        assert!(!line.contains("without drift"));
     }
 }

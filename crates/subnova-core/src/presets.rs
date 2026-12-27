@@ -66,7 +66,7 @@ pub fn all_translation_presets() -> Vec<TranslationPresetSpec> {
             description_ar: "توازن مثالي بين السرعة ودقة السياق.".to_string(),
             batch_size: Some(5),
             prev_ctx: Some(3),
-            next_ctx: Some(0),
+            next_ctx: Some(1),
             temperature: Some(0.15),
             repeat_penalty: Some(1.05),
             qa_mode: QAMode::Standard,
