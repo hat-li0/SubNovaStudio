@@ -168,11 +168,13 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
     <div className="flex flex-col gap-3">
       {/* Provider Category Toggle */}
       <div className="flex flex-col gap-1.5">
-        <label className="font-semibold text-slate-200 flex items-center justify-between text-xs">
+        <label className="font-semibold text-studio-primary flex items-center justify-between text-xs">
           <span>{isAr ? 'مزوّد محرك الذكاء الاصطناعي' : 'AI Engine Provider'}</span>
           <span
-            className={`px-1.5 py-0.5 rounded text-[10px] ${
-              isLocal ? 'bg-emerald-950 text-emerald-400' : 'bg-indigo-950 text-indigo-400'
+            className={`px-1.5 py-0.5 rounded-badge text-[10px] border ${
+              isLocal
+                ? 'bg-status-success/10 border-status-success/35 text-status-success'
+                : 'bg-accent-indigo-soft border-accent-indigo/35 text-accent-indigo'
             }`}
           >
             {isLocal
@@ -184,17 +186,19 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
                 : 'Ultra-Fast Cloud'}
           </span>
         </label>
-        <div className="grid grid-cols-2 gap-1.5 p-1 bg-obsidian-canvas rounded-md border border-obsidian-border">
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-studio-canvas rounded-panel border border-studio-border">
           <button
             type="button"
             onClick={() => {
               if (!isLocal) setProvider('ollama');
             }}
-            className={`flex items-center justify-center gap-1.5 py-1.5 rounded text-xs font-medium transition-colors ${
-              isLocal ? 'bg-obsidian-hover text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+            className={`flex items-center justify-center gap-1.5 py-1.5 rounded-control text-xs font-medium transition-colors ${
+              isLocal
+                ? 'bg-studio-elevated border border-accent-primary/40 text-studio-primary shadow-sm'
+                : 'border border-transparent text-studio-secondary hover:text-studio-primary hover:bg-studio-hover/60'
             }`}
           >
-            <Cpu className="w-3.5 h-3.5 text-emerald-400" />
+            <Cpu className="w-3.5 h-3.5 text-accent-primary" />
             <span>{isAr ? 'ذكاء محلي' : 'Local AI'}</span>
           </button>
           <button
@@ -202,11 +206,13 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
             onClick={() => {
               if (isLocal) setProvider('gemini');
             }}
-            className={`flex items-center justify-center gap-1.5 py-1.5 rounded text-xs font-medium transition-colors ${
-              !isLocal ? 'bg-obsidian-hover text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+            className={`flex items-center justify-center gap-1.5 py-1.5 rounded-control text-xs font-medium transition-colors ${
+              !isLocal
+                ? 'bg-studio-elevated border border-accent-indigo/45 text-studio-primary shadow-sm'
+                : 'border border-transparent text-studio-secondary hover:text-studio-primary hover:bg-studio-hover/60'
             }`}
           >
-            <Cloud className="w-3.5 h-3.5 text-indigo-400" />
+            <Cloud className="w-3.5 h-3.5 text-accent-indigo" />
             <span>{isAr ? 'ذكاء سحابي' : 'Cloud AI'}</span>
           </button>
         </div>
@@ -215,13 +221,13 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
       {/* Subtype and Model */}
       <div className="grid grid-cols-2 gap-2 text-xs">
         <div>
-          <label className="text-[11px] text-slate-400 mb-1 block">
+          <label className="text-[11px] text-studio-secondary mb-1 block">
             {isAr ? 'نوع المحرك' : 'Engine Type'}
           </label>
           <select
             value={config.provider}
             onChange={(e) => setProvider(e.target.value as any)}
-            className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-slate-200 outline-none"
+            className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary outline-none focus:border-accent-primary"
           >
             {isLocal ? (
               <>
@@ -249,7 +255,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
         </div>
 
         <div>
-          <label className="text-[11px] text-slate-400 mb-1 flex items-center justify-between">
+          <label className="text-[11px] text-studio-secondary mb-1 flex items-center justify-between">
             <span>{isAr ? 'النموذج' : 'Model'}</span>
             <button
               type="button"
@@ -260,7 +266,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
                 onRefreshModels();
               }}
               disabled={isLoadingModels}
-              className="text-indigo-400 hover:text-indigo-300 flex items-center gap-0.5"
+              className="text-accent-primary hover:text-accent-hover flex items-center gap-0.5 transition-colors"
               title={
                 isAr
                   ? 'تحديث قائمة النماذج من الخادم'
@@ -274,7 +280,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
           <select
             value={config.model}
             onChange={(e) => setModel(e.target.value)}
-            className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-slate-200 outline-none"
+            className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1.5 text-studio-primary outline-none focus:border-accent-primary"
           >
             {availableModels.length > 0 ? (
               availableModels.map((m) => {

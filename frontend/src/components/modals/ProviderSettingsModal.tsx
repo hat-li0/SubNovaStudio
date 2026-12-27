@@ -12,6 +12,7 @@ import { ModelManagerPanel } from '../local-ai/ModelManagerPanel';
 import {
   Archive,
   Check,
+  ChevronDown,
   Copy,
   Cpu,
   ExternalLink,
@@ -80,6 +81,8 @@ export const ProviderSettingsModal: React.FC<Props> = ({
     setAvailableModels,
     setAvailableModelDetails,
     setReducedVisualEffects,
+    setSmoothPcMode,
+    setGpuYieldMs,
   } = useSettingsStore();
 
   const currentProviderKey = apiKeys[config.provider] ?? config.api_key ?? '';
@@ -99,6 +102,9 @@ export const ProviderSettingsModal: React.FC<Props> = ({
   const [disableWebviewGpu, setDisableWebviewGpu] = useState(true);
   const [lowerBackendPriority, setLowerBackendPriority] = useState(true);
   const [localReducedFx, setLocalReducedFx] = useState(reducedVisualEffects);
+  const [localSmoothPcMode, setLocalSmoothPcMode] = useState(config.smooth_pc_mode !== false);
+  const [localGpuYieldMs, setLocalGpuYieldMs] = useState(config.gpu_yield_ms ?? 150);
+  const [showAdvancedHardware, setShowAdvancedHardware] = useState(false);
   const [restartRequired, setRestartRequired] = useState(false);
   const [vaultKeyInfo, setVaultKeyInfo] = useState<{ configured: boolean; masked: string } | null>(null);
   const [testResult, setTestResult] = useState<{
@@ -183,6 +189,9 @@ export const ProviderSettingsModal: React.FC<Props> = ({
       draftEmbeddedModelRef.current = null;
       setDraftProvider(state.config.provider);
       setLocalReducedFx(state.reducedVisualEffects);
+      setLocalSmoothPcMode(state.config.smooth_pc_mode !== false);
+      setLocalGpuYieldMs(state.config.gpu_yield_ms ?? 150);
+      setShowAdvancedHardware(false);
       setTestResult(null);
       setBundleReport(null);
       setUpdateStatus(null);
@@ -321,6 +330,13 @@ export const ProviderSettingsModal: React.FC<Props> = ({
         setEndpointUrl(trimmedEndpoint);
       }
       setReducedVisualEffects(localReducedFx);
+      const currentSmooth = useSettingsStore.getState().config.smooth_pc_mode !== false;
+      if (localSmoothPcMode !== currentSmooth) {
+        setSmoothPcMode(localSmoothPcMode);
+      }
+      if (localGpuYieldMs !== (useSettingsStore.getState().config.gpu_yield_ms ?? 150)) {
+        setGpuYieldMs(localGpuYieldMs);
+      }
 
       if (trimmedKey && draftProvider !== 'embedded') {
         setApiKey(trimmedKey);
@@ -693,6 +709,81 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     className="mt-0.5 rounded border-studio-border bg-studio-elevated accent-accent-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
                   />
                 </label>
+              </div>
+
+              {/* Collapsible Performance & Hardware (Advanced) — Collapsed by default */}
+              <div className="rounded-panel border border-studio-border bg-studio-canvas overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedHardware((prev) => !prev)}
+                  aria-expanded={showAdvancedHardware}
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 min-h-[44px] sm:min-h-0 text-start hover:bg-studio-hover/60 transition-colors"
+                >
+                  <div className="flex items-center gap-2 text-xs font-bold text-studio-primary">
+                    <SlidersHorizontal className="w-4 h-4 text-accent-indigo shrink-0" aria-hidden="true" />
+                    <span>
+                      {isAr ? 'الأداء والعتاد (متقدم)' : 'Performance & Hardware (Advanced)'}
+                    </span>
+                  </div>
+                  <ChevronDown
+                    className={`w-4 h-4 text-studio-secondary shrink-0 transition-transform duration-150 ${
+                      showAdvancedHardware ? '' : '-rotate-90 rtl:rotate-90'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {showAdvancedHardware && (
+                  <div className="p-4 pt-3 border-t border-studio-border-subtle space-y-4">
+                    <label className="flex items-start justify-between gap-3 cursor-pointer">
+                      <div className="space-y-0.5">
+                        <span className="block text-xs font-semibold text-studio-primary">
+                          {t('aiGpuSmoothTitle')}
+                        </span>
+                        <span className="block text-[11px] text-studio-secondary leading-relaxed">
+                          {localSmoothPcMode
+                            ? t('aiGpuSmoothOn', { ms: localGpuYieldMs })
+                            : t('aiGpuSmoothOff')}
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={localSmoothPcMode}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          setLocalSmoothPcMode(enabled);
+                          setLocalGpuYieldMs((prev) =>
+                            enabled ? (prev >= 60 ? prev : 150) : 0
+                          );
+                        }}
+                        className="mt-0.5 rounded border-studio-border bg-studio-elevated accent-accent-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
+                      />
+                    </label>
+
+                    <div className="pt-3 border-t border-studio-border-subtle space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] text-studio-secondary">
+                        <span>{t('aiGpuYieldLabel')}</span>
+                        <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">
+                          {localGpuYieldMs} ms
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={500}
+                        step={10}
+                        value={Math.min(500, localGpuYieldMs)}
+                        onChange={(e) => setLocalGpuYieldMs(parseInt(e.target.value, 10))}
+                        className="w-full accent-accent-primary cursor-pointer"
+                      />
+                      <div className="flex items-center justify-between text-[11px] text-studio-secondary font-mono tabular-nums">
+                        <span>{t('aiGpuYieldFast')}</span>
+                        <span>{t('aiGpuYieldBalanced')}</span>
+                        <span>{t('aiGpuYieldSmooth')}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

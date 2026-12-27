@@ -13,7 +13,7 @@ import { useWorksStore } from '../../store/worksStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { ARABIC_FONTS, DEFAULT_ARABIC_FONT, SOURCE_DEFAULT_FONT } from '../../core/arabicFonts';
 import { listAssHeaderFonts } from '../../core/subtitleLayout';
-import { RotateCcw, Calculator, Zap, ChevronDown, ChevronRight, Sliders, Sparkles, BookMarked, Filter, Type, Eye } from 'lucide-react';
+import { RotateCcw, Calculator, Zap, ChevronDown, Sliders, Sparkles, BookMarked, Filter, Type, Eye, Cpu } from 'lucide-react';
 
 const FontBrowserModal = React.lazy(() =>
   import('../modals/FontBrowserModal').then((m) => ({ default: m.FontBrowserModal }))
@@ -31,13 +31,9 @@ export const AIProviderPanel: React.FC = () => {
   const setRepeatPenalty = useSettingsStore((s) => s.setRepeatPenalty);
   const setTopP = useSettingsStore((s) => s.setTopP);
   const setMinP = useSettingsStore((s) => s.setMinP);
-  const setSmoothPcMode = useSettingsStore((s) => s.setSmoothPcMode);
-  const setGpuYieldMs = useSettingsStore((s) => s.setGpuYieldMs);
   const setLocalNumBatch = useSettingsStore((s) => s.setLocalNumBatch);
   const setLocalNumCtx = useSettingsStore((s) => s.setLocalNumCtx);
   const setContextPrevCount = useSettingsStore((s) => s.setContextPrevCount);
-  const reducedVisualEffects = useSettingsStore((s) => s.reducedVisualEffects);
-  const setReducedVisualEffects = useSettingsStore((s) => s.setReducedVisualEffects);
   const setTranslateGemmaFastProfile = useSettingsStore((s) => s.setTranslateGemmaFastProfile);
   const setGemma4FastProfile = useSettingsStore((s) => s.setGemma4FastProfile);
   const [isFontBrowserOpen, setIsFontBrowserOpen] = useState(false);
@@ -72,7 +68,9 @@ export const AIProviderPanel: React.FC = () => {
   const activePresetId = (config.translation_preset && config.translation_preset !== 'auto'
     ? config.translation_preset
     : 'custom');
+  const isCustomPreset = activePresetId === 'custom';
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showLocalOptions, setShowLocalOptions] = useState(false);
 
   useEffect(() => {
     hydratePresetsAndSettings();
@@ -272,49 +270,229 @@ export const AIProviderPanel: React.FC = () => {
             );
           })}
         </div>
-        <div dir="ltr" className="flex items-center justify-between text-[11px] text-studio-secondary pt-1 border-t border-studio-border-subtle font-mono tabular-nums ltr-isolated">
-          <span>QA: {config.qa_mode || 'standard'}</span>
-          <span>Ctx: {config.context_prev_count ?? 0}/{config.context_next_count ?? 0}</span>
-          <span>T: {config.temperature}</span>
-        </div>
+        {!isCustomPreset && (
+          <div className="flex items-center justify-between gap-2 pt-1.5 mt-0.5 border-t border-studio-border-subtle">
+            <div
+              dir="ltr"
+              className="flex items-center gap-1.5 text-[11px] text-studio-secondary font-mono tabular-nums truncate ltr-isolated"
+            >
+              <span>
+                Batch: <span className="text-studio-primary font-semibold">{config.batch_size}</span>
+              </span>
+              <span className="text-studio-muted">·</span>
+              <span>
+                Ctx: <span className="text-studio-primary font-semibold">{config.context_prev_count ?? 0}/{config.context_next_count ?? 0}</span>
+              </span>
+              <span className="text-studio-muted">·</span>
+              <span>
+                Temp: <span className="text-studio-primary font-semibold">{config.temperature}</span>
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={isTranslating}
+              onClick={() => setTranslationPreset('custom')}
+              className="px-2 py-0.5 rounded-badge bg-accent-indigo-soft hover:bg-accent-indigo/25 border border-accent-indigo/35 text-accent-indigo text-[11px] font-semibold shrink-0 transition-colors disabled:opacity-50"
+            >
+              {locale === 'ar' ? 'تخصيص' : 'Customize'}
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Sliding Context Window Control (Last 3-5 translated lines) */}
-      <div className="flex flex-col gap-1.5 bg-studio-canvas p-2.5 rounded-panel border border-studio-border">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-studio-primary">{t('aiPrevContextLines')}</span>
-          <div className="flex items-center gap-1">
-            {[0, 3, 4, 5].map((cnt) => (
-              <button
-                key={cnt}
-                type="button"
+      {/* Custom Manual Controls (Revealed only when Custom preset is active) */}
+      {isCustomPreset && (
+        <div className="flex flex-col gap-3 bg-studio-canvas p-3 rounded-panel border border-accent-primary/30 transition-all duration-200">
+          {/* Batch Size Quick Pills + Input */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-studio-primary">{t('batchSizeLabel')}</span>
+            <div className="flex flex-wrap items-center gap-1">
+              {[1, 5, 8, 15, 25].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  dir="ltr"
+                  disabled={isTranslating}
+                  onClick={() => setBatchSize(preset)}
+                  className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] font-mono tabular-nums ltr-isolated border transition-colors disabled:opacity-50 ${
+                    config.batch_size === preset
+                      ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
+                      : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+              <input
+                type="number"
                 dir="ltr"
-                onClick={() => setContextPrevCount(cnt)}
-                className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] font-mono tabular-nums ltr-isolated border transition-colors ${
-                  (config.context_prev_count ?? 4) === cnt
-                    ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
-                    : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
+                min={1}
+                max={50}
+                step={1}
+                disabled={isTranslating}
+                value={config.batch_size}
+                onChange={(e) => setBatchSize(Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1)))}
+                aria-label={t('batchSizeLabel')}
+                className="w-14 bg-studio-elevated border border-studio-border rounded-control px-1.5 py-1 text-center font-mono tabular-nums text-xs text-accent-primary outline-none focus:border-accent-primary ltr-isolated disabled:opacity-50"
+              />
+            </div>
+          </div>
+          {isTranslateGemma && config.batch_size > 3 && (
+            <div className="text-[11px] text-status-warning bg-status-warning/10 border border-status-warning/35 rounded-control px-2.5 py-1.5 leading-relaxed">
+              💡 {t('translateGemmaBatchTip')}
+            </div>
+          )}
+
+          {/* Concurrency & Temperature */}
+          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-studio-border-subtle">
+            <div>
+              <div className="flex justify-between text-[11px] text-studio-secondary mb-1">
+                <span>{locale === 'ar' ? 'المهام المتوازية' : 'Workers'}</span>
+                <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.concurrency}</span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={10}
+                disabled={isTranslating}
+                value={config.concurrency}
+                onChange={(e) => setConcurrency(parseInt(e.target.value, 10))}
+                className="w-full accent-accent-primary cursor-pointer disabled:opacity-50"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[11px] text-studio-secondary mb-1">
+                <span>{locale === 'ar' ? 'الحرارة' : 'Temp'}</span>
+                <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.temperature}</span>
+              </div>
+              <input
+                type="range"
+                min={0.0}
+                max={1.0}
+                step={0.05}
+                disabled={isTranslating}
+                value={config.temperature}
+                onChange={(e) => setTemperature(parseFloat(e.target.value))}
+                className="w-full accent-accent-primary cursor-pointer disabled:opacity-50"
+              />
+            </div>
+          </div>
+
+          {/* Sliding Context Window Control */}
+          <div className="flex flex-col gap-1.5 pt-2 border-t border-studio-border-subtle">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-studio-primary">{t('aiPrevContextLines')}</span>
+              <div className="flex items-center gap-1">
+                {[0, 3, 4, 5].map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    dir="ltr"
+                    disabled={isTranslating}
+                    onClick={() => setContextPrevCount(cnt)}
+                    className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] font-mono tabular-nums ltr-isolated border transition-colors disabled:opacity-50 ${
+                      (config.context_prev_count ?? 4) === cnt
+                        ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
+                        : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
+                    }`}
+                  >
+                    {cnt}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={8}
+              step={1}
+              disabled={isTranslating}
+              value={Math.min(8, config.context_prev_count ?? 4)}
+              onChange={(e) => setContextPrevCount(parseInt(e.target.value, 10))}
+              className="w-full accent-accent-primary cursor-pointer disabled:opacity-50"
+            />
+            <span className="text-[11px] text-studio-secondary">
+              {t('aiPrevContextHint', { count: config.context_prev_count ?? 4 })}
+            </span>
+          </div>
+
+          {/* Advanced Sampling Controls (Collapsible inside Custom card) */}
+          <div className="border border-studio-border rounded-control overflow-hidden bg-studio-surface/60">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced(!showAdvanced)}
+              aria-expanded={showAdvanced}
+              className="w-full flex items-center justify-between px-2.5 py-2 min-h-[40px] sm:min-h-0 text-start hover:bg-studio-hover transition-colors"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-medium text-studio-primary">
+                <Sliders className="w-3.5 h-3.5 text-accent-indigo" />
+                <span>{t('aiAdvancedSampling')}</span>
+              </div>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-studio-secondary transition-transform duration-150 ${
+                  showAdvanced ? '' : '-rotate-90 rtl:rotate-90'
                 }`}
-              >
-                {cnt}
-              </button>
-            ))}
+              />
+            </button>
+
+            {showAdvanced && (
+              <div className="p-2.5 pt-2 flex flex-col gap-2 border-t border-studio-border-subtle">
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
+                      <span>{locale === 'ar' ? 'منع التكرار' : 'Penalty'}</span>
+                      <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.repeat_penalty ?? 1.18}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.0}
+                      max={1.5}
+                      step={0.02}
+                      value={config.repeat_penalty ?? 1.18}
+                      onChange={(e) => setRepeatPenalty(parseFloat(e.target.value))}
+                      className="w-full accent-accent-primary cursor-pointer"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
+                      <span>{locale === 'ar' ? 'تنوع Top-P' : 'Top-P'}</span>
+                      <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.top_p ?? 0.85}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={1.0}
+                      step={0.05}
+                      value={config.top_p ?? 0.85}
+                      onChange={(e) => setTopP(parseFloat(e.target.value))}
+                      className="w-full accent-accent-primary cursor-pointer"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
+                      <span>{locale === 'ar' ? 'حد Min-P' : 'Min-P'}</span>
+                      <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.min_p ?? 0.05}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.01}
+                      max={0.2}
+                      step={0.01}
+                      value={config.min_p ?? 0.05}
+                      onChange={(e) => setMinP(parseFloat(e.target.value))}
+                      className="w-full accent-accent-primary cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-status-success bg-status-success/10 border border-status-success/25 rounded-control p-2 leading-relaxed">
+                  {t('aiQuantTip')}
+                </div>
+              </div>
+            )}
           </div>
         </div>
-        <input
-          type="range"
-          min={0}
-          max={8}
-          step={1}
-          disabled={isTranslating}
-          value={Math.min(8, config.context_prev_count ?? 4)}
-          onChange={(e) => setContextPrevCount(parseInt(e.target.value, 10))}
-          className="w-full accent-accent-primary cursor-pointer disabled:opacity-50"
-        />
-        <span className="text-[11px] text-studio-secondary">
-          {t('aiPrevContextHint', { count: config.context_prev_count ?? 4 })}
-        </span>
-      </div>
+      )}
 
       {/* Style Preset */}
       <div>
@@ -469,350 +647,148 @@ export const AIProviderPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* Manual Batch Size & Hardware Tuning Controls */}
-      <div className="flex flex-col gap-2 bg-studio-canvas p-2.5 rounded-panel border border-studio-border">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-studio-primary">{t('batchSizeLabel')}</span>
-          <div className="flex flex-wrap items-center gap-1">
-            {[1, 5, 8, 15, 25].map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                dir="ltr"
-                disabled={isTranslating}
-                onClick={() => setBatchSize(preset)}
-                className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] font-mono tabular-nums ltr-isolated border transition-colors disabled:opacity-50 ${
-                  config.batch_size === preset
-                    ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
-                    : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
-                }`}
-              >
-                {preset}
-              </button>
-            ))}
-            <input
-              type="number"
-              dir="ltr"
-              min={1}
-              max={50}
-              step={1}
-              disabled={isTranslating}
-              value={config.batch_size}
-              onChange={(e) => setBatchSize(Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1)))}
-              aria-label={t('batchSizeLabel')}
-              className="w-14 bg-studio-elevated border border-studio-border rounded-control px-1.5 py-1 text-center font-mono tabular-nums text-xs text-accent-primary outline-none focus:border-accent-primary ltr-isolated disabled:opacity-50"
-            />
-          </div>
-        </div>
-        {isTranslateGemma && config.batch_size > 3 && (
-          <div className="text-[11px] text-status-warning bg-status-warning/10 border border-status-warning/35 rounded-control px-2.5 py-1.5 leading-relaxed">
-            💡 {t('translateGemmaBatchTip')}
-          </div>
-        )}
-        <div className="grid grid-cols-3 gap-2">
-          <div>
-            <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
-              <span>{locale === 'ar' ? 'حجم الدفعة' : 'Batch'}</span>
-              <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.batch_size}</span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={50}
-              step={1}
-              disabled={isTranslating}
-              value={Math.min(50, config.batch_size)}
-              onChange={(e) => setBatchSize(parseInt(e.target.value, 10))}
-              className="w-full accent-accent-primary cursor-pointer disabled:opacity-50"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
-              <span>{locale === 'ar' ? 'المهام المتوازية' : 'Workers'}</span>
-              <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.concurrency}</span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={10}
-              value={config.concurrency}
-              onChange={(e) => setConcurrency(parseInt(e.target.value, 10))}
-              className="w-full accent-accent-primary cursor-pointer"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
-              <span>{locale === 'ar' ? 'الحرارة' : 'Temp'}</span>
-              <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.temperature}</span>
-            </div>
-            <input
-              type="range"
-              min={0.0}
-              max={1.0}
-              step={0.05}
-              value={config.temperature}
-              onChange={(e) => setTemperature(parseFloat(e.target.value))}
-              className="w-full accent-accent-primary cursor-pointer"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Advanced Sampling Controls (Collapsible) */}
-      <div className="shrink-0 border border-studio-border rounded-panel overflow-hidden bg-studio-canvas">
-        <button
-          type="button"
-          onClick={() => setShowAdvanced(!showAdvanced)}
-          className="w-full flex items-center justify-between p-2.5 min-h-[44px] sm:min-h-0 text-start hover:bg-studio-hover transition-colors"
-        >
-          <div className="flex items-center gap-1.5 text-xs font-medium text-studio-primary">
-            <Sliders className="w-3.5 h-3.5 text-accent-primary" />
-            <span>{t('aiAdvancedSampling')}</span>
-          </div>
-          {showAdvanced ? (
-            <ChevronDown className="w-3.5 h-3.5 text-studio-secondary" />
-          ) : (
-            <ChevronRight className="w-3.5 h-3.5 text-studio-secondary" />
-          )}
-        </button>
-
-        {showAdvanced && (
-          <div className="p-2.5 pt-2 flex flex-col gap-2 border-t border-studio-border-subtle">
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
-                  <span>{locale === 'ar' ? 'منع التكرار' : 'Penalty'}</span>
-                  <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.repeat_penalty ?? 1.18}</span>
-                </div>
-                <input
-                  type="range"
-                  min={1.0}
-                  max={1.5}
-                  step={0.02}
-                  value={config.repeat_penalty ?? 1.18}
-                  onChange={(e) => setRepeatPenalty(parseFloat(e.target.value))}
-                  className="w-full accent-accent-primary cursor-pointer"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
-                  <span>{locale === 'ar' ? 'تنوع Top-P' : 'Top-P'}</span>
-                  <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.top_p ?? 0.85}</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.1}
-                  max={1.0}
-                  step={0.05}
-                  value={config.top_p ?? 0.85}
-                  onChange={(e) => setTopP(parseFloat(e.target.value))}
-                  className="w-full accent-accent-primary cursor-pointer"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
-                  <span>{locale === 'ar' ? 'حد Min-P' : 'Min-P'}</span>
-                  <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.min_p ?? 0.05}</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.01}
-                  max={0.2}
-                  step={0.01}
-                  value={config.min_p ?? 0.05}
-                  onChange={(e) => setMinP(parseFloat(e.target.value))}
-                  className="w-full accent-accent-primary cursor-pointer"
-                />
-              </div>
-            </div>
-
-            <div className="text-[11px] text-status-success bg-status-success/10 border border-status-success/25 rounded-control p-2 leading-relaxed">
-              {t('aiQuantTip')}
-            </div>
-          </div>
-        )}
-      </div>
-
+      {/* Local Model Profiles & Ollama Options (Collapsible to keep sidebar uncluttered) */}
       {isLocalProvider && (
-        <div className="flex flex-col gap-2 bg-studio-canvas border border-studio-border rounded-panel p-2.5">
-          {/* Smooth PC / Anti-Freeze Toggle */}
-          <label className="flex items-center justify-between gap-2 cursor-pointer">
-            <div className="flex flex-col">
-              <span className="text-xs font-semibold text-studio-primary">
-                {t('aiGpuSmoothTitle')}
-              </span>
-              <span className="text-[11px] text-studio-secondary">
-                {config.smooth_pc_mode !== false
-                  ? t('aiGpuSmoothOn', { ms: config.gpu_yield_ms ?? 150 })
-                  : t('aiGpuSmoothOff')}
-              </span>
+        <div className="shrink-0 border border-studio-border rounded-panel overflow-hidden bg-studio-canvas">
+          <button
+            type="button"
+            onClick={() => setShowLocalOptions(!showLocalOptions)}
+            aria-expanded={showLocalOptions}
+            className="w-full flex items-center justify-between p-2.5 min-h-[40px] sm:min-h-0 text-start hover:bg-studio-hover transition-colors"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-medium text-studio-primary">
+              <Cpu className="w-3.5 h-3.5 text-accent-indigo" />
+              <span>{locale === 'ar' ? 'خيارات النموذج المحلي' : 'Local Model Options'}</span>
             </div>
-            <input
-              type="checkbox"
-              checked={config.smooth_pc_mode !== false}
-              onChange={(e) => setSmoothPcMode(e.target.checked)}
-              className="rounded border-studio-border bg-studio-elevated accent-accent-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-studio-secondary transition-transform duration-150 ${
+                showLocalOptions ? '' : '-rotate-90 rtl:rotate-90'
+              }`}
             />
-          </label>
+          </button>
 
-          {/* GPU Cooldown / Yield Slider */}
-          <div className="pt-1.5 border-t border-studio-border-subtle">
-            <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
-              <span>{t('aiGpuYieldLabel')}</span>
-              <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.gpu_yield_ms ?? 150} ms</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={500}
-              step={10}
-              value={Math.min(500, config.gpu_yield_ms ?? 150)}
-              onChange={(e) => setGpuYieldMs(parseInt(e.target.value))}
-              className="w-full accent-accent-primary cursor-pointer"
-            />
-            <div className="flex justify-between text-[11px] text-studio-secondary font-mono tabular-nums">
-              <span>{t('aiGpuYieldFast')}</span>
-              <span>{t('aiGpuYieldBalanced')}</span>
-              <span>{t('aiGpuYieldSmooth')}</span>
-            </div>
-          </div>
-
-          {/* Ollama-specific num_batch & num_ctx controls */}
-          {config.provider === 'ollama' && (
-            <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-studio-border-subtle">
-              <div>
-                <label className="text-[11px] text-studio-secondary mb-0.5 block">{t('aiNumBatchLabel')}</label>
-                <select
-                  dir="ltr"
-                  value={config.local_num_batch ?? 256}
-                  onChange={(e) => setLocalNumBatch(parseInt(e.target.value))}
-                  className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-[11px] font-mono tabular-nums ltr-isolated text-studio-primary outline-none focus:border-accent-primary"
-                >
-                  <option value={128}>{t('aiNumBatch128')}</option>
-                  <option value={256}>{t('aiNumBatch256')}</option>
-                  <option value={512}>{t('aiNumBatch512')}</option>
-                  <option value={1024}>{t('aiNumBatch1024')}</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] text-studio-secondary mb-0.5 block">{t('aiNumCtxLabel')}</label>
-                <select
-                  dir="ltr"
-                  value={config.local_num_ctx === null || config.local_num_ctx === undefined ? 'auto' : String(config.local_num_ctx)}
-                  onChange={(e) => setLocalNumCtx(e.target.value === 'auto' ? null : parseInt(e.target.value))}
-                  className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-[11px] font-mono tabular-nums ltr-isolated text-studio-primary outline-none focus:border-accent-primary"
-                >
-                  <option value="auto">{locale === 'ar' ? 'تلقائي (2048 / 4096)' : 'Auto (2048 / 4096)'}</option>
-                  <option value="2048">{t('aiNumCtx2048')}</option>
-                  <option value="4096">{t('aiNumCtx4096')}</option>
-                  <option value="8192">{t('aiNumCtx8192')}</option>
-                </select>
-              </div>
-            </div>
-          )}
-
-          {/* Reduced Visual Effects Toggle */}
-          <label className="flex items-center justify-between gap-2 pt-1.5 border-t border-studio-border-subtle cursor-pointer">
-            <div className="flex flex-col">
-              <span className="text-[11px] font-medium text-studio-primary">
-                {t('aiLowMotionTitle')}
-              </span>
-              <span className="text-[11px] text-studio-secondary">
-                {t('aiLowMotionDesc')}
-              </span>
-            </div>
-            <input
-              type="checkbox"
-              checked={reducedVisualEffects}
-              onChange={(e) => setReducedVisualEffects(e.target.checked)}
-              className="rounded border-studio-border bg-studio-elevated accent-accent-primary focus:ring-0 cursor-pointer w-4 h-4 shrink-0"
-            />
-          </label>
-
-          {/* Isolated TranslateGemma Per-Model Profile Selector */}
-          <div className="flex flex-col gap-1.5 pt-1.5 border-t border-studio-border-subtle">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-studio-primary">
-                {t('aiTranslateGemmaProfile')}
-              </span>
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    { id: 'auto', label: t('aiProfileAuto') },
-                    { id: 'enabled', label: t('aiProfileEnabled') },
-                    { id: 'disabled', label: t('aiProfileDisabled') },
-                  ] as const
-                ).map((opt) => {
-                  const activeMode = config.translategemma_fast_profile ?? 'auto';
-                  const isActive = activeMode === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={isTranslating}
-                      onClick={() => setTranslateGemmaFastProfile(opt.id)}
-                      className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] border transition-colors disabled:opacity-50 ${
-                        isActive
-                          ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
-                          : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
-                      }`}
+          {showLocalOptions && (
+            <div className="p-2.5 pt-2 flex flex-col gap-2.5 border-t border-studio-border-subtle">
+              {/* Ollama-specific num_batch & num_ctx controls */}
+              {config.provider === 'ollama' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[11px] text-studio-secondary mb-0.5 block">{t('aiNumBatchLabel')}</label>
+                    <select
+                      dir="ltr"
+                      value={config.local_num_batch ?? 256}
+                      onChange={(e) => setLocalNumBatch(parseInt(e.target.value))}
+                      className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-[11px] font-mono tabular-nums ltr-isolated text-studio-primary outline-none focus:border-accent-primary"
                     >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <span className="text-[11px] text-studio-secondary leading-relaxed">
-              {t('aiTranslateGemmaNote')}
-            </span>
-          </div>
-
-          {/* Isolated Gemma 4 Per-Model Profile Selector */}
-          <div className="flex flex-col gap-1.5 pt-1.5 border-t border-studio-border-subtle">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-studio-primary">
-                {t('aiGemma4Profile')}
-              </span>
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    { id: 'auto', label: t('aiProfileAuto') },
-                    { id: 'enabled', label: t('aiProfileEnabled') },
-                    { id: 'disabled', label: t('aiProfileDisabled') },
-                  ] as const
-                ).map((opt) => {
-                  const activeMode = config.gemma4_fast_profile ?? 'auto';
-                  const isActive = activeMode === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={isTranslating}
-                      onClick={() => setGemma4FastProfile(opt.id)}
-                      className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] border transition-colors disabled:opacity-50 ${
-                        isActive
-                          ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
-                          : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
-                      }`}
+                      <option value={128}>{t('aiNumBatch128')}</option>
+                      <option value={256}>{t('aiNumBatch256')}</option>
+                      <option value={512}>{t('aiNumBatch512')}</option>
+                      <option value={1024}>{t('aiNumBatch1024')}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-studio-secondary mb-0.5 block">{t('aiNumCtxLabel')}</label>
+                    <select
+                      dir="ltr"
+                      value={config.local_num_ctx === null || config.local_num_ctx === undefined ? 'auto' : String(config.local_num_ctx)}
+                      onChange={(e) => setLocalNumCtx(e.target.value === 'auto' ? null : parseInt(e.target.value))}
+                      className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-[11px] font-mono tabular-nums ltr-isolated text-studio-primary outline-none focus:border-accent-primary"
                     >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <span className="text-[11px] text-studio-secondary leading-relaxed">
-              {t('aiGemma4Note')}
-            </span>
-          </div>
+                      <option value="auto">{locale === 'ar' ? 'تلقائي (2048 / 4096)' : 'Auto (2048 / 4096)'}</option>
+                      <option value="2048">{t('aiNumCtx2048')}</option>
+                      <option value="4096">{t('aiNumCtx4096')}</option>
+                      <option value="8192">{t('aiNumCtx8192')}</option>
+                    </select>
+                  </div>
+                </div>
+              )}
 
-          <div className="text-[11px] text-accent-primary bg-accent-soft border border-accent-primary/30 rounded-control px-2.5 py-1.5 leading-relaxed">
-            {t('aiLocalBatchTip')}
-          </div>
-          {config.concurrency > 1 && (
-            <div className="text-[11px] text-status-warning bg-status-warning/10 border border-status-warning/35 rounded-control px-2.5 py-1.5 leading-relaxed">
-              {t('aiConcurrencyWarn', { count: config.concurrency })}
+              {/* Isolated TranslateGemma Per-Model Profile Selector */}
+              <div className={`flex flex-col gap-1.5 ${config.provider === 'ollama' ? 'pt-2 border-t border-studio-border-subtle' : ''}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-studio-primary">
+                    {t('aiTranslateGemmaProfile')}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: 'auto', label: t('aiProfileAuto') },
+                        { id: 'enabled', label: t('aiProfileEnabled') },
+                        { id: 'disabled', label: t('aiProfileDisabled') },
+                      ] as const
+                    ).map((opt) => {
+                      const activeMode = config.translategemma_fast_profile ?? 'auto';
+                      const isActive = activeMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={isTranslating}
+                          onClick={() => setTranslateGemmaFastProfile(opt.id)}
+                          className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] border transition-colors disabled:opacity-50 ${
+                            isActive
+                              ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
+                              : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <span className="text-[11px] text-studio-secondary leading-relaxed">
+                  {t('aiTranslateGemmaNote')}
+                </span>
+              </div>
+
+              {/* Isolated Gemma 4 Per-Model Profile Selector */}
+              <div className="flex flex-col gap-1.5 pt-2 border-t border-studio-border-subtle">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-studio-primary">
+                    {t('aiGemma4Profile')}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: 'auto', label: t('aiProfileAuto') },
+                        { id: 'enabled', label: t('aiProfileEnabled') },
+                        { id: 'disabled', label: t('aiProfileDisabled') },
+                      ] as const
+                    ).map((opt) => {
+                      const activeMode = config.gemma4_fast_profile ?? 'auto';
+                      const isActive = activeMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={isTranslating}
+                          onClick={() => setGemma4FastProfile(opt.id)}
+                          className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-control text-[11px] border transition-colors disabled:opacity-50 ${
+                            isActive
+                              ? 'bg-accent-soft border-accent-primary text-accent-primary font-bold'
+                              : 'bg-studio-elevated border-studio-border text-studio-secondary hover:bg-studio-hover hover:text-studio-primary'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <span className="text-[11px] text-studio-secondary leading-relaxed">
+                  {t('aiGemma4Note')}
+                </span>
+              </div>
+
+              <div className="text-[11px] text-accent-primary bg-accent-soft border border-accent-primary/30 rounded-control px-2.5 py-1.5 leading-relaxed">
+                {t('aiLocalBatchTip')}
+              </div>
+              {config.concurrency > 1 && (
+                <div className="text-[11px] text-status-warning bg-status-warning/10 border border-status-warning/35 rounded-control px-2.5 py-1.5 leading-relaxed">
+                  {t('aiConcurrencyWarn', { count: config.concurrency })}
+                </div>
+              )}
             </div>
           )}
         </div>

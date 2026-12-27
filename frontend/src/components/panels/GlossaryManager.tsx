@@ -285,7 +285,7 @@ export const GlossaryManager: React.FC = () => {
                     {entry.target}
                   </span>
                   {entry.gender === 'female' && (
-                    <span className="px-1.5 py-0.2 text-[9px] rounded bg-pink-950/70 text-pink-300 border border-pink-700/40">
+                    <span className="px-1.5 py-0.2 text-[9px] rounded-badge bg-accent-indigo-soft text-accent-indigo border border-accent-indigo/35">
                       {t('glossaryBadgeFemale')}
                     </span>
                   )}

@@ -24,6 +24,8 @@ export default {
           primary: 'rgb(var(--accent-primary-rgb) / <alpha-value>)',
           hover: 'rgb(var(--accent-hover-rgb) / <alpha-value>)',
           soft: 'var(--accent-soft)',
+          indigo: 'rgb(var(--accent-indigo-rgb) / <alpha-value>)',
+          'indigo-soft': 'var(--accent-indigo-soft)',
           ink: '#06131C',
         },
         status: {

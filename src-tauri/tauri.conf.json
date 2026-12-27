@@ -17,7 +17,7 @@
         "height": 880,
         "minWidth": 1080,
         "minHeight": 680,
-        "backgroundColor": "#090B0E",
+        "backgroundColor": "#0B1120",
         "resizable": true,
         "dragDropEnabled": true
       }

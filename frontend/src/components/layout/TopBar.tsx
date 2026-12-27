@@ -9,7 +9,6 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { api } from '../../services/api';
 import { SystemHealth } from '../../core/types';
 import {
-  Clapperboard,
   Undo2,
   Redo2,
   Download,
@@ -207,9 +206,11 @@ export const TopBar: React.FC<Props> = ({
           className="flex items-center gap-2 group shrink-0 min-h-[40px] sm:min-h-0"
           aria-label={t('openProjectsHub')}
         >
-          <div className="w-7 h-7 rounded-control bg-accent-primary flex items-center justify-center text-accent-ink">
-            <Clapperboard className="w-4 h-4" />
-          </div>
+          <img
+            src="/app-icon.png"
+            alt={t('appTitle')}
+            className="w-7 h-7 rounded-control object-contain shrink-0"
+          />
           <span className="font-semibold text-sm tracking-tight text-studio-primary group-hover:text-accent-primary transition-colors hidden sm:inline whitespace-nowrap">
             {t('appTitle')}
           </span>
@@ -413,7 +414,7 @@ export const TopBar: React.FC<Props> = ({
           className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border hover:border-accent-primary/50 text-studio-primary font-medium text-xs transition-colors whitespace-nowrap"
           title={t('whisperTitle')}
         >
-          <Mic className="w-3.5 h-3.5 text-status-success" />
+          <Mic className="w-3.5 h-3.5 text-accent-indigo" />
           <span className="hidden 2xl:inline">{t('whisperOpenBtn')}</span>
         </button>
 

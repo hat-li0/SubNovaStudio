@@ -246,11 +246,11 @@ export const WaveformTimeline: React.FC = () => {
             ctx.scale(dpr, dpr);
 
             // Background
-            ctx.fillStyle = '#0B0E14';
+            ctx.fillStyle = '#0B1120';
             ctx.fillRect(0, 0, width, height);
 
             // Ruler strip
-            ctx.fillStyle = '#111622';
+            ctx.fillStyle = '#0F172A';
             ctx.fillRect(0, 0, width, RULER_HEIGHT);
             ctx.strokeStyle = '#1E293B';
             ctx.lineWidth = 1;

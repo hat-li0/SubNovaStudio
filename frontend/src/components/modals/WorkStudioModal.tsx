@@ -517,7 +517,7 @@ export const WorkStudioModal: React.FC = () => {
                                 <span
                                   className={`px-1.5 py-0.2 rounded text-[10px] border ${
                                     ch.gender === 'female'
-                                      ? 'bg-pink-950/70 text-pink-300 border-pink-700/40'
+                                      ? 'bg-accent-indigo-soft text-accent-indigo border-accent-indigo/35'
                                       : ch.gender === 'male'
                                       ? 'bg-sky-950/70 text-sky-300 border-sky-700/40'
                                       : 'bg-amber-950/70 text-amber-300 border-amber-700/40'
