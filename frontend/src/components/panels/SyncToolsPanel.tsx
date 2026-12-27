@@ -300,16 +300,14 @@ export const SyncToolsPanel: React.FC = () => {
 
   const handleFindReplace = () => {
     if (!findRegex) return;
-    try {
-      new RegExp(findRegex);
-    } catch (e: any) {
+    const res = applyRegexReplace(findRegex, replaceStr, targetField, { useRegex: true });
+    if (!res.ok) {
       showStatus(
-        locale === 'ar' ? `صيغة تعبير نمطي غير صالحة: ${e.message}` : `Invalid regex syntax: ${e.message}`,
+        locale === 'ar' ? `صيغة تعبير نمطي غير صالحة: ${res.error}` : `Invalid regex syntax: ${res.error}`,
         true
       );
       return;
     }
-    applyRegexReplace(findRegex, replaceStr, targetField);
     showStatus(locale === 'ar' ? 'تم تنفيذ البحث والاستبدال' : 'Find & Replace executed');
   };
 

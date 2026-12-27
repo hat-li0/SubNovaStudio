@@ -498,12 +498,12 @@ fn test_project_snapshots_cap_lock_safe_restore_and_cherry_pick() {
     assert_eq!(after_pick.cues[1].translated_text, "مقفل ٢");
     assert_eq!(after_pick.cues[2].translated_text, "معدل ٣");
 
-    // Bulk restore skips locked cue 2 and restores cue 3
+    // Bulk restore skips locked cue 2 and restores cue 3 (cue 1 already matches snapshot)
     let bulk = db
         .restore_project_snapshot("p-snap", &first.id, None)
         .expect("bulk restore")
         .expect("snapshot exists");
-    assert_eq!(bulk.restored_count, 2);
+    assert_eq!(bulk.restored_count, 1);
     assert_eq!(bulk.skipped_locked_ids, vec![2]);
     let after_bulk = db.get_project("p-snap").expect("get").expect("exists");
     assert_eq!(after_bulk.cues[1].translated_text, "مقفل ٢");

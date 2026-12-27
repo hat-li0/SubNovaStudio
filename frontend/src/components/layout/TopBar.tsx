@@ -215,9 +215,10 @@ export const TopBar: React.FC<Props> = ({
         <button
           type="button"
           onClick={onOpenProjectsHub}
-          className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 min-h-[40px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-xs text-studio-primary transition-colors max-w-[125px] sm:max-w-[160px] lg:max-w-[200px] min-w-0 overflow-hidden whitespace-nowrap"
+          title={currentProjectName || t('untitledProject')}
+          className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 min-h-[40px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-xs text-studio-primary transition-colors min-w-[116px] sm:min-w-[140px] max-w-[155px] sm:max-w-[185px] lg:max-w-[210px] shrink-0 overflow-hidden whitespace-nowrap"
         >
-          <span className="font-medium truncate">
+          <span className="font-medium truncate min-w-0">
             {currentProjectName || t('untitledProject')}
           </span>
           <span
@@ -376,14 +377,14 @@ export const TopBar: React.FC<Props> = ({
           disabled={!canClearCache}
           aria-label={t('clearSessionCache')}
           title={t('clearSessionCacheTooltip')}
-          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover disabled:opacity-40 disabled:cursor-not-allowed border border-studio-border text-studio-primary text-xs transition-colors"
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover disabled:opacity-40 disabled:cursor-not-allowed border border-studio-border text-studio-primary text-xs transition-colors whitespace-nowrap"
         >
           {isClearingCache ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin text-status-warning" />
           ) : (
             <Eraser className="w-3.5 h-3.5 text-status-warning" />
           )}
-          <span className="hidden xl:inline">{t('clearSessionCache')}</span>
+          <span className="hidden 2xl:inline">{t('clearSessionCache')}</span>
         </button>
 
         {/* Snapshots & Diff */}
@@ -393,32 +394,34 @@ export const TopBar: React.FC<Props> = ({
           disabled={!currentProjectId}
           aria-label={t('topBarSnapshotsAria')}
           title={t('topBarSnapshotsTitle')}
-          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover disabled:opacity-40 disabled:cursor-not-allowed border border-studio-border text-studio-primary text-xs transition-colors"
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover disabled:opacity-40 disabled:cursor-not-allowed border border-studio-border text-studio-primary text-xs transition-colors whitespace-nowrap"
         >
           <History className="w-3.5 h-3.5 text-accent-primary" />
-          <span className="hidden xl:inline">{t('topBarSnapshotsLabel')}</span>
+          <span className="hidden 2xl:inline">{t('topBarSnapshotsLabel')}</span>
         </button>
 
         {/* Speech to Subtitles (Whisper.cpp) */}
         <button
           type="button"
           onClick={onOpenWhisperModal}
-          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border hover:border-accent-primary/50 text-studio-primary font-medium text-xs transition-colors"
+          aria-label={t('whisperTitle')}
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border hover:border-accent-primary/50 text-studio-primary font-medium text-xs transition-colors whitespace-nowrap"
           title={t('whisperTitle')}
         >
           <Mic className="w-3.5 h-3.5 text-status-success" />
-          <span className="hidden xl:inline">{t('whisperOpenBtn')}</span>
+          <span className="hidden 2xl:inline">{t('whisperOpenBtn')}</span>
         </button>
 
         {/* Series Bible */}
         <button
           type="button"
           onClick={onOpenSeriesBibleModal}
-          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border hover:border-accent-primary/50 text-studio-primary font-medium text-xs transition-colors"
+          aria-label={t('seriesBibleTitle')}
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border hover:border-accent-primary/50 text-studio-primary font-medium text-xs transition-colors whitespace-nowrap"
           title={t('seriesBibleTitle')}
         >
           <BookOpen className="w-3.5 h-3.5 text-accent-primary" />
-          <span className="hidden xl:inline">{t('seriesBibleBtn')}</span>
+          <span className="hidden 2xl:inline">{t('seriesBibleBtn')}</span>
           {currentProjectSeriesBibleId && (
             <span className="px-1.5 py-0.5 rounded-badge bg-status-success/15 border border-status-success/40 text-status-success text-[10px] font-semibold">
               {t('seriesBibleBoundBadge')}
@@ -430,10 +433,11 @@ export const TopBar: React.FC<Props> = ({
         <button
           type="button"
           onClick={onOpenBatchModal}
-          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border hover:border-accent-primary/50 text-studio-primary font-medium text-xs transition-colors"
+          aria-label={t('batchQueue')}
+          className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border hover:border-accent-primary/50 text-studio-primary font-medium text-xs transition-colors whitespace-nowrap"
         >
           <Layers className="w-3.5 h-3.5 text-accent-primary" />
-          <span className="hidden xl:inline">{t('batchQueue')}</span>
+          <span className="hidden 2xl:inline">{t('batchQueue')}</span>
         </button>
 
         {/* Export / Mux Primary CTA */}

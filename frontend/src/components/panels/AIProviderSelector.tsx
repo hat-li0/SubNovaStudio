@@ -293,7 +293,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
               })
             ) : (
               <option value={config.model}>
-                {embeddedModelDisplayName || config.model}
+                {(config.provider === 'embedded' ? embeddedModelDisplayName : null) || config.model}
               </option>
             )}
           </select>

@@ -608,9 +608,19 @@ export const WaveformTimeline: React.FC = () => {
       drag.previewEndMs = nextEnd;
     } else if (drag.mode === 'slide') {
       const dur = Math.max(MIN_CUE_MS, drag.origEndMs - drag.origStartMs);
+      if (
+        snapRef.current &&
+        drag.maxAllowedEndMs < Number.MAX_SAFE_INTEGER &&
+        drag.maxAllowedEndMs - drag.minAllowedStartMs < dur
+      ) {
+        drag.previewStartMs = drag.origStartMs;
+        drag.previewEndMs = drag.origEndMs;
+        needsDrawRef.current = true;
+        return;
+      }
       const maxStartBound =
         drag.maxAllowedEndMs < Number.MAX_SAFE_INTEGER
-          ? Math.max(drag.minAllowedStartMs, drag.maxAllowedEndMs - dur)
+          ? drag.maxAllowedEndMs - dur
           : Number.MAX_SAFE_INTEGER;
       let nextStart = Math.max(drag.minAllowedStartMs, Math.min(maxStartBound, drag.origStartMs + deltaMs));
       if (snapRef.current && sceneCutsMsRef.current.length > 0) {
@@ -628,6 +638,7 @@ export const WaveformTimeline: React.FC = () => {
         } else if (snapEnd !== null) {
           nextStart = snapEnd - dur;
         }
+        nextStart = Math.max(drag.minAllowedStartMs, Math.min(maxStartBound, nextStart));
       }
       drag.previewStartMs = nextStart;
       drag.previewEndMs = nextStart + dur;
@@ -666,6 +677,7 @@ export const WaveformTimeline: React.FC = () => {
     const nextStart = drag.previewStartMs;
     const nextEnd = drag.previewEndMs;
     const projectState = useProjectStore.getState();
+    const wasDirty = projectState.isDirty;
 
     // Push Undo snapshot and update store immediately for zero-lag UI feedback
     useHistoryStore.getState().pushState(projectState.cues);
@@ -676,13 +688,16 @@ export const WaveformTimeline: React.FC = () => {
     needsDrawRef.current = true;
 
     if (currentProjectId) {
-      api
-        .updateCueTiming(currentProjectId, cueId, {
-          start_ms: nextStart,
-          end_ms: nextEnd,
-          prevent_overlap: snapRef.current,
-        })
-        .then((res) => {
+      void (async () => {
+        try {
+          if (wasDirty || useProjectStore.getState().isDirty) {
+            await useProjectStore.getState().flushPendingSave();
+          }
+          const res = await api.updateCueTiming(currentProjectId, cueId, {
+            start_ms: nextStart,
+            end_ms: nextEnd,
+            prevent_overlap: snapRef.current,
+          });
           if (res?.cue) {
             const latest = useProjectStore.getState().cues.map((c) =>
               c.id === cueId ? { ...c, start_ms: res.cue.start_ms, end_ms: res.cue.end_ms } : c
@@ -691,12 +706,18 @@ export const WaveformTimeline: React.FC = () => {
             needsDrawRef.current = true;
           }
           useToastStore.getState().addToast('success', t('waveformTimingSaved'), { durationMs: 1800 });
-        })
-        .catch(() => {
-          // Revert on server rejection
-          useProjectStore.setState({ cues: projectState.cues });
-          needsDrawRef.current = true;
-        });
+        } catch (err: any) {
+          if (err?.status === 404) {
+            useProjectStore.getState().updateCue(cueId, { start_ms: nextStart, end_ms: nextEnd });
+            needsDrawRef.current = true;
+            useToastStore.getState().addToast('success', t('waveformTimingSaved'), { durationMs: 1800 });
+          } else {
+            // Revert on server rejection
+            useProjectStore.setState({ cues: projectState.cues });
+            needsDrawRef.current = true;
+          }
+        }
+      })();
     }
     void e;
   };

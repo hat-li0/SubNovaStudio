@@ -118,7 +118,8 @@ export const AIProviderPanel: React.FC = () => {
         setAvailableModels([]);
         setAvailableModelDetails([]);
         if (taskId) useTaskStore.getState().dismissTask(taskId);
-        if (res.error && (showErrorToast || /401|token|auth/i.test(res.error))) {
+        const hasConfiguredKey = Boolean(config.api_key?.trim());
+        if (res.error && (showErrorToast || (hasConfiguredKey && /401|403|token|auth/i.test(res.error)))) {
           useToastStore.getState().addToast('warning', res.error);
         }
       }

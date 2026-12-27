@@ -130,6 +130,15 @@ function formatModelSpeed(
   };
 }
 
+function isValidHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const { locale, dir, t, toggleLocale } = useI18nStore();
   const isAr = locale === 'ar';
@@ -163,6 +172,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const [apiKeyInput, setApiKeyInput] = useState<string>('');
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
+  const [endpointError, setEndpointError] = useState<string | null>(null);
 
   // Embedded 1-click setup state
   const [isSettingUpEmbedded, setIsSettingUpEmbedded] = useState(false);
@@ -175,6 +185,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
     let cancelled = false;
     setStep(0);
     setTestResult(null);
+    setEndpointError(null);
     setEmbeddedError(null);
     setEmbeddedProgress(null);
     setEmbeddedStatus(null);
@@ -281,9 +292,39 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
   );
   const isLocalProvider = selectedProvider === 'ollama' || selectedProvider === 'lmstudio';
 
+  const validateLocalEndpoint = (): boolean => {
+    if (setupChoice !== 'external' || !isLocalProvider) {
+      setEndpointError(null);
+      return true;
+    }
+    const trimmed = endpointInput.trim();
+    if (!trimmed || !isValidHttpUrl(trimmed)) {
+      setEndpointError(
+        isAr
+          ? 'يرجى إدخال رابط خادم محلي صالح يبدأ بـ http:// أو https://'
+          : 'Please enter a valid server URL starting with http:// or https://'
+      );
+      return false;
+    }
+    if (
+      testResult &&
+      !testResult.connected &&
+      /invalid|malformed|url/i.test(testResult.diagnostic_code || '')
+    ) {
+      setEndpointError(
+        (isAr ? testResult.message_ar : testResult.message_en) ||
+          (isAr ? 'رابط الخادم المحلي غير صالح.' : 'Invalid local server endpoint URL.')
+      );
+      return false;
+    }
+    setEndpointError(null);
+    return true;
+  };
+
   const handleModeChange = (mode: RecommendedSetupMode) => {
     setSelectedMode(mode);
     setTestResult(null);
+    setEndpointError(null);
     const nextProv: ProviderId =
       mode === 'local_gpu'
         ? hardware?.lmstudio_reachable && !hardware?.ollama_reachable
@@ -298,10 +339,17 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const handleProviderChange = (prov: ProviderId) => {
     setSelectedProvider(prov);
     setTestResult(null);
+    setEndpointError(null);
     setEndpointInput(endpoints[prov] || DEFAULT_PROVIDER_ENDPOINTS[prov] || '');
   };
 
+  const handleNext = () => {
+    if (step === 1 && !validateLocalEndpoint()) return;
+    setStep((s) => (s < 2 ? ((s + 1) as 0 | 1 | 2) : s));
+  };
+
   const handleTestConnection = async () => {
+    if (isLocalProvider && !validateLocalEndpoint()) return;
     setIsTesting(true);
     setTestResult(null);
     const trimmedEndpoint = endpointInput.trim();
@@ -351,6 +399,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const handleOneClickEmbeddedSetup = async () => {
     if (!recommendedModel || isSettingUpEmbedded) return;
     setSetupChoice('embedded');
+    setEndpointError(null);
     setIsSettingUpEmbedded(true);
     setEmbeddedError(null);
 
@@ -399,6 +448,10 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
         }
       }
     } else {
+      if (isLocalProvider && !validateLocalEndpoint()) {
+        setStep(1);
+        return;
+      }
       const trimmedEndpoint = endpointInput.trim();
       const trimmedKey = apiKeyInput.trim();
       setProvider(selectedProvider);
@@ -692,11 +745,15 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 <div
                   role="button"
                   tabIndex={0}
-                  onClick={() => setSetupChoice('embedded')}
+                  onClick={() => {
+                    setSetupChoice('embedded');
+                    setEndpointError(null);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       setSetupChoice('embedded');
+                      setEndpointError(null);
                     }
                   }}
                   className={`flex flex-col justify-between gap-3 rounded-xl border p-4 text-start transition-colors cursor-pointer ${
@@ -1013,13 +1070,29 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           type="text"
                           dir="ltr"
                           value={endpointInput}
-                          onChange={(e) => setEndpointInput(e.target.value)}
+                          onChange={(e) => {
+                            setEndpointInput(e.target.value);
+                            setEndpointError(null);
+                            if (testResult && !testResult.connected) {
+                              setTestResult(null);
+                            }
+                          }}
                           placeholder={
                             DEFAULT_PROVIDER_ENDPOINTS[selectedProvider] ||
                             'http://127.0.0.1:11434'
                           }
-                          className="w-full px-3 py-2 rounded-md bg-obsidian-card border border-obsidian-border text-slate-100 outline-none focus:border-brand-primary font-mono"
+                          aria-invalid={Boolean(endpointError)}
+                          className={`w-full px-3 py-2 rounded-md bg-obsidian-card border text-slate-100 outline-none font-mono ${
+                            endpointError
+                              ? 'border-rose-500 focus:border-rose-400'
+                              : 'border-obsidian-border focus:border-brand-primary'
+                          }`}
                         />
+                        {endpointError && (
+                          <p role="alert" className="text-[11px] text-rose-400">
+                            {endpointError}
+                          </p>
+                        )}
                       </div>
                     ) : (
                       <div className="space-y-1.5">
@@ -1169,7 +1242,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
               <button
                 type="button"
                 disabled={isSettingUpEmbedded}
-                onClick={() => setStep((s) => (s < 2 ? ((s + 1) as 0 | 1 | 2) : s))}
+                onClick={handleNext}
                 className="px-4 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs transition-colors disabled:opacity-50"
               >
                 {t('onboardingNext')}

@@ -176,6 +176,7 @@ export async function ingestFileFlow(params: {
 
   let createdProjectId: string | null = null;
   try {
+    await useProjectStore.getState().flushPendingSave();
     if (isVideo) {
       let mediaPath = filePath;
       let actualFilename = filename;
@@ -356,8 +357,12 @@ export async function ingestFileFlow(params: {
       useTaskStore.getState().setStepStatus(taskId, 'open', 'running');
       const finalProject = importedProject || (await api.getProject(p.id));
       useProjectStore.getState().setProject(finalProject);
-      usePlayerStore.getState().setVideoSrc(null);
-      usePlayerStore.getState().setAudioSrc(null);
+      const player = usePlayerStore.getState();
+      player.setVideoSrc(null);
+      player.setAudioSrc(null);
+      player.setDurationMs(0);
+      player.setCurrentTimeMs(0);
+      player.setIsPlaying(false);
       useTaskStore.getState().setStepStatus(taskId, 'open', 'done');
 
       useTaskStore.getState().completeTask(taskId, translate('mediaSubImported'), 700);

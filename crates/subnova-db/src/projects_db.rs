@@ -1124,7 +1124,7 @@ impl Database {
         let mut skipped_locked_ids = Vec::new();
         {
             let mut upd = tx.prepare_cached(
-                "UPDATE cues SET translated_text = ?1 WHERE project_id = ?2 AND id = ?3 AND COALESCE(review_status, 'draft') != 'locked'",
+                "UPDATE cues SET translated_text = ?1 WHERE project_id = ?2 AND id = ?3 AND COALESCE(review_status, 'draft') != 'locked' AND COALESCE(translated_text, '') != ?1",
             )?;
             for entry in &snapshot.cues {
                 if let Some(ref set) = filter_set {
@@ -1548,5 +1548,102 @@ mod tests {
         let allowed = db.update_cue_timing(&pid, 2, 1500, 4600, false).unwrap().unwrap();
         assert_eq!(allowed.start_ms, 1500);
         assert_eq!(allowed.end_ms, 4600);
+    }
+
+    #[test]
+    fn restore_project_snapshot_counts_only_actually_changed_unlocked_cues() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("snapshot_restore_counts.sqlite3")).unwrap();
+        let pid = "proj-snap-counts".to_string();
+        let mut project = Project {
+            id: pid.clone(),
+            name: "Snapshot Count Test".to_string(),
+            work_id: None,
+            series_bible_id: None,
+            media_path: None,
+            media_filename: None,
+            media_duration_sec: None,
+            source_dir: None,
+            original_filename: None,
+            raw_ass_header: None,
+            source_lang: "en".to_string(),
+            target_lang: "ar".to_string(),
+            style_preset: "modern_standard_arabic".to_string(),
+            created_at: now_unix_secs(),
+            updated_at: now_unix_secs(),
+            cues: vec![
+                SubtitleCue {
+                    id: 1,
+                    start_ms: 1000,
+                    end_ms: 2000,
+                    text: "One".to_string(),
+                    translated_text: "A0".to_string(),
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 2,
+                    start_ms: 2500,
+                    end_ms: 3500,
+                    text: "Two".to_string(),
+                    translated_text: "B0".to_string(),
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 3,
+                    start_ms: 4000,
+                    end_ms: 5000,
+                    text: "Three".to_string(),
+                    translated_text: "C0".to_string(),
+                    ..Default::default()
+                },
+            ],
+            glossary: vec![],
+            speaker_map: Default::default(),
+        };
+        db.save_project(&project).unwrap();
+
+        let snap = db
+            .create_project_snapshot(&pid, "before", "manual", "")
+            .unwrap()
+            .unwrap();
+
+        project.cues[0].translated_text = "A1".to_string();
+        project.cues[1].translated_text = "B1".to_string();
+        project.cues[2].translated_text = "C1".to_string();
+        project.cues[2].review_status = CueReviewStatus::Locked;
+        db.save_project(&project).unwrap();
+
+        let first = db
+            .restore_project_snapshot(&pid, &snap.id, Some(&[1]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.restored_count, 1);
+        assert!(first.skipped_locked_ids.is_empty());
+
+        let second = db
+            .restore_project_snapshot(&pid, &snap.id, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.restored_count, 1);
+        assert_eq!(second.skipped_locked_ids, vec![3]);
+
+        let reloaded = db.get_project(&pid).unwrap().unwrap();
+        let tr = |id: i64| {
+            reloaded
+                .cues
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.translated_text.as_str())
+        };
+        assert_eq!(tr(1), Some("A0"));
+        assert_eq!(tr(2), Some("B0"));
+        assert_eq!(tr(3), Some("C1"));
+
+        let third = db
+            .restore_project_snapshot(&pid, &snap.id, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(third.restored_count, 0);
+        assert_eq!(third.skipped_locked_ids, vec![3]);
     }
 }

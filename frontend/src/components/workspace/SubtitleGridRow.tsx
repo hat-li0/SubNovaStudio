@@ -146,7 +146,8 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
     }
   }, [shouldStartEditing, isTranslating, cue.id, onConsumeAutoEdit]);
 
-  const durationSec = Math.max(0.1, (cue.end_ms - cue.start_ms) / 1000);
+  const rawDurationSec = Math.max(0, (cue.end_ms - cue.start_ms) / 1000);
+  const cpsDurationSec = Math.max(0.1, rawDurationSec);
 
   // Strip ASS override tags, HTML tags, Tashkeel diacritics, and invisible BiDi marks prior to calculating CPS metrics
   const cleanSource = (cue.text || '')
@@ -159,7 +160,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
     .replace(/[\u064B-\u065F\u0670\u200B-\u200F\u202A-\u202E\uFEFF]/g, '')
     .trim();
   const activeText = cleanTarget || cleanSource;
-  const cps = Math.round((activeText.length / durationSec) * 10) / 10;
+  const cps = Math.round((activeText.length / cpsDurationSec) * 10) / 10;
   const isCpsHigh = cps > 20;
 
   const hasError = warnings.some((w) => w.severity === 'error');
@@ -423,7 +424,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
             dir="ltr"
             className="font-mono tabular-nums ltr-isolated text-[10px] text-studio-muted"
           >
-            {durationSec.toFixed(2)}s
+            {rawDurationSec.toFixed(2)}s
           </span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -460,7 +461,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
 
       {/* Desktop Duration (>= md) */}
       <div dir="ltr" className="hidden md:block text-center font-mono tabular-nums ltr-isolated text-studio-secondary text-[11px]">
-        {durationSec.toFixed(2)}s
+        {rawDurationSec.toFixed(2)}s
       </div>
 
       {/* Source Text with Speaker Selector, Tags/Style Badges & Double-Click Edit */}

@@ -411,12 +411,17 @@ export const AppShell: React.FC = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      const inputType = target?.tagName === 'INPUT' ? (target as HTMLInputElement).type.toLowerCase() : '';
+      const isNonTextInput =
+        target?.tagName === 'INPUT' &&
+        ['checkbox', 'radio', 'button', 'submit', 'reset'].includes(inputType);
       const isInputFocused =
         target &&
-        (target.tagName === 'INPUT' ||
+        ((target.tagName === 'INPUT' && !isNonTextInput) ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable);
+      const isInteractiveControl = isNonTextInput || target?.tagName === 'BUTTON';
 
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -455,7 +460,7 @@ export const AppShell: React.FC = () => {
 
       if (isInputFocused) return;
 
-      if (e.code === 'Space') {
+      if (e.code === 'Space' && !isInteractiveControl) {
         e.preventDefault();
         const ps = usePlayerStore.getState();
         ps.setIsPlaying(!ps.isPlaying);

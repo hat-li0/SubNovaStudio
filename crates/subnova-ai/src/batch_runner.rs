@@ -1301,6 +1301,7 @@ impl BatchRunnerManager {
         Ok(ep)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn translate_batch_with_bisection<'a>(
         &'a self,
         cfg: &'a TranslationConfig,
@@ -1358,6 +1359,7 @@ impl BatchRunnerManager {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn translate_one_by_one(
         &self,
         cfg: &TranslationConfig,
@@ -1387,6 +1389,7 @@ impl BatchRunnerManager {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn translate_batch_chunk(
         &self,
         cfg: &TranslationConfig,

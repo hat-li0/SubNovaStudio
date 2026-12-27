@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useBatchStore } from '../../store/batchStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useProjectStore } from '../../store/projectStore';
+import { usePlayerStore } from '../../store/playerStore';
 import { useWorksStore } from '../../store/worksStore';
 import { useToastStore } from '../../store/toastStore';
 import { useI18nStore } from '../../store/i18nStore';
@@ -715,8 +716,20 @@ export const BatchQueueModal: React.FC = () => {
                                   ? async () => {
                                       try {
                                         if (epStatus.project_id) {
+                                          await useProjectStore.getState().flushPendingSave();
                                           const proj = await api.getProject(epStatus.project_id);
                                           useProjectStore.getState().setProject(proj);
+                                          const player = usePlayerStore.getState();
+                                          if (proj.media_path) {
+                                            player.setAudioSrc(null);
+                                            player.setVideoSrc(`/media/stream?path=${encodeURIComponent(proj.media_path)}`);
+                                          } else {
+                                            player.setVideoSrc(null);
+                                            player.setAudioSrc(null);
+                                            player.setDurationMs(0);
+                                            player.setCurrentTimeMs(0);
+                                            player.setIsPlaying(false);
+                                          }
                                         } else if (epStatus.output_sub_path) {
                                           await openLocalPathFlow({
                                             filePath: epStatus.output_sub_path,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { DEFAULT_PROVIDER_ENDPOINTS, useSettingsStore } from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
 import { useTaskStore, createTaskId } from '../../store/taskStore';
@@ -86,6 +86,14 @@ export const ProviderSettingsModal: React.FC<Props> = ({
   const currentProviderEndpoint = endpoints[config.provider] ?? config.endpoint_url ?? '';
 
   const [activeTab, setActiveTab] = useState<ProviderSettingsTab>('provider');
+  const [draftProvider, setDraftProvider] = useState(config.provider);
+  const wasOpenRef = useRef(false);
+  const draftEmbeddedModelRef = useRef<string | null>(null);
+  const initialSnapshotRef = useRef<{
+    provider: typeof config.provider;
+    model: string;
+    endpoint_url: string;
+  } | null>(null);
   const [localEndpoint, setLocalEndpoint] = useState(currentProviderEndpoint);
   const [localApiKey, setLocalApiKey] = useState(currentProviderKey);
   const [disableWebviewGpu, setDisableWebviewGpu] = useState(true);
@@ -117,14 +125,35 @@ export const ProviderSettingsModal: React.FC<Props> = ({
   const syncEmbeddedModelReady = useCallback(
     (modelId: string) => {
       const store = useSettingsStore.getState();
-      store.setProvider('embedded');
-      store.setModel(modelId);
+      setDraftProvider('embedded');
+      draftEmbeddedModelRef.current = modelId;
+      if (store.config.provider === 'embedded') {
+        store.setModel(modelId);
+      }
       if (!store.availableModels.includes(modelId)) {
         store.setAvailableModels([...store.availableModels, modelId]);
       }
     },
     []
   );
+
+  const handleCancel = useCallback(() => {
+    const snap = initialSnapshotRef.current;
+    if (snap) {
+      const store = useSettingsStore.getState();
+      if (store.config.provider !== snap.provider) {
+        store.setProvider(snap.provider);
+      }
+      if (store.config.model !== snap.model) {
+        store.setModel(snap.model);
+      }
+      if (store.config.endpoint_url !== snap.endpoint_url) {
+        store.setEndpointUrl(snap.endpoint_url);
+      }
+    }
+    draftEmbeddedModelRef.current = null;
+    onClose();
+  }, [onClose]);
 
   // Listen for custom events to jump straight to a specific tab
   useEffect(() => {
@@ -144,12 +173,16 @@ export const ProviderSettingsModal: React.FC<Props> = ({
   }, []);
 
   useEffect(() => {
-    if (isOpen) {
-      const activeKey = apiKeys[config.provider] ?? config.api_key ?? '';
-      const activeEndpoint = endpoints[config.provider] ?? config.endpoint_url ?? '';
-      setLocalEndpoint(activeEndpoint);
-      setLocalApiKey(activeKey);
-      setLocalReducedFx(reducedVisualEffects);
+    if (isOpen && !wasOpenRef.current) {
+      const state = useSettingsStore.getState();
+      initialSnapshotRef.current = {
+        provider: state.config.provider,
+        model: state.config.model,
+        endpoint_url: state.config.endpoint_url ?? '',
+      };
+      draftEmbeddedModelRef.current = null;
+      setDraftProvider(state.config.provider);
+      setLocalReducedFx(state.reducedVisualEffects);
       setTestResult(null);
       setBundleReport(null);
       setUpdateStatus(null);
@@ -164,24 +197,47 @@ export const ProviderSettingsModal: React.FC<Props> = ({
           setRestartRequired(Boolean(prefs.restart_required));
         })
         .catch(() => {});
-      api
-        .getProviderKeys()
-        .then((res) => {
-          const info = res.keys?.[config.provider.toLowerCase()] || null;
-          setVaultKeyInfo(info?.configured ? info : null);
-        })
-        .catch(() => setVaultKeyInfo(null));
     }
-  }, [config.provider, config.endpoint_url, config.api_key, apiKeys, endpoints, reducedVisualEffects, isOpen]);
+    wasOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const state = useSettingsStore.getState();
+    const activeKey =
+      state.apiKeys[draftProvider] ??
+      (draftProvider === state.config.provider ? state.config.api_key ?? '' : '');
+    const activeEndpoint =
+      state.endpoints[draftProvider] ??
+      DEFAULT_PROVIDER_ENDPOINTS[draftProvider] ??
+      '';
+    setLocalEndpoint(activeEndpoint);
+    setLocalApiKey(activeKey);
+    setTestResult(null);
+    api
+      .getProviderKeys()
+      .then((res) => {
+        if (cancelled) return;
+        const info = res.keys?.[draftProvider.toLowerCase()] || null;
+        setVaultKeyInfo(info?.configured ? info : null);
+      })
+      .catch(() => {
+        if (!cancelled) setVaultKeyInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, draftProvider]);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSaving) onClose();
+      if (e.key === 'Escape' && !isSaving) handleCancel();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, isSaving, onClose]);
+  }, [isOpen, isSaving, handleCancel]);
 
   if (!isOpen) return null;
 
@@ -195,13 +251,13 @@ export const ProviderSettingsModal: React.FC<Props> = ({
       id: taskId,
       kind: 'ai_models',
       title: t('provTestingTitle'),
-      stage: t('provTestingStage', { provider: config.provider.toUpperCase() }),
+      stage: t('provTestingStage', { provider: draftProvider.toUpperCase() }),
       percent: null,
       mode: 'background',
       cancellable: false,
     });
     try {
-      const res = await api.testConnection(config.provider, trimmedEndpoint, trimmedKey);
+      const res = await api.testConnection(draftProvider, trimmedEndpoint, trimmedKey);
       if (res.available_models && res.available_models.length > 0) {
         setAvailableModels(res.available_models);
       }
@@ -237,8 +293,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
 
   const handleDeleteStoredKey = async () => {
     try {
-      await api.deleteProviderKey(config.provider);
-      setApiKey('');
+      await api.deleteProviderKey(draftProvider);
+      if (draftProvider === config.provider) {
+        setApiKey('');
+      }
       setLocalApiKey('');
       setVaultKeyInfo(null);
       useToastStore.getState().addToast('info', t('provKeyDeleted'));
@@ -253,14 +311,20 @@ export const ProviderSettingsModal: React.FC<Props> = ({
     const trimmedEndpoint = localEndpoint.trim();
     const trimmedKey = localApiKey.trim();
     try {
-      if (config.provider !== 'embedded') {
+      if (draftProvider !== useSettingsStore.getState().config.provider) {
+        setProvider(draftProvider);
+      }
+      if (draftProvider === 'embedded' && draftEmbeddedModelRef.current) {
+        setModel(draftEmbeddedModelRef.current);
+      }
+      if (draftProvider !== 'embedded') {
         setEndpointUrl(trimmedEndpoint);
       }
       setReducedVisualEffects(localReducedFx);
 
-      if (trimmedKey && config.provider !== 'embedded') {
+      if (trimmedKey && draftProvider !== 'embedded') {
         setApiKey(trimmedKey);
-        await api.saveProviderKey(config.provider, trimmedKey);
+        await api.saveProviderKey(draftProvider, trimmedKey);
       }
       // Never delete a saved DPAPI vault key just because the password input was left blank!
 
@@ -271,6 +335,8 @@ export const ProviderSettingsModal: React.FC<Props> = ({
       setRestartRequired(Boolean(saved.restart_required));
       window.dispatchEvent(new CustomEvent('subnova-health-refresh'));
       useToastStore.getState().addToast('success', t('provSettingsSaved'));
+      initialSnapshotRef.current = null;
+      draftEmbeddedModelRef.current = null;
       onClose();
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : t('provConnectFailed');
@@ -310,7 +376,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
       aria-modal="true"
       aria-labelledby="provider-settings-modal-title"
       onClick={() => {
-        if (!isSaving) onClose();
+        if (!isSaving) handleCancel();
       }}
     >
       <div
@@ -333,7 +399,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleCancel}
               aria-label={isAr ? 'إغلاق الإعدادات' : 'Close settings'}
               className="p-2 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center rounded-control text-studio-secondary hover:text-studio-primary hover:bg-studio-hover transition-colors"
             >
@@ -375,9 +441,11 @@ export const ProviderSettingsModal: React.FC<Props> = ({
           {/* Tab 1: المزوّد والمحرك */}
           {activeTab === 'provider' && (
             <div className="space-y-5">
-              {config.provider === 'embedded' ? (
+              {draftProvider === 'embedded' ? (
                 <EmbeddedAiWizard
-                  onSwitchToCloud={() => setProvider('gemini')}
+                  onSwitchToCloud={() =>
+                    setDraftProvider(config.provider !== 'embedded' ? config.provider : 'gemini')
+                  }
                   onEngineReady={(id) => syncEmbeddedModelReady(id)}
                 />
               ) : (
@@ -387,7 +455,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       <h3 className="text-sm font-bold text-studio-primary">
                         {isAr ? 'المزوّد النشط حالياً:' : 'Active provider:'}{' '}
                         <span dir="ltr" className="ltr-isolated font-mono text-accent-primary uppercase">
-                          {config.provider}
+                          {draftProvider}
                         </span>
                       </h3>
                       <p className={`text-xs text-studio-secondary ${arTextClass}`}>
@@ -398,7 +466,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setProvider('embedded')}
+                      onClick={() => setDraftProvider('embedded')}
                       className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 rounded-control border border-accent-primary/40 bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-primary hover:bg-accent-primary/25 transition-colors"
                     >
                       <Cpu className="w-3.5 h-3.5" aria-hidden="true" />
@@ -426,7 +494,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                         value={localEndpoint}
                         onChange={(e) => setLocalEndpoint(e.target.value)}
                         placeholder={
-                          DEFAULT_PROVIDER_ENDPOINTS[config.provider] ||
+                          DEFAULT_PROVIDER_ENDPOINTS[draftProvider] ||
                           'http://127.0.0.1:1234/v1'
                         }
                         className="w-full bg-studio-elevated border border-studio-border rounded-control px-3 py-2 text-studio-primary font-mono text-xs outline-none focus:border-accent-primary"
@@ -443,12 +511,12 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                         <label className="text-xs font-semibold text-studio-primary flex items-center gap-1.5">
                           <Key className="w-3.5 h-3.5 text-accent-primary" aria-hidden="true" />
                           <span>
-                            {['ollama', 'lmstudio', 'llamacpp', 'vllm'].includes(config.provider)
+                            {['ollama', 'lmstudio', 'llamacpp', 'vllm'].includes(draftProvider)
                               ? t('provLocalTokenLabel', {
-                                  provider: config.provider.toUpperCase(),
+                                  provider: draftProvider.toUpperCase(),
                                 })
                               : t('provCloudKeyLabel', {
-                                  provider: config.provider.toUpperCase(),
+                                  provider: draftProvider.toUpperCase(),
                                 })}
                           </span>
                         </label>
@@ -499,7 +567,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       {isTesting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                       <span>
                         {isAr ? 'اختبار الاتصال مع' : 'Test connection to'}{' '}
-                        <span dir="ltr" className="ltr-isolated uppercase font-mono">{config.provider}</span>
+                        <span dir="ltr" className="ltr-isolated uppercase font-mono">{draftProvider}</span>
                       </span>
                     </button>
 
@@ -806,7 +874,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          onClose();
+                          handleCancel();
                           onOpenOnboarding();
                         }}
                         className="py-2 px-3 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-studio-primary font-medium flex items-center justify-center gap-1.5 transition-colors text-xs"
@@ -861,7 +929,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        onClose();
+                        handleCancel();
                         onOpenSupportModal();
                       }}
                       className="py-1.5 px-3 min-h-[44px] sm:min-h-0 rounded-control bg-status-danger/15 hover:bg-status-danger/25 border border-status-danger/35 text-studio-primary font-medium flex items-center justify-center gap-1.5 transition-colors text-xs"
@@ -910,7 +978,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
         <div className="shrink-0 flex items-center justify-end gap-2 px-4 sm:px-5 py-3 border-t border-studio-border bg-studio-elevated">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCancel}
             className="px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-control hover:bg-studio-hover text-studio-secondary hover:text-studio-primary text-xs transition-colors"
           >
             {t('provCancelBtn')}

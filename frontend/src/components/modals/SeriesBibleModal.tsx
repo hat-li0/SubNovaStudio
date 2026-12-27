@@ -936,7 +936,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                                 onClick={() => handleEditCharacter(card)}
                                 className="px-1.5 py-0.5 rounded text-[10px] bg-obsidian-hover text-slate-300 hover:text-white"
                               >
-                                {t('save')}
+                                {t('glossaryEditTitle')}
                               </button>
                               <button
                                 type="button"

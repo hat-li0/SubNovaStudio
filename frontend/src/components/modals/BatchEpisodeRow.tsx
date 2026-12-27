@@ -156,6 +156,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
           type="checkbox"
           checked={isSelected}
           disabled={disabled}
+          onClick={(e) => e.stopPropagation()}
           onChange={(e) => {
             e.stopPropagation();
             onToggleSelect();

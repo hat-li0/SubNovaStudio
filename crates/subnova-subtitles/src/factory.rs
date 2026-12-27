@@ -118,9 +118,11 @@ pub fn detect_format(filename: Option<&str>, content: &str) -> Option<SubtitleFo
     let norm = normalize_text_newlines(content);
     let trimmed = norm.trim_start();
 
-    if trimmed.contains("[Script Info]")
-        || trimmed.contains("[V4+ Styles]")
-        || trimmed.contains("[Events]")
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("[script info]")
+        || lower.contains("[v4+ styles]")
+        || lower.contains("[v4 styles]")
+        || lower.contains("[events]")
     {
         return Some(SubtitleFormat::Ass);
     }
@@ -133,11 +135,11 @@ pub fn detect_format(filename: Option<&str>, content: &str) -> Option<SubtitleFo
     if sbv_sniff_re().is_some_and(|re| re.is_match(trimmed)) {
         return Some(SubtitleFormat::Sbv);
     }
-    if trimmed.contains("-->") {
-        return Some(SubtitleFormat::Srt);
-    }
     if trimmed.lines().any(is_ass_dialogue_line) {
         return Some(SubtitleFormat::Ass);
+    }
+    if trimmed.contains("-->") {
+        return Some(SubtitleFormat::Srt);
     }
 
     filename
@@ -243,5 +245,14 @@ mod tests {
 
         let bare_ass = "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello world\n";
         assert_eq!(detect_format(None, bare_ass), Some(SubtitleFormat::Ass));
+    }
+
+    #[test]
+    fn detect_format_classifies_headerless_ass_with_arrow_as_ass() {
+        let bare_ass_arrow = "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Next --> Scene\n";
+        assert_eq!(detect_format(None, bare_ass_arrow), Some(SubtitleFormat::Ass));
+
+        let lowercase_styles = "[v4 styles]\nFormat: Name, Fontname\n";
+        assert_eq!(detect_format(None, lowercase_styles), Some(SubtitleFormat::Ass));
     }
 }
