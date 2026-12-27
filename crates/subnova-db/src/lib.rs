@@ -277,7 +277,7 @@ fn apply_v1_baseline(conn: &Connection) -> DbResult<()> {
                 glossary_project_id TEXT,
                 work_id TEXT,
                 preserve_source_style INTEGER DEFAULT 1,
-                bidi_rlm_anchor INTEGER DEFAULT 0,
+                bidi_rlm_anchor INTEGER DEFAULT 1,
                 run_qa_gate INTEGER DEFAULT 1,
                 auto_fix_before_export INTEGER DEFAULT 0,
                 pause_export_on_errors INTEGER DEFAULT 0,

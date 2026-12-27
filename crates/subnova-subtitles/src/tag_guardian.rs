@@ -307,7 +307,8 @@ pub fn restore_and_repair_ass_tags(
             // When translated text came from tag-stripped LLM output (no __SNTAG_ placeholders),
             // only keep leading visual/positioning/opening blocks and a final closing style tag.
             // Do not append orphaned mid-line inline override blocks onto the start/end of the line.
-            if idx == 0 || is_leading_visual_tag(token) {
+            let starts_line = idx == 0 && protected.original.trim_start().starts_with(token.as_str());
+            if starts_line || is_leading_visual_tag(token) {
                 prepend_buf.push_str(token);
             } else if idx == last_idx && is_closing_style_tag(token) {
                 append_buf.push_str(token);
@@ -468,5 +469,13 @@ mod tests {
         assert!(!restored.contains(r"\b1"));
         assert!(!restored.contains(r"\i1"));
         assert!(!report.is_lossless);
+    }
+
+    #[test]
+    fn tag_stripped_output_drops_mid_line_override_at_index_zero() {
+        let src = r"Hello {\fnArial\fs24}world";
+        let protected = protect_ass_tags(src);
+        let (restored, _report) = restore_and_repair_ass_tags(&protected, "مرحبا بالعالم");
+        assert_eq!(restored, "مرحبا بالعالم");
     }
 }

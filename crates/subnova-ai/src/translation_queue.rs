@@ -52,10 +52,12 @@ struct BatchEnv<'a> {
     total_batches: usize,
     wave_size: usize,
     ws_broadcast: &'a WsBroadcastFn,
+    cancel: &'a CancellationToken,
 }
 
 #[derive(Default)]
 struct BatchOutcome {
+    cancelled: bool,
     updates: Vec<(i64, String)>,
     translated: usize,
     skipped: usize,
@@ -992,6 +994,7 @@ impl TranslationQueueManager {
                 return;
             }
 
+            let mut wave_cancelled = false;
             let outcomes = {
                 let env = BatchEnv {
                     job_id: &job_id,
@@ -1008,6 +1011,7 @@ impl TranslationQueueManager {
                     total_batches,
                     wave_size,
                     ws_broadcast: &ws_broadcast,
+                    cancel: &ctrl.cancel,
                 };
                 join_all(
                     wave.iter()
@@ -1024,6 +1028,7 @@ impl TranslationQueueManager {
                         return;
                     }
                 };
+                wave_cancelled |= outcome.cancelled;
                 let cue_ids: Vec<i64> = batch.iter().map(|c| c.id).collect();
                 completed += outcome.completed;
                 translated_count += outcome.translated;
@@ -1115,6 +1120,10 @@ impl TranslationQueueManager {
                         "failed_cues": failed_count,
                     }),
                 );
+            }
+            if wave_cancelled {
+                self.mark_cancelled(&job_id, &project.id, &ws_broadcast).await;
+                return;
             }
         }
 
@@ -1690,10 +1699,7 @@ impl TranslationQueueManager {
         );
 
         let claims_held = cfg.use_translation_cache && !env.bypass_cache_reads;
-        let mut to_translate: Vec<(SubtitleCue, String, FormatMetadata)> = Vec::new();
-        let mut claimed_in_batch: HashSet<String> = HashSet::new();
-        let mut in_batch_duplicates: HashMap<String, Vec<(SubtitleCue, FormatMetadata)>> =
-            HashMap::new();
+        let mut candidates: Vec<(SubtitleCue, String, FormatMetadata, String)> = Vec::new();
         let dedup_key_for = |clean: &str, cue: &SubtitleCue| {
             make_session_dedup_key_with_context(
                 clean,
@@ -1724,43 +1730,66 @@ impl TranslationQueueManager {
                 continue;
             }
 
-            if claims_held {
-                let dedup_key = dedup_key_for(&clean, cue);
-                if claimed_in_batch.contains(&dedup_key) {
-                    in_batch_duplicates
-                        .entry(dedup_key)
-                        .or_default()
-                        .push((cue.clone(), meta));
-                    continue;
-                }
-                match self
-                    .session_cache
-                    .wait_or_claim_inflight(
+            let key = if claims_held {
+                dedup_key_for(&clean, cue)
+            } else {
+                String::new()
+            };
+            candidates.push((cue.clone(), clean, meta, key));
+        }
+
+        // Claim inflight keys in sorted order so concurrent batches sharing keys in
+        // opposite cue order can never wait on each other (AB-BA deadlock).
+        let mut leader_keys: HashSet<String> = HashSet::new();
+        let mut cached_by_key: HashMap<String, String> = HashMap::new();
+        if claims_held {
+            let mut keys: Vec<&String> = candidates.iter().map(|c| &c.3).collect();
+            keys.sort();
+            keys.dedup();
+            for key in keys {
+                let claim = tokio::select! {
+                    biased;
+                    _ = env.cancel.cancelled() => None,
+                    c = self.session_cache.wait_or_claim_inflight(
                         &project.id,
                         &cfg.target_lang,
                         &cfg.model,
-                        &dedup_key,
-                    )
-                    .await
-                {
-                    InflightClaim::Cached(cached_clean) => {
-                        let restored = finalize_translated_cue(
-                            &cached_clean,
-                            &cue.text,
-                            &meta,
-                            cfg.bidi_rlm_anchor,
-                        );
-                        out.updates.push((cue.id, restored));
-                        out.translated += 1;
-                        out.completed += 1;
+                        key,
+                    ) => Some(c),
+                };
+                match claim {
+                    None => {
+                        self.release_claims(env, &leader_keys).await;
+                        out.cancelled = true;
+                        return Ok(out);
                     }
-                    InflightClaim::Leader => {
-                        claimed_in_batch.insert(dedup_key);
-                        to_translate.push((cue.clone(), clean, meta));
+                    Some(InflightClaim::Cached(cached)) => {
+                        cached_by_key.insert(key.clone(), cached);
+                    }
+                    Some(InflightClaim::Leader) => {
+                        leader_keys.insert(key.clone());
                     }
                 }
+            }
+        }
+
+        let mut to_translate: Vec<(SubtitleCue, String, FormatMetadata)> = Vec::new();
+        let mut in_batch_duplicates: HashMap<String, Vec<(SubtitleCue, FormatMetadata)>> =
+            HashMap::new();
+        let mut seen_leader: HashSet<String> = HashSet::new();
+        for (cue, clean, meta, key) in candidates {
+            if !claims_held {
+                to_translate.push((cue, clean, meta));
+            } else if let Some(cached) = cached_by_key.get(&key) {
+                let restored =
+                    finalize_translated_cue(cached, &cue.text, &meta, cfg.bidi_rlm_anchor);
+                out.updates.push((cue.id, restored));
+                out.translated += 1;
+                out.completed += 1;
+            } else if seen_leader.insert(key.clone()) {
+                to_translate.push((cue, clean, meta));
             } else {
-                to_translate.push((cue.clone(), clean, meta));
+                in_batch_duplicates.entry(key).or_default().push((cue, meta));
             }
         }
 
@@ -1781,56 +1810,72 @@ impl TranslationQueueManager {
         );
 
         let result = {
-            let _permit = env.semaphore.acquire().await.ok();
-            match self
-                .translate_with_bisection(
-                    cfg,
-                    env.local_adapter,
-                    &project.glossary,
-                    &to_translate,
-                    &prev_ctx,
-                    &next_ctx,
-                    env.series_bible,
-                    &project.speaker_map,
-                    env.media_path,
-                )
-                .await
-            {
-                Ok(mut map) => {
-                    let cues_only: Vec<SubtitleCue> =
-                        to_translate.iter().map(|(c, _, _)| c.clone()).collect();
-                    if to_translate.len() > 1 && detect_alignment_drift(&cues_only, &map) {
-                        for item in &to_translate {
-                            if let Ok(single) = self
-                                .translate_chunk(
-                                    cfg,
-                                    env.local_adapter,
-                                    &project.glossary,
-                                    std::slice::from_ref(item),
-                                    &prev_ctx,
-                                    &next_ctx,
-                                    env.series_bible,
-                                    &project.speaker_map,
-                                    env.media_path,
-                                )
-                                .await
-                            {
+            let work = async {
+                let _permit = env.semaphore.acquire().await.ok();
+                let mut map = self
+                    .translate_with_bisection(
+                        cfg,
+                        env.local_adapter,
+                        &project.glossary,
+                        &to_translate,
+                        &prev_ctx,
+                        &next_ctx,
+                        env.series_bible,
+                        &project.speaker_map,
+                        env.media_path,
+                    )
+                    .await?;
+                let cues_only: Vec<SubtitleCue> =
+                    to_translate.iter().map(|(c, _, _)| c.clone()).collect();
+                if to_translate.len() > 1 && detect_alignment_drift(&cues_only, &map) {
+                    for item in &to_translate {
+                        if env.cancel.is_cancelled() {
+                            break;
+                        }
+                        match self
+                            .translate_chunk(
+                                cfg,
+                                env.local_adapter,
+                                &project.glossary,
+                                std::slice::from_ref(item),
+                                &prev_ctx,
+                                &next_ctx,
+                                env.series_bible,
+                                &project.speaker_map,
+                                env.media_path,
+                            )
+                            .await
+                        {
+                            Ok(single) => {
                                 if let Some(tr) = single.get(&item.0.id) {
                                     if !tr.trim().is_empty() {
                                         map.insert(item.0.id, tr.clone());
                                     }
                                 }
                             }
+                            Err(AiError::ConnectionFailed(msg)) => {
+                                return Err(AiError::ConnectionFailed(msg));
+                            }
+                            Err(_) => {}
                         }
                     }
-                    Ok(map)
                 }
-                Err(e) => Err(e),
+                Ok::<_, AiError>(map)
+            };
+            tokio::select! {
+                biased;
+                _ = env.cancel.cancelled() => None,
+                r = work => Some(r),
             }
         };
 
         match result {
-            Ok(translated_map) => {
+            None => {
+                self.release_claims(env, &leader_keys).await;
+                out.cancelled = true;
+                Ok(out)
+            }
+            Some(Ok(translated_map)) => {
                 let mut cache_entries_to_put: Vec<(String, String, String)> = Vec::new();
                 for (cue, clean, meta) in &to_translate {
                     let dedup_key = dedup_key_for(clean, cue);
@@ -1867,29 +1912,19 @@ impl TranslationQueueManager {
                             out.completed += dups.len();
                         }
                     }
-                    if claims_held {
-                        self.session_cache
-                            .release_inflight(&project.id, &cfg.target_lang, &cfg.model, &dedup_key)
-                            .await;
-                    }
                     out.completed += 1;
                 }
+                // Populate the cache before releasing claims so waiters get a cache hit.
                 if !cache_entries_to_put.is_empty() {
                     self.session_cache
                         .put_many(&project.id, &cfg.target_lang, &cfg.model, &cache_entries_to_put)
                         .await;
                 }
+                self.release_claims(env, &leader_keys).await;
                 Ok(out)
             }
-            Err(err) => {
-                if claims_held {
-                    for (cue, clean, _) in &to_translate {
-                        let dedup_key = dedup_key_for(clean, cue);
-                        self.session_cache
-                            .release_inflight(&project.id, &cfg.target_lang, &cfg.model, &dedup_key)
-                            .await;
-                    }
-                }
+            Some(Err(err)) => {
+                self.release_claims(env, &leader_keys).await;
                 if let AiError::ConnectionFailed(msg) = err {
                     return Err(msg);
                 }
@@ -1899,6 +1934,14 @@ impl TranslationQueueManager {
                 tracing::warn!("Batch {batch_idx} failed: {err}");
                 Ok(out)
             }
+        }
+    }
+
+    async fn release_claims(&self, env: &BatchEnv<'_>, keys: &HashSet<String>) {
+        for key in keys {
+            self.session_cache
+                .release_inflight(&env.project.id, &env.cfg.target_lang, &env.cfg.model, key)
+                .await;
         }
     }
 
@@ -2460,6 +2503,151 @@ mod tests {
         }
         for i in 5..45 {
             assert!(jobs.contains_key(&format!("done-{i}")));
+        }
+    }
+}
+
+#[cfg(test)]
+mod parallel_wave_tests {
+    use super::*;
+    use tempfile::TempDir;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+    struct ArabicByText;
+
+    impl Respond for ArabicByText {
+        fn respond(&self, req: &Request) -> ResponseTemplate {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            let user = body["messages"]
+                .as_array()
+                .and_then(|m| m.iter().rev().find(|x| x["role"] == "user"))
+                .and_then(|m| m["content"].as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut items = Vec::new();
+            for line in user.lines() {
+                let Some(rest) = line.trim().strip_prefix('[') else {
+                    continue;
+                };
+                let Some((id, text)) = rest.split_once("] ") else {
+                    continue;
+                };
+                let Ok(id) = id.parse::<i64>() else {
+                    continue;
+                };
+                let tr = if text.contains("Line A") {
+                    "السطر الأول"
+                } else {
+                    "السطر الثاني"
+                };
+                items.push(serde_json::json!({ "id": id, "translation": tr }));
+            }
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "choices": [{
+                    "message": { "content": serde_json::Value::Array(items).to_string() },
+                    "finish_reason": "stop"
+                }]
+            }))
+        }
+    }
+
+    fn cue(id: i64, text: &str) -> SubtitleCue {
+        SubtitleCue {
+            id,
+            start_ms: id * 2000,
+            end_ms: id * 2000 + 1500,
+            text: text.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn cross_ordered_duplicate_cues_in_parallel_wave_do_not_deadlock_or_duplicate_calls() {
+        let dir = TempDir::new().expect("tempdir");
+        let db = Database::open(&dir.path().join("wave.sqlite3")).expect("open db");
+        let app_cfg = AppConfig::for_test(dir.path(), None);
+        let vault = SecretVault::new(dir.path().join("vault.json"));
+        let cache = SessionTranslationCache::new(db.clone());
+        let mgr = TranslationQueueManager::new(db, app_cfg, vault, cache);
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ArabicByText)
+            .mount(&server)
+            .await;
+
+        let project = Project {
+            id: "wave-proj".to_string(),
+            name: "wave".to_string(),
+            work_id: None,
+            series_bible_id: None,
+            media_path: None,
+            media_filename: None,
+            media_duration_sec: None,
+            source_dir: None,
+            original_filename: None,
+            raw_ass_header: None,
+            source_lang: "English".to_string(),
+            target_lang: "Arabic".to_string(),
+            style_preset: "modern_standard_arabic".to_string(),
+            created_at: 1.0,
+            updated_at: 1.0,
+            cues: vec![
+                cue(1, "Line A"),
+                cue(2, "Line B"),
+                cue(3, "Line B"),
+                cue(4, "Line A"),
+            ],
+            glossary: vec![],
+            speaker_map: Default::default(),
+        };
+        mgr.db.create_project(&project).expect("create project");
+
+        let cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+            "provider": "lmstudio",
+            "endpoint_url": format!("{}/v1", server.uri()),
+            "model": "qwen2.5-7b",
+            "batch_size": 2,
+            "batch_size_explicit": true,
+            "force_prev_ctx": true,
+            "translation_preset": "custom",
+            "concurrency": 2,
+            "smooth_pc_mode": false,
+            "context_prev_count": 0,
+            "context_next_count": 0,
+            "use_translation_cache": true,
+            "bidi_rlm_anchor": false
+        }))
+        .expect("config");
+
+        let ws: WsBroadcastFn = Arc::new(|_: &str, _: serde_json::Value| {});
+        mgr.start_job(project, cfg, ws).await;
+
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while mgr.is_session_running("wave-proj").await {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(finished.is_ok(), "parallel wave deadlocked");
+
+        let saved = mgr
+            .db
+            .get_project("wave-proj")
+            .expect("get project")
+            .expect("project exists");
+        let tr: Vec<&str> = saved.cues.iter().map(|c| c.translated_text.as_str()).collect();
+        assert_eq!(tr, ["السطر الأول", "السطر الثاني", "السطر الثاني", "السطر الأول"]);
+
+        let requests = server.received_requests().await.unwrap_or_default();
+        for needle in ["Line A", "Line B"] {
+            let hits = requests
+                .iter()
+                .filter(|r| String::from_utf8_lossy(&r.body).contains(needle))
+                .count();
+            assert!(hits <= 1, "{needle} translated {hits} times");
         }
     }
 }

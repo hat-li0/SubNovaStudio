@@ -54,7 +54,7 @@ fn numbered_line_re() -> Option<&'static Regex> {
 
 fn header_line_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    static_regex(&RE, r"(?i)^\s*\[(?:Translate|Context|Glossary|Active Terms)\b")
+    static_regex(&RE, r"(?i)^\s*\[(?:Translate|Context|Glossary|Active Terms|Upcoming Context)\b")
 }
 
 pub fn is_gemma4_model(model: &str) -> bool {
@@ -416,6 +416,10 @@ pub fn parse_gemma4_numbered_response(
 
     for line in cleaned.lines() {
         let trimmed = line.trim();
+        if trimmed.to_ascii_lowercase().starts_with("[upcoming context") {
+            // Everything after an echoed upcoming-context header is read-only reference.
+            break;
+        }
         if trimmed.is_empty() || header_line_re().is_some_and(|re| re.is_match(trimmed)) {
             continue;
         }
@@ -523,6 +527,15 @@ pub fn parse_gemma4_numbered_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upcoming_context_header_is_not_appended_to_last_cue() {
+        let raw = "[1] مرحبا\n[2] وداعا\n[Upcoming Context - Read Only]\n- See you later";
+        let parsed = parse_gemma4_numbered_response(raw, &[1, 2]);
+        assert_eq!(parsed.get(&2).map(String::as_str), Some("وداعا"));
+        assert_eq!(parsed.get(&1).map(String::as_str), Some("مرحبا"));
+        assert!(header_line_re().is_some_and(|re| re.is_match("[Upcoming Context - Read Only]")));
+    }
 
     #[test]
     fn static_regexes_compile() {
