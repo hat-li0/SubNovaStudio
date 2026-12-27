@@ -34,6 +34,7 @@ export const AIJobProgressCard: React.FC<Props> = ({
       ? toSafeCount(activeJob.translated_cues)
       : completedCount;
   const skippedCount = toSafeCount(activeJob.skipped_cues);
+  const displayedProgressCount = Math.max(completedCount, translatedCount + skippedCount);
   const rawUntranslated = toSafeCount(activeJob.untranslated_cues ?? activeJob.failed_cues);
   const untranslatedCount =
     activeJob.status === 'failed' && rawUntranslated === 0 && totalCues > translatedCount + skippedCount
@@ -45,7 +46,7 @@ export const AIJobProgressCard: React.FC<Props> = ({
 
   const percent =
     totalCues > 0
-      ? Math.min(100, Math.max(0, Math.round(((translatedCount + skippedCount) / totalCues) * 100)))
+      ? Math.min(100, Math.max(0, Math.round((displayedProgressCount / totalCues) * 100)))
       : 0;
 
   const isRunningOrPaused = activeJob.status === 'running' || activeJob.status === 'paused';
@@ -112,7 +113,7 @@ export const AIJobProgressCard: React.FC<Props> = ({
       <div className="flex items-center justify-between text-[11px] text-studio-secondary gap-2">
         <span className="flex items-center gap-1">
           <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-studio-primary">
-            {translatedCount} / {totalCues}
+            {displayedProgressCount} / {totalCues}
           </span>
           <span>{t('jobCuesUnit')}</span>
           <span dir="ltr" className="font-mono tabular-nums ltr-isolated">({percent}%)</span>

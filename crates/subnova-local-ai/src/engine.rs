@@ -3,6 +3,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -197,6 +198,7 @@ pub struct LlamaServerManager {
     active: Arc<tokio::sync::Mutex<Option<RunningEngine>>>,
     next_generation: Arc<Mutex<u64>>,
     last_activity: Arc<Mutex<Instant>>,
+    active_generations: Arc<AtomicUsize>,
     status_event: Arc<Mutex<EngineStatusEvent>>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
 }
@@ -213,6 +215,7 @@ impl LlamaServerManager {
             active: Arc::new(tokio::sync::Mutex::new(None)),
             next_generation: Arc::new(Mutex::new(1)),
             last_activity: Arc::new(Mutex::new(Instant::now())),
+            active_generations: Arc::new(AtomicUsize::new(0)),
             status_event: Arc::new(Mutex::new(EngineStatusEvent::default())),
             stderr_tail: Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAPACITY))),
         }
@@ -232,6 +235,28 @@ impl LlamaServerManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         *last = Instant::now();
+    }
+
+    /// Marks the start of an active inference generation to prevent idle unload.
+    pub fn begin_generation(&self) {
+        self.active_generations.fetch_add(1, Ordering::AcqRel);
+        self.touch_activity();
+    }
+
+    /// Marks the end of an active inference generation and resets the idle timer.
+    /// Saturates at zero to guard against unbalanced calls.
+    pub fn end_generation(&self) {
+        let _ = self
+            .active_generations
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                Some(n.saturating_sub(1))
+            });
+        self.touch_activity();
+    }
+
+    /// Returns the number of currently active inference generations.
+    pub fn active_generation_count(&self) -> usize {
+        self.active_generations.load(Ordering::Acquire)
     }
 
     /// Returns a snapshot of the most recent engine status event.
@@ -262,6 +287,10 @@ impl LlamaServerManager {
 
     /// Stops any running `llama-server` instance, terminating its process and Job Object.
     pub async fn stop(&self) {
+        self.stop_internal(true).await;
+    }
+
+    async fn stop_internal(&self, abort_idle_task: bool) {
         let maybe_running = {
             let mut guard = self.active.lock().await;
             guard.take()
@@ -271,8 +300,10 @@ impl LlamaServerManager {
             if let Some(handle) = running.stderr_task.take() {
                 handle.abort();
             }
-            if let Some(handle) = running.idle_task.take() {
-                handle.abort();
+            if abort_idle_task {
+                if let Some(handle) = running.idle_task.take() {
+                    handle.abort();
+                }
             }
 
             let _ = running.child.kill().await;
@@ -403,8 +434,10 @@ impl LlamaServerManager {
             let on_event_clone = Arc::clone(&on_event);
             tokio::spawn(async move {
                 let mut lines = BufReader::new(pipe).lines();
+                let mut triggered_recovery = false;
                 while let Ok(Some(line)) = lines.next_line().await {
                     let clean_line = strip_ansi_codes(&line);
+                    info!(target: "llama_server", "{clean_line}");
                     {
                         let mut tail = mgr.stderr_tail.lock().unwrap_or_else(|e| e.into_inner());
                         tail.push_back(clean_line.clone());
@@ -432,8 +465,10 @@ impl LlamaServerManager {
                                     "Auto-recovered from OOM: ctx_size={}, ngl={}",
                                     retry_cfg.ctx_size, retry_cfg.ngl
                                 );
+                                triggered_recovery = true;
+                                let retry_mgr = mgr.clone();
                                 tokio::spawn(async move {
-                                    let _ = mgr
+                                    let _ = retry_mgr
                                         .start_internal(
                                             retry_cfg,
                                             on_event_clone,
@@ -464,8 +499,10 @@ impl LlamaServerManager {
                                 let notice_en_msg =
                                     "Vulkan device lost; restarted on CPU (cpu_avx2, ngl=0)."
                                         .to_string();
+                                triggered_recovery = true;
+                                let retry_mgr = mgr.clone();
                                 tokio::spawn(async move {
-                                    let _ = mgr
+                                    let _ = retry_mgr
                                         .start_internal(
                                             retry_cfg,
                                             on_event_clone,
@@ -481,6 +518,9 @@ impl LlamaServerManager {
                         }
                         WatchdogSignal::None => {}
                     }
+                }
+                if !triggered_recovery {
+                    mgr.handle_unexpected_stderr_eof(generation).await;
                 }
             })
         });
@@ -544,38 +584,7 @@ impl LlamaServerManager {
 
         self.touch_activity();
 
-        let idle_timeout = cfg.idle_timeout;
-        let idle_task = if idle_timeout.is_zero() {
-            None
-        } else {
-            let mgr = self.clone();
-            Some(tokio::spawn(async move {
-                let tick = Duration::from_secs(15).min(idle_timeout.max(Duration::from_millis(50)));
-                loop {
-                    tokio::time::sleep(tick).await;
-                    let still_current = {
-                        let guard = mgr.active.lock().await;
-                        matches!(guard.as_ref(), Some(r) if r.generation == generation)
-                    };
-                    if !still_current {
-                        break;
-                    }
-
-                    let elapsed = {
-                        let last = mgr
-                            .last_activity
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        last.elapsed()
-                    };
-                    if elapsed >= idle_timeout {
-                        info!("llama-server idle timeout reached; unloading engine");
-                        mgr.stop().await;
-                        break;
-                    }
-                }
-            }))
-        };
+        let idle_task = self.spawn_idle_task(generation, cfg.idle_timeout);
 
         let ready_state = if oom_retried || vulkan_retried {
             EngineLifecycleState::AutoRecovered
@@ -614,6 +623,84 @@ impl LlamaServerManager {
         self.record_and_emit(&on_event, status_event);
         Ok((port, api_key))
         })
+    }
+
+    fn spawn_idle_task(&self, generation: u64, idle_timeout: Duration) -> Option<JoinHandle<()>> {
+        if idle_timeout.is_zero() {
+            return None;
+        }
+        let mgr = self.clone();
+        Some(tokio::spawn(async move {
+            let tick = Duration::from_secs(15).min(idle_timeout.max(Duration::from_millis(50)));
+            loop {
+                tokio::time::sleep(tick).await;
+                let still_current = {
+                    let guard = mgr.active.lock().await;
+                    matches!(guard.as_ref(), Some(r) if r.generation == generation)
+                };
+                if !still_current {
+                    break;
+                }
+
+                if mgr.active_generation_count() > 0 {
+                    mgr.touch_activity();
+                    continue;
+                }
+
+                let elapsed = {
+                    let last = mgr
+                        .last_activity
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    last.elapsed()
+                };
+                if elapsed >= idle_timeout {
+                    info!("llama-server idle timeout reached; unloading engine");
+                    mgr.stop_internal(false).await;
+                    break;
+                }
+            }
+        }))
+    }
+
+    async fn handle_unexpected_stderr_eof(&self, generation: u64) {
+        let maybe_dead = {
+            let mut guard = self.active.lock().await;
+            if matches!(guard.as_ref(), Some(r) if r.generation == generation) {
+                guard.take()
+            } else {
+                None
+            }
+        };
+
+        if let Some(mut running) = maybe_dead {
+            if let Some(handle) = running.idle_task.take() {
+                handle.abort();
+            }
+            let _ = running.child.kill().await;
+            let _ = running.child.wait().await;
+            drop(running._job_guard);
+
+            let tail = self.recent_stderr_tail(10);
+            let notice_en = if tail.is_empty() {
+                "llama-server exited unexpectedly (stderr EOF).".to_string()
+            } else {
+                format!("llama-server exited unexpectedly:\n{tail}")
+            };
+            warn!("{notice_en}");
+
+            let event = EngineStatusEvent {
+                state: EngineLifecycleState::Error,
+                backend: Some(running.cfg.backend),
+                model_id: Some(running.cfg.model_id),
+                port: None,
+                ctx_size: Some(running.cfg.ctx_size),
+                ngl: Some(running.cfg.ngl),
+                notice_ar: Some("توقف محرك الذكاء الاصطناعي المحلي بشكل غير متوقع.".to_string()),
+                notice_en: Some(notice_en),
+            };
+            self.record_and_emit(&running.on_event, event);
+        }
     }
 }
 
@@ -790,5 +877,132 @@ mod tests {
     fn strips_ansi_color_escape_sequences() {
         let raw = "\x1b[31merror:\x1b[0m \x1b[34mVulkan0\x1b[0m out of memory";
         assert_eq!(strip_ansi_codes(raw), "error: Vulkan0 out of memory");
+    }
+
+    fn spawn_dummy_child() -> tokio::process::Child {
+        #[cfg(windows)]
+        let mut cmd = Command::new("cmd");
+        #[cfg(windows)]
+        cmd.args(["/C", "ping", "-n", "30", "127.0.0.1"]);
+
+        #[cfg(not(windows))]
+        let mut cmd = Command::new("sleep");
+        #[cfg(not(windows))]
+        cmd.arg("30");
+
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn dummy child")
+    }
+
+    fn insert_dummy_running(
+        generation: u64,
+        on_event: EngineEventCallback,
+        idle_task: Option<JoinHandle<()>>,
+    ) -> RunningEngine {
+        let child = spawn_dummy_child();
+        let job_guard = attach_child(&child).expect("attach job guard");
+        RunningEngine {
+            generation,
+            child,
+            _job_guard: job_guard,
+            port: 18080,
+            api_key: "test-key".to_string(),
+            cfg: EngineLaunchConfig {
+                model_id: "test-model".to_string(),
+                backend: BackendKind::Vulkan,
+                ngl: 20,
+                ctx_size: 4096,
+                ..EngineLaunchConfig::default()
+            },
+            oom_retried: false,
+            vulkan_retried: false,
+            on_event,
+            stderr_task: None,
+            idle_task,
+        }
+    }
+
+    #[test]
+    fn end_generation_saturates_at_zero() {
+        let mgr = LlamaServerManager::new();
+        assert_eq!(mgr.active_generation_count(), 0);
+        mgr.end_generation();
+        assert_eq!(mgr.active_generation_count(), 0);
+        mgr.begin_generation();
+        mgr.begin_generation();
+        assert_eq!(mgr.active_generation_count(), 2);
+        mgr.end_generation();
+        assert_eq!(mgr.active_generation_count(), 1);
+        mgr.end_generation();
+        mgr.end_generation();
+        assert_eq!(mgr.active_generation_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn idle_task_skips_unload_during_active_generation_and_unloads_after_release() {
+        let mgr = LlamaServerManager::new();
+        let events = Arc::new(Mutex::new(Vec::<EngineStatusEvent>::new()));
+        let events_cb = Arc::clone(&events);
+        let on_event: EngineEventCallback = Arc::new(move |evt| {
+            events_cb.lock().unwrap().push(evt);
+        });
+
+        let generation = mgr.allocate_generation();
+        let idle_timeout = Duration::from_millis(80);
+        let idle_task = mgr.spawn_idle_task(generation, idle_timeout);
+        {
+            let mut guard = mgr.active.lock().await;
+            *guard = Some(insert_dummy_running(generation, on_event, idle_task));
+        }
+
+        mgr.begin_generation();
+        tokio::time::sleep(Duration::from_millis(260)).await;
+        assert!(
+            mgr.active_connection().await.is_some(),
+            "idle_task must not unload while a generation lease is active"
+        );
+
+        mgr.end_generation();
+        tokio::time::sleep(Duration::from_millis(260)).await;
+        assert!(
+            mgr.active_connection().await.is_none(),
+            "idle_task should unload after generation ends and idle timeout elapses"
+        );
+        assert_eq!(mgr.status_snapshot().state, EngineLifecycleState::Stopped);
+    }
+
+    #[tokio::test]
+    async fn unexpected_stderr_eof_clears_active_and_transitions_to_error() {
+        let mgr = LlamaServerManager::new();
+        let events = Arc::new(Mutex::new(Vec::<EngineStatusEvent>::new()));
+        let events_cb = Arc::clone(&events);
+        let on_event: EngineEventCallback = Arc::new(move |evt| {
+            events_cb.lock().unwrap().push(evt);
+        });
+
+        let generation = mgr.allocate_generation();
+        {
+            let mut tail = mgr.stderr_tail.lock().unwrap();
+            tail.push_back("fatal: segfault in ggml_backend".to_string());
+        }
+        {
+            let mut guard = mgr.active.lock().await;
+            *guard = Some(insert_dummy_running(generation, on_event, None));
+        }
+
+        mgr.handle_unexpected_stderr_eof(generation).await;
+
+        assert!(mgr.active_connection().await.is_none());
+        let status = mgr.status_snapshot();
+        assert_eq!(status.state, EngineLifecycleState::Error);
+        assert!(status
+            .notice_en
+            .as_deref()
+            .unwrap_or_default()
+            .contains("segfault in ggml_backend"));
     }
 }

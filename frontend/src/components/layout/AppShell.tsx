@@ -613,15 +613,38 @@ export const AppShell: React.FC = () => {
               if (activeProject && msg.data?.project_id && msg.data.project_id !== activeProject.id) return;
               const prev = useProjectStore.getState().activeJob;
               const sameJob = prev && prev.id === msg.data.job_id ? prev : null;
+              const isTerminalFailureOrCancel =
+                msg.data.status === 'failed' || msg.data.status === 'cancelled';
               const totalCues = msg.data.total ?? sameJob?.total_cues ?? 0;
-              const completedCues = msg.data.completed ?? sameJob?.completed_cues ?? 0;
-              const translatedCues = msg.data.translated_cues ?? sameJob?.translated_cues ?? 0;
-              const skippedCues = msg.data.skipped_cues ?? sameJob?.skipped_cues ?? 0;
-              const remainingUntranslated =
-                msg.data.untranslated_cues ??
-                msg.data.failed_cues ??
-                sameJob?.untranslated_cues ??
-                (msg.data.status === 'failed' ? Math.max(0, totalCues - translatedCues - skippedCues) : 0);
+              const rawCompleted = msg.data.completed ?? sameJob?.completed_cues ?? 0;
+              const rawSkipped = msg.data.skipped_cues ?? sameJob?.skipped_cues ?? 0;
+              const rawTranslated =
+                msg.data.translated_cues ??
+                (msg.data.status === 'running'
+                  ? Math.max(0, rawCompleted - rawSkipped)
+                  : sameJob?.translated_cues ?? 0);
+              const completedCues = isTerminalFailureOrCancel
+                ? Math.max(rawCompleted, sameJob?.completed_cues ?? 0)
+                : rawCompleted;
+              const skippedCues = isTerminalFailureOrCancel
+                ? Math.max(rawSkipped, sameJob?.skipped_cues ?? 0)
+                : rawSkipped;
+              const translatedCues = isTerminalFailureOrCancel
+                ? Math.max(rawTranslated, sameJob?.translated_cues ?? 0)
+                : rawTranslated;
+              const currentBatch = isTerminalFailureOrCancel
+                ? Math.max(msg.data.current_batch ?? sameJob?.current_batch ?? 0, sameJob?.current_batch ?? 0)
+                : (msg.data.current_batch ?? sameJob?.current_batch ?? 0);
+              const computedUntranslated = Math.max(0, totalCues - translatedCues - skippedCues);
+              const rawUntranslated = isTerminalFailureOrCancel
+                ? (msg.data.untranslated_cues ?? msg.data.failed_cues ?? computedUntranslated)
+                : (msg.data.untranslated_cues ??
+                  msg.data.failed_cues ??
+                  sameJob?.untranslated_cues ??
+                  0);
+              const remainingUntranslated = isTerminalFailureOrCancel
+                ? Math.max(0, Math.min(computedUntranslated, rawUntranslated > 0 ? rawUntranslated : computedUntranslated))
+                : rawUntranslated;
               const hasFailed = remainingUntranslated > 0;
               setActiveJob({
                 id: msg.data.job_id,
@@ -629,12 +652,16 @@ export const AppShell: React.FC = () => {
                 status: msg.data.status,
                 total_cues: totalCues,
                 completed_cues: completedCues,
-                failed_cues: msg.data.failed_cues ?? sameJob?.failed_cues ?? remainingUntranslated,
+                failed_cues: isTerminalFailureOrCancel
+                  ? remainingUntranslated
+                  : (msg.data.failed_cues ?? sameJob?.failed_cues ?? remainingUntranslated),
                 translated_cues: translatedCues,
                 skipped_cues: skippedCues,
-                untranslated_cues: msg.data.untranslated_cues ?? sameJob?.untranslated_cues ?? remainingUntranslated,
+                untranslated_cues: isTerminalFailureOrCancel
+                  ? remainingUntranslated
+                  : (msg.data.untranslated_cues ?? sameJob?.untranslated_cues ?? remainingUntranslated),
                 untranslated_cue_ids: msg.data.untranslated_cue_ids ?? sameJob?.untranslated_cue_ids,
-                current_batch: msg.data.current_batch ?? sameJob?.current_batch ?? 0,
+                current_batch: currentBatch,
                 total_batches: msg.data.total_batches ?? sameJob?.total_batches ?? 0,
                 error_message:
                   msg.data.status === 'failed' || (msg.data.status === 'completed' && hasFailed)

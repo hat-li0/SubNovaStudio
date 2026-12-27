@@ -119,6 +119,37 @@ pub fn rewrite_localhost_to_loopback(raw: &str) -> String {
     }
 }
 
+pub fn format_reqwest_error_detail(err: &reqwest::Error) -> String {
+    let kind = if err.is_timeout() {
+        "timeout"
+    } else if err.is_connect() {
+        "connect"
+    } else if err.is_request() {
+        "request"
+    } else {
+        "error"
+    };
+    let chain = format_error_source_chain(err);
+    format!("[{kind}] {chain}")
+}
+
+pub fn format_error_source_chain(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts = Vec::new();
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = current {
+        let s = e.to_string();
+        if !s.is_empty() && parts.last().map(|p: &String| p != &s).unwrap_or(true) {
+            parts.push(s);
+        }
+        current = e.source();
+    }
+    if parts.is_empty() {
+        "unknown request error".to_string()
+    } else {
+        parts.join(": ")
+    }
+}
+
 pub fn format_connection_error_ar(provider: &ProviderId, endpoint: &str, detail: &str) -> String {
     if *provider == ProviderId::Embedded {
         return format!(
@@ -280,7 +311,10 @@ impl LocalAIAdapter {
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(180));
         if is_loopback {
-            builder = builder.no_proxy();
+            builder = builder
+                .no_proxy()
+                .pool_idle_timeout(Duration::from_secs(30))
+                .tcp_keepalive(Duration::from_secs(15));
         }
         let client = builder
             .build()
@@ -357,7 +391,7 @@ impl LocalAIAdapter {
                     return Err(AiError::ConnectionFailed(format_connection_error_ar(
                         &self.provider,
                         &self.base_url,
-                        &e.to_string(),
+                        &format_reqwest_error_detail(&e),
                     )));
                 }
             }
@@ -393,7 +427,7 @@ impl LocalAIAdapter {
                 AiError::ConnectionFailed(format_connection_error_ar(
                     &self.provider,
                     &self.base_url,
-                    &e.to_string(),
+                    &format_reqwest_error_detail(&e),
                 ))
             })?;
             if !resp.status().is_success() {
@@ -501,7 +535,7 @@ impl LocalAIAdapter {
                 AiError::ConnectionFailed(format_connection_error_ar(
                     &self.provider,
                     &self.base_url,
-                    &e.to_string(),
+                    &format_reqwest_error_detail(&e),
                 ))
             })?;
 
@@ -1454,5 +1488,71 @@ mod tests {
         let circuit = adapter.circuit.lock().await;
         assert_eq!(circuit.consecutive_failures, 0);
         assert!(circuit.opened_at.is_none());
+    }
+
+    #[test]
+    fn format_error_source_chain_preserves_nested_sources() {
+        #[derive(Debug)]
+        struct LeafError;
+        impl std::fmt::Display for LeafError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "connection reset by peer (os error 10054)")
+            }
+        }
+        impl std::error::Error for LeafError {}
+
+        #[derive(Debug)]
+        struct MiddleError(LeafError);
+        impl std::fmt::Display for MiddleError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "hyper io failure")
+            }
+        }
+        impl std::error::Error for MiddleError {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        #[derive(Debug)]
+        struct OuterError(MiddleError);
+        impl std::fmt::Display for OuterError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "error sending request for url")
+            }
+        }
+        impl std::error::Error for OuterError {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        let err = OuterError(MiddleError(LeafError));
+        let formatted = format_error_source_chain(&err);
+        assert!(formatted.contains("error sending request for url"));
+        assert!(formatted.contains("hyper io failure"));
+        assert!(formatted.contains("connection reset by peer (os error 10054)"));
+    }
+
+    #[tokio::test]
+    async fn format_reqwest_error_detail_classifies_connect_error_and_includes_source() {
+        let client = Client::builder()
+            .connect_timeout(Duration::from_millis(200))
+            .build()
+            .expect("client");
+        let err = client
+            .post("http://127.0.0.1:1/v1/chat/completions")
+            .send()
+            .await
+            .expect_err("expected connect error");
+        let detail = format_reqwest_error_detail(&err);
+        assert!(
+            detail.starts_with("[connect] ") || detail.starts_with("[timeout] "),
+            "unexpected classification: {detail}"
+        );
+        assert!(
+            detail.contains(':'),
+            "expected nested source chain in detail: {detail}"
+        );
     }
 }

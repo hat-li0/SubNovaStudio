@@ -900,7 +900,7 @@ impl BatchRunnerManager {
             .filter(|c| !c.translated_text.trim().is_empty())
             .count();
 
-        let local_adapter = if is_local_provider(&cfg.provider) {
+        let mut local_adapter = if is_local_provider(&cfg.provider) {
             Some(
                 self.create_local_adapter(&cfg)
                     .await
@@ -909,6 +909,7 @@ impl BatchRunnerManager {
         } else {
             None
         };
+        let mut embedded_recoveries = 0usize;
 
         let remaining_indices: Vec<usize> = cues
             .iter()
@@ -978,6 +979,7 @@ impl BatchRunnerManager {
             };
 
             let mut problem_tries = 0usize;
+            let mut retried_connection = false;
             let mut translated_map: Option<HashMap<i64, String>> = None;
 
             while problem_tries < MAX_PROBLEM_RETRIES {
@@ -1022,6 +1024,28 @@ impl BatchRunnerManager {
                         }
                     }
                     Err(AiError::ConnectionFailed(msg)) => {
+                        if cfg.provider == ProviderId::Embedded
+                            && !retried_connection
+                            && embedded_recoveries < 2
+                        {
+                            retried_connection = true;
+                            embedded_recoveries += 1;
+                            tracing::warn!(
+                                "Embedded AI connection failed in batch runner (recovery {embedded_recoveries}/2): {msg}; restarting adapter and retrying chunk"
+                            );
+                            match self.create_local_adapter(&cfg).await {
+                                Ok(new_adapter) => {
+                                    local_adapter = Some(new_adapter);
+                                    continue;
+                                }
+                                Err(restart_err) => {
+                                    return Err((
+                                        BatchEpisodeStatus::Failed,
+                                        restart_err.to_string(),
+                                    ));
+                                }
+                            }
+                        }
                         return Err((BatchEpisodeStatus::Failed, msg));
                     }
                     Err(AiError::ProviderError(ref msg))

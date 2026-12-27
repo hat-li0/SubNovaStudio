@@ -22,8 +22,11 @@ use commands::{
     update_cue_timing, update_series_bible, upsert_character_card, DesktopServerInfo,
 };
 use serde::Serialize;
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use subnova_core::{
     apply_process_priority, generate_session_token, is_rtss_active, load_desktop_prefs, AppConfig,
@@ -64,6 +67,84 @@ fn wait_for_health_ready(port: u16) {
     }
 }
 
+const MAX_DISK_LOG_BYTES: u64 = 5 * 1024 * 1024; // 5 MiB
+
+struct RollingFileLog {
+    path: PathBuf,
+    prev_path: PathBuf,
+    current_size: u64,
+    file: Option<File>,
+}
+
+impl RollingFileLog {
+    fn new(log_dir: &Path) -> Self {
+        let _ = fs::create_dir_all(log_dir);
+        let path = log_dir.join("subnova.log");
+        let prev_path = log_dir.join("subnova.log.prev");
+        let mut current_size = 0;
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok();
+        if let Some(ref f) = file {
+            current_size = f.metadata().map(|m| m.len()).unwrap_or(0);
+        }
+        Self {
+            path,
+            prev_path,
+            current_size,
+            file,
+        }
+    }
+
+    fn rotate_if_needed(&mut self, incoming_bytes: u64) {
+        if self.current_size.saturating_add(incoming_bytes) <= MAX_DISK_LOG_BYTES {
+            return;
+        }
+        self.file.take();
+        let _ = fs::remove_file(&self.prev_path);
+        let _ = fs::rename(&self.path, &self.prev_path);
+        self.file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&self.path)
+            .ok();
+        self.current_size = 0;
+    }
+
+    fn write_line(&mut self, line: &str) {
+        let incoming = line.len().saturating_add(1) as u64;
+        self.rotate_if_needed(incoming);
+        if self.file.is_none() {
+            self.file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+                .ok();
+            self.current_size = self
+                .file
+                .as_ref()
+                .and_then(|f| f.metadata().ok())
+                .map(|m| m.len())
+                .unwrap_or(0);
+        }
+        if let Some(ref mut f) = self.file {
+            if f.write_all(line.as_bytes()).is_ok() && f.write_all(b"\n").is_ok() {
+                self.current_size = self.current_size.saturating_add(incoming);
+            }
+        }
+    }
+}
+
+static DISK_LOG_SINK: OnceLock<Mutex<RollingFileLog>> = OnceLock::new();
+
+fn init_disk_log(data_dir: &Path) {
+    let log_dir = data_dir.join("logs");
+    let _ = DISK_LOG_SINK.get_or_init(|| Mutex::new(RollingFileLog::new(&log_dir)));
+}
+
 struct TeeLogMakeWriter;
 
 struct TeeLogWriter {
@@ -95,8 +176,14 @@ impl Drop for TeeLogWriter {
     fn drop(&mut self) {
         if !self.buf.is_empty() {
             let line = String::from_utf8_lossy(&self.buf);
+            let mut disk_guard = DISK_LOG_SINK
+                .get()
+                .and_then(|m| m.lock().ok());
             for part in line.lines() {
                 subnova_core::diagnostics::push_log_line(part);
+                if let Some(ref mut disk) = disk_guard {
+                    disk.write_line(part);
+                }
             }
         }
     }
@@ -117,6 +204,7 @@ fn main() {
     if let Err(e) = config.ensure_dirs() {
         tracing::error!("Failed to initialize data directories: {e}");
     }
+    init_disk_log(&config.data_dir);
 
     let prefs = load_desktop_prefs(&config.desktop_prefs_path());
     let rtss_detected = is_rtss_active();

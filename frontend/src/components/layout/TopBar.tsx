@@ -5,6 +5,7 @@ import { useBatchStore } from '../../store/batchStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { useToastStore } from '../../store/toastStore';
 import { useTaskStore, createTaskId } from '../../store/taskStore';
+import { useSettingsStore } from '../../store/settingsStore';
 import { api } from '../../services/api';
 import { SystemHealth } from '../../core/types';
 import {
@@ -76,6 +77,7 @@ export const TopBar: React.FC<Props> = ({
   const toggleLocale = useI18nStore((s) => s.toggleLocale);
   const addToast = useToastStore((s) => s.addToast);
   const runningTasks = useTaskStore((s) => s.tasks.filter((tk) => tk.status === 'running'));
+  const provider = useSettingsStore((s) => s.config.provider);
 
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [isClearingCache, setIsClearingCache] = useState(false);
@@ -167,10 +169,13 @@ export const TopBar: React.FC<Props> = ({
     }
   };
 
-  const isLocalAiOnline =
-    health?.local_ai?.ollama_running || health?.local_ai?.lmstudio_running;
-  const isLmStudioAuthRequired =
-    Boolean(health?.local_ai?.lmstudio_running && health?.local_ai?.lmstudio_auth_required && !health?.local_ai?.ollama_running);
+  const isEmbeddedProvider = provider === 'embedded';
+  const isLocalAiOnline = isEmbeddedProvider
+    ? Boolean(health?.local_ai?.embedded_running)
+    : Boolean(health?.local_ai?.ollama_running || health?.local_ai?.lmstudio_running);
+  const isLmStudioAuthRequired = isEmbeddedProvider
+    ? false
+    : Boolean(health?.local_ai?.lmstudio_running && health?.local_ai?.lmstudio_auth_required && !health?.local_ai?.ollama_running);
   const isBatchActive = activeBatch && (activeBatch.status === 'running' || activeBatch.status === 'paused');
   const isJobRunning = activeJob?.status === 'running';
   const canClearCache = Boolean(currentProjectId) && !isJobRunning && !isClearingCache;

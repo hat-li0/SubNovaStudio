@@ -350,6 +350,8 @@ export interface SystemHealth {
     lmstudio_running: boolean;
     lmstudio_auth_required?: boolean;
     active_endpoint?: string | null;
+    embedded_running?: boolean;
+    embedded_state?: string;
   };
 }
 

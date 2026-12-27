@@ -38,6 +38,8 @@ pub struct LocalAiHealth {
     pub lmstudio_running: bool,
     pub lmstudio_auth_required: bool,
     pub active_endpoint: Option<String>,
+    pub embedded_running: bool,
+    pub embedded_state: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -141,6 +143,8 @@ async fn probe_local_ai() -> LocalAiHealth {
             lmstudio_running: false,
             lmstudio_auth_required: false,
             active_endpoint: None,
+            embedded_running: false,
+            embedded_state: "idle".to_string(),
         };
     };
 
@@ -168,6 +172,8 @@ async fn probe_local_ai() -> LocalAiHealth {
         lmstudio_running,
         lmstudio_auth_required,
         active_endpoint,
+        embedded_running: false,
+        embedded_state: "idle".to_string(),
     };
     let mut guard = cache.write().await;
     *guard = Some((Instant::now(), result.clone()));
@@ -180,7 +186,7 @@ pub async fn get_ready() -> Json<ReadyResponse> {
 
 pub async fn get_health(State(state): State<AppState>) -> Json<HealthResponse> {
     let (ffmpeg, ffprobe) = get_cached_binary_health(&state.config.data_dir).await;
-    let local_ai = if state.probe_local_ai {
+    let mut local_ai = if state.probe_local_ai {
         probe_local_ai().await
     } else {
         LocalAiHealth {
@@ -188,8 +194,31 @@ pub async fn get_health(State(state): State<AppState>) -> Json<HealthResponse> {
             lmstudio_running: false,
             lmstudio_auth_required: false,
             active_endpoint: None,
+            embedded_running: false,
+            embedded_state: "idle".to_string(),
         }
     };
+
+    if let Some(ref rt) = state.embedded_ai {
+        let snap = rt.status_snapshot().await;
+        let is_generating = rt.get_token_telemetry().is_generating;
+        local_ai.embedded_running = matches!(
+            snap.state,
+            subnova_core::EmbeddedEngineState::Ready
+                | subnova_core::EmbeddedEngineState::AutoRecovered
+        ) || is_generating;
+        local_ai.embedded_state = match snap.state {
+            subnova_core::EmbeddedEngineState::Idle => "idle",
+            subnova_core::EmbeddedEngineState::Loading => "loading",
+            subnova_core::EmbeddedEngineState::Ready if is_generating => "generating",
+            subnova_core::EmbeddedEngineState::Ready => "ready",
+            subnova_core::EmbeddedEngineState::AutoRecovered if is_generating => "generating",
+            subnova_core::EmbeddedEngineState::AutoRecovered => "auto_recovered",
+            subnova_core::EmbeddedEngineState::Stopped => "stopped",
+            subnova_core::EmbeddedEngineState::Error => "error",
+        }
+        .to_string();
+    }
 
     Json(HealthResponse {
         status: "healthy".to_string(),
@@ -210,6 +239,8 @@ pub async fn get_hardware_profile(State(state): State<AppState>) -> Json<Hardwar
                 lmstudio_running: false,
                 lmstudio_auth_required: false,
                 active_endpoint: None,
+                embedded_running: false,
+                embedded_state: "idle".to_string(),
             })
     } else {
         LocalAiHealth {
@@ -217,6 +248,8 @@ pub async fn get_hardware_profile(State(state): State<AppState>) -> Json<Hardwar
             lmstudio_running: false,
             lmstudio_auth_required: false,
             active_endpoint: None,
+            embedded_running: false,
+            embedded_state: "idle".to_string(),
         }
     };
 
@@ -256,6 +289,8 @@ pub async fn export_support_bundle(
                 lmstudio_running: false,
                 lmstudio_auth_required: false,
                 active_endpoint: None,
+                embedded_running: false,
+                embedded_state: "idle".to_string(),
             })
     } else {
         LocalAiHealth {
@@ -263,6 +298,8 @@ pub async fn export_support_bundle(
             lmstudio_running: false,
             lmstudio_auth_required: false,
             active_endpoint: None,
+            embedded_running: false,
+            embedded_state: "idle".to_string(),
         }
     };
 

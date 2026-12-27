@@ -13,6 +13,7 @@ pub mod telemetry;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -458,6 +459,7 @@ pub struct LocalAiRuntime {
     engine: Arc<engine::LlamaServerManager>,
     gpu_coordinator: Arc<gpu_coordinator::GpuResourceManager>,
     telemetry: telemetry::TokenTelemetryTracker,
+    generating_lease_held: AtomicBool,
     download_controller: Arc<AsyncMutex<Option<downloader::DownloadController>>>,
     lifecycle_lock: Arc<AsyncMutex<()>>,
     cached_hardware: Arc<AsyncMutex<Option<HardwareCapabilities>>>,
@@ -478,6 +480,7 @@ impl LocalAiRuntime {
             engine: Arc::new(engine::LlamaServerManager::new()),
             gpu_coordinator: Arc::new(gpu_coordinator::GpuResourceManager::new(0)),
             telemetry: telemetry::TokenTelemetryTracker::new(),
+            generating_lease_held: AtomicBool::new(false),
             download_controller: Arc::new(AsyncMutex::new(None)),
             lifecycle_lock: Arc::new(AsyncMutex::new(())),
             cached_hardware: Arc::new(AsyncMutex::new(None)),
@@ -1075,6 +1078,7 @@ impl EmbeddedAiRuntime for LocalAiRuntime {
         completion_tokens: Option<u64>,
         tokens_per_second: Option<f64>,
     ) {
+        self.engine.touch_activity();
         let snap = self
             .telemetry
             .record_usage(model, prompt_tokens, completion_tokens, tokens_per_second);
@@ -1087,6 +1091,25 @@ impl EmbeddedAiRuntime for LocalAiRuntime {
     }
 
     fn set_generating(&self, model: Option<&str>, is_generating: bool) {
+        if is_generating {
+            if self
+                .generating_lease_held
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                self.engine.begin_generation();
+            } else {
+                self.engine.touch_activity();
+            }
+        } else if self
+            .generating_lease_held
+            .compare_exchange(true, false, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            self.engine.end_generation();
+        } else {
+            self.engine.touch_activity();
+        }
         let snap = self.telemetry.set_generating(model, is_generating);
         self.emit_token_telemetry(snap);
     }

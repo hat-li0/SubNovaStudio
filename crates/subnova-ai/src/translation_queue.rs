@@ -56,6 +56,11 @@ struct BatchEnv<'a> {
     cancel: &'a CancellationToken,
 }
 
+enum BatchFatalError {
+    ConnectionFailed(String),
+    Fatal(String),
+}
+
 #[derive(Default)]
 struct BatchOutcome {
     cancelled: bool,
@@ -1000,7 +1005,7 @@ impl TranslationQueueManager {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(std::path::PathBuf::from);
-        let local_adapter = if is_local_provider(&cfg.provider) {
+        let mut local_adapter = if is_local_provider(&cfg.provider) {
             match self.create_local_adapter(&cfg).await {
                 Ok(a) => Some(a),
                 Err(e) => {
@@ -1012,6 +1017,7 @@ impl TranslationQueueManager {
         } else {
             None
         };
+        let mut embedded_recoveries = 0usize;
 
         let chunk_size = effective_chunk_size(&cfg);
         let glossary_hash = compute_glossary_hash(&project.glossary, cfg.glossary_injection);
@@ -1050,7 +1056,8 @@ impl TranslationQueueManager {
             .selected_cue_ids
             .as_ref()
             .is_some_and(|ids| !ids.is_empty());
-        let wave_size = if cfg.concurrency > 1
+        let wave_size = if cfg.provider != ProviderId::Embedded
+            && cfg.concurrency > 1
             && cfg.smooth_pc_mode != Some(true)
             && cfg.context_prev_count == 0
         {
@@ -1068,35 +1075,77 @@ impl TranslationQueueManager {
             }
 
             let mut wave_cancelled = false;
-            let outcomes = {
-                let env = BatchEnv {
-                    job_id: &job_id,
-                    project: &project,
-                    cfg: &cfg,
-                    local_adapter: local_adapter.as_ref(),
-                    series_bible: loaded_series_bible.as_ref(),
-                    media_path: project_media_path.as_deref(),
-                    glossary_hash: &glossary_hash,
-                    context_hash: &context_hash,
-                    all_cues_map: &all_cues_map,
-                    semaphore: &semaphore,
-                    bypass_cache_reads,
-                    total_batches,
-                    wave_size,
-                    ws_broadcast: &ws_broadcast,
-                    cancel: &ctrl.cancel,
+            let mut retried_wave_connection = false;
+            let outcomes = loop {
+                let raw_outcomes = {
+                    let env = BatchEnv {
+                        job_id: &job_id,
+                        project: &project,
+                        cfg: &cfg,
+                        local_adapter: local_adapter.as_ref(),
+                        series_bible: loaded_series_bible.as_ref(),
+                        media_path: project_media_path.as_deref(),
+                        glossary_hash: &glossary_hash,
+                        context_hash: &context_hash,
+                        all_cues_map: &all_cues_map,
+                        semaphore: &semaphore,
+                        bypass_cache_reads,
+                        total_batches,
+                        wave_size,
+                        ws_broadcast: &ws_broadcast,
+                        cancel: &ctrl.cancel,
+                    };
+                    join_all(
+                        wave.iter()
+                            .map(|(idx, batch)| self.process_batch(&env, *idx, batch.as_slice())),
+                    )
+                    .await
                 };
-                join_all(
-                    wave.iter()
-                        .map(|(idx, batch)| self.process_batch(&env, *idx, batch.as_slice())),
-                )
-                .await
+
+                let conn_err_msg = if cfg.provider == ProviderId::Embedded
+                    && !retried_wave_connection
+                    && embedded_recoveries < 2
+                {
+                    raw_outcomes.iter().find_map(|o| match o {
+                        Err(BatchFatalError::ConnectionFailed(msg)) => Some(msg.clone()),
+                        _ => None,
+                    })
+                } else {
+                    None
+                };
+
+                if let Some(msg) = conn_err_msg {
+                    retried_wave_connection = true;
+                    embedded_recoveries += 1;
+                    tracing::warn!(
+                        "Embedded AI connection failed (recovery {embedded_recoveries}/2): {msg}; restarting adapter and retrying batch"
+                    );
+                    match self.create_local_adapter(&cfg).await {
+                        Ok(new_adapter) => {
+                            local_adapter = Some(new_adapter);
+                            continue;
+                        }
+                        Err(restart_err) => {
+                            self.fail_job(
+                                &job_id,
+                                &project.id,
+                                &restart_err.to_string(),
+                                &ws_broadcast,
+                            )
+                            .await;
+                            return;
+                        }
+                    }
+                }
+
+                break raw_outcomes;
             };
 
             for ((batch_idx, batch), outcome) in wave.iter().zip(outcomes) {
                 let outcome = match outcome {
                     Ok(o) => o,
-                    Err(msg) => {
+                    Err(BatchFatalError::ConnectionFailed(msg))
+                    | Err(BatchFatalError::Fatal(msg)) => {
                         self.fail_job(&job_id, &project.id, &msg, &ws_broadcast).await;
                         return;
                     }
@@ -1173,6 +1222,34 @@ impl TranslationQueueManager {
                     }),
                 );
 
+                let untranslated_cue_ids: Vec<i64> = target_cues
+                    .iter()
+                    .filter(|c| {
+                        !c.review_status.is_locked()
+                            && !is_non_translatable_cue(c, cfg.skip_songs, cfg.skip_signs)
+                    })
+                    .filter(|c| {
+                        all_cues_map
+                            .get(&c.id)
+                            .map(|x| x.translated_text.trim().is_empty())
+                            .unwrap_or(true)
+                    })
+                    .map(|c| c.id)
+                    .collect();
+                let untranslated_count = untranslated_cue_ids.len();
+                {
+                    let mut jobs = self.jobs.write().await;
+                    if let Some(j) = jobs.get_mut(&job_id) {
+                        j.completed_cues = completed;
+                        j.translated_cues = translated_count;
+                        j.skipped_cues = skipped_count;
+                        j.failed_cues = failed_count;
+                        j.untranslated_cues = untranslated_count;
+                        j.untranslated_cue_ids = untranslated_cue_ids;
+                        j.current_batch = batch_idx + 1;
+                    }
+                }
+
                 let pct = if target_cues.is_empty() {
                     100
                 } else {
@@ -1191,6 +1268,9 @@ impl TranslationQueueManager {
                         "status": "running",
                         "message": format!("Translating batch {}/{total_batches}", batch_idx + 1),
                         "failed_cues": failed_count,
+                        "translated_cues": translated_count,
+                        "skipped_cues": skipped_count,
+                        "untranslated_cues": untranslated_count,
                     }),
                 );
             }
@@ -1770,7 +1850,7 @@ impl TranslationQueueManager {
         env: &BatchEnv<'_>,
         batch_idx: usize,
         batch: &[SubtitleCue],
-    ) -> Result<BatchOutcome, String> {
+    ) -> Result<BatchOutcome, BatchFatalError> {
         let cfg = env.cfg;
         let project = env.project;
         let mut out = BatchOutcome::default();
@@ -2019,10 +2099,11 @@ impl TranslationQueueManager {
             Some(Err(err)) => {
                 self.release_claims(env, &leader_keys).await;
                 match err {
-                    AiError::ConnectionFailed(msg)
-                    | AiError::AuthRequired(msg)
-                    | AiError::InvalidEndpoint(msg) => {
-                        return Err(msg);
+                    AiError::ConnectionFailed(msg) => {
+                        return Err(BatchFatalError::ConnectionFailed(msg));
+                    }
+                    AiError::AuthRequired(msg) | AiError::InvalidEndpoint(msg) => {
+                        return Err(BatchFatalError::Fatal(msg));
                     }
                     _ => {}
                 }
@@ -3025,5 +3106,118 @@ mod parallel_wave_tests {
         assert_eq!(p["untranslated_cue_ids"], serde_json::json!([5, 6]));
         assert_eq!(p["current_batch"], 2);
         assert_eq!(p["total_batches"], 5);
+    }
+
+    #[tokio::test]
+    async fn run_job_preserves_batch1_progress_when_batch2_hits_connection_error() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let dir = TempDir::new().expect("tempdir");
+        let mgr = make_test_mgr(&dir);
+
+        // One-shot loopback HTTP server: serves Batch 1 with 200 OK, then closes the
+        // listener so Batch 2 deterministically fails with AiError::ConnectionFailed.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let endpoint = format!("http://{addr}/v1");
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let body = r#"{"choices":[{"message":{"content":"[{\"id\":1,\"translation\":\"السطر الأول\"},{\"id\":2,\"translation\":\"السطر الثاني\"}]"},"finish_reason":"stop"}]}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = socket.flush().await;
+            }
+            // Drop listener immediately so Batch 2 gets connection refused.
+        });
+
+        let project = make_test_project(
+            "partial-fail-proj",
+            vec![
+                cue(1, "Line A"),
+                cue(2, "Line B"),
+                cue(3, "Line C"),
+                cue(4, "Line D"),
+            ],
+        );
+        mgr.db.create_project(&project).expect("create project");
+
+        let cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+            "provider": "lmstudio",
+            "endpoint_url": endpoint,
+            "model": "qwen2.5-7b",
+            "batch_size": 2,
+            "batch_size_explicit": true,
+            "translation_preset": "custom",
+            "concurrency": 1,
+            "smooth_pc_mode": false,
+            "context_prev_count": 0,
+            "context_next_count": 0,
+            "use_translation_cache": false,
+            "bidi_rlm_anchor": false
+        }))
+        .expect("config");
+
+        let events = Arc::new(tokio::sync::Mutex::new(Vec::<(String, serde_json::Value)>::new()));
+        let events_clone = events.clone();
+        let ws: WsBroadcastFn = Arc::new(move |event: &str, payload: serde_json::Value| {
+            if let Ok(mut guard) = events_clone.try_lock() {
+                guard.push((event.to_string(), payload));
+            }
+        });
+
+        let job = mgr.start_job(project, cfg, ws).await;
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while mgr.is_session_running("partial-fail-proj").await {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        assert!(finished.is_ok(), "job did not finish in time");
+
+        let ev = events.lock().await;
+        let running_ev = ev
+            .iter()
+            .find(|(name, p)| name == "translation_progress" && p["status"] == "running")
+            .map(|(_, p)| p)
+            .expect("expected running translation_progress event");
+        assert_eq!(running_ev["translated_cues"], 2);
+        assert_eq!(running_ev["skipped_cues"], 0);
+        assert_eq!(running_ev["untranslated_cues"], 2);
+        assert_eq!(running_ev["current_batch"], 1);
+
+        let failed_ev = ev
+            .iter()
+            .rev()
+            .find(|(name, p)| name == "translation_progress" && p["status"] == "failed")
+            .map(|(_, p)| p)
+            .expect("expected failed translation_progress event");
+        assert_eq!(failed_ev["completed"], 2);
+        assert_eq!(failed_ev["translated_cues"], 2);
+        assert_eq!(failed_ev["current_batch"], 1);
+        assert_eq!(failed_ev["total_batches"], 2);
+        assert_eq!(failed_ev["untranslated_cues"], 2);
+        assert_eq!(failed_ev["untranslated_cue_ids"], serde_json::json!([3, 4]));
+
+        let saved = mgr
+            .jobs
+            .read()
+            .await
+            .get(&job.id)
+            .cloned()
+            .expect("saved job");
+        assert_eq!(saved.status, JobStatus::Failed);
+        assert_eq!(saved.completed_cues, 2);
+        assert_eq!(saved.translated_cues, 2);
+        assert_eq!(saved.current_batch, 1);
+        assert_eq!(saved.untranslated_cues, 2);
+        assert_eq!(saved.untranslated_cue_ids, vec![3, 4]);
     }
 }
