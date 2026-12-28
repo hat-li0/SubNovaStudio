@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Project, SubtitleCue, QAWarning, TranslationJob, GlossaryEntry, CueReviewStatus, CueDeltaEvent, CueDeltaPatch, GenderLabel, LabelSource, SpeakerClassifyProgressEvent, SecondPassReviewSummary } from '../core/types';
+import { Project, SubtitleCue, QAWarning, TranslationJob, GlossaryEntry, CueReviewStatus, CueDeltaEvent, CueDeltaPatch, GenderLabel, LabelSource, SpeakerClassifyProgressEvent, SecondPassReviewSummary, SpeakerPrepassSummary } from '../core/types';
 import { api } from '../services/api';
 import { useHistoryStore } from './historyStore';
 import { useToastStore } from './toastStore';
@@ -16,6 +16,8 @@ interface ProjectState {
   activeJob: TranslationJob | null;
   speakerClassifyProgress: SpeakerClassifyProgressEvent | null;
   isSpeakerReviewModalOpen: boolean;
+  speakerReviewInitialFilter: 'all' | 'unknown' | 'assigned' | 'conflicts';
+  lastPrepassSummary: SpeakerPrepassSummary | null;
   lastReviewSummary: SecondPassReviewSummary | null;
   isReviewDiffModalOpen: boolean;
   qaWarnings: QAWarning[];
@@ -47,8 +49,9 @@ interface ProjectState {
   setQAWarnings: (warnings: QAWarning[]) => void;
   setActiveJob: (job: TranslationJob | null) => void;
   setSpeakerClassifyProgress: (progress: SpeakerClassifyProgressEvent | null) => void;
-  openSpeakerReviewModal: () => void;
+  openSpeakerReviewModal: (initialFilter?: 'all' | 'unknown' | 'assigned' | 'conflicts') => void;
   closeSpeakerReviewModal: () => void;
+  setLastPrepassSummary: (summary: SpeakerPrepassSummary | null) => void;
   setLastReviewSummary: (summary: SecondPassReviewSummary | null) => void;
   setReviewDiffModalOpen: (open: boolean) => void;
   setSearchTerm: (term: string) => void;
@@ -118,6 +121,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   activeJob: null,
   speakerClassifyProgress: null,
   isSpeakerReviewModalOpen: false,
+  speakerReviewInitialFilter: 'all',
+  lastPrepassSummary: null,
   lastReviewSummary: null,
   isReviewDiffModalOpen: false,
   qaWarnings: [],
@@ -150,6 +155,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       qaWarnings: [],
       activeJob: null,
       speakerClassifyProgress: null,
+      lastPrepassSummary: null,
       lastReviewSummary: null,
       isReviewDiffModalOpen: false,
       saveError: null,
@@ -585,8 +591,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   setQAWarnings: (qaWarnings) => set({ qaWarnings }),
   setActiveJob: (activeJob) => set({ activeJob }),
   setSpeakerClassifyProgress: (speakerClassifyProgress) => set({ speakerClassifyProgress }),
-  openSpeakerReviewModal: () => set({ isSpeakerReviewModalOpen: true }),
+  openSpeakerReviewModal: (initialFilter = 'all') =>
+    set({ isSpeakerReviewModalOpen: true, speakerReviewInitialFilter: initialFilter }),
   closeSpeakerReviewModal: () => set({ isSpeakerReviewModalOpen: false }),
+  setLastPrepassSummary: (lastPrepassSummary) => set({ lastPrepassSummary }),
   setLastReviewSummary: (lastReviewSummary) => set({ lastReviewSummary }),
   setReviewDiffModalOpen: (isReviewDiffModalOpen) => set({ isReviewDiffModalOpen }),
   setSearchTerm: (searchTerm) => set({ searchTerm }),

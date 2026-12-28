@@ -448,6 +448,8 @@ pub struct TranslationConfig {
     pub vlm_max_cue_chars: Option<usize>,
     #[serde(default)]
     pub second_pass_review: SecondPassReviewConfig,
+    #[serde(default)]
+    pub speaker_prepass: SpeakerPrepassConfig,
 }
 
 fn default_model() -> String {
@@ -518,6 +520,8 @@ pub struct TranslationJob {
     pub error_message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_summary: Option<SecondPassReviewSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepass_summary: Option<SpeakerPrepassSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1336,7 +1340,66 @@ pub struct SecondPassReviewSummary {
     pub diffs: Vec<ReviewPatchDiff>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub const PREPASS_CONFIDENCE_THRESHOLD_DEFAULT: f32 = 0.65;
+
+fn default_prepass_confidence_threshold() -> f32 {
+    PREPASS_CONFIDENCE_THRESHOLD_DEFAULT
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SpeakerPrepassConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub overwrite_existing: bool,
+    #[serde(default = "default_prepass_confidence_threshold")]
+    pub confidence_threshold: f32,
+    #[serde(default)]
+    pub pause_on_low_confidence: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_size: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_override: Option<SpeakerClassifyModelOverride>,
+}
+
+impl Default for SpeakerPrepassConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            overwrite_existing: false,
+            confidence_threshold: PREPASS_CONFIDENCE_THRESHOLD_DEFAULT,
+            pause_on_low_confidence: false,
+            chunk_size: None,
+            model_override: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct SpeakerPrepassSummary {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub total_chunks: usize,
+    #[serde(default)]
+    pub eligible_cues: usize,
+    #[serde(default)]
+    pub classified_cues: usize,
+    #[serde(default)]
+    pub low_confidence_cues: usize,
+    #[serde(default)]
+    pub low_confidence_cue_ids: Vec<i64>,
+    #[serde(default)]
+    pub skipped_manual_cues: usize,
+    #[serde(default)]
+    pub skipped_protected_cues: usize,
+    #[serde(default = "default_prepass_confidence_threshold")]
+    pub confidence_threshold: f32,
+    #[serde(default)]
+    pub paused_for_review: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct SpeakerClassifyModelOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<ProviderId>,
@@ -1372,6 +1435,8 @@ pub struct SpeakerClassifyStartRequest {
     pub skip_songs: bool,
     #[serde(default = "default_true_flag")]
     pub skip_signs: bool,
+    #[serde(default)]
+    pub skip_reviewed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cue_ids: Option<Vec<i64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1388,6 +1453,7 @@ impl Default for SpeakerClassifyStartRequest {
             overwrite_manual: false,
             skip_songs: true,
             skip_signs: true,
+            skip_reviewed: false,
             cue_ids: None,
             model_override: None,
         }

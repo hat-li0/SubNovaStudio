@@ -241,7 +241,7 @@ export const SubtitleGridToolbar: React.FC<Props> = ({
         <button
           type="button"
           disabled={!currentProject}
-          onClick={openSpeakerReviewModal}
+          onClick={() => openSpeakerReviewModal('all')}
           title={t('toolbarSpeakersTooltip')}
           className={`px-2 py-1 rounded-control border text-[11px] font-medium flex items-center gap-1.5 transition-colors disabled:opacity-45 ${
             isClassifyRunning

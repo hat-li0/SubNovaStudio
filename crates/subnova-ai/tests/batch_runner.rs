@@ -56,6 +56,7 @@ fn make_test_config(endpoint: &str) -> TranslationConfig {
         enable_vlm_context: false,
         vlm_max_cue_chars: None,
         second_pass_review: subnova_core::SecondPassReviewConfig::default(),
+        speaker_prepass: subnova_core::SpeakerPrepassConfig::default(),
     }
 }
 

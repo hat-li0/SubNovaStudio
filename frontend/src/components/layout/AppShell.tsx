@@ -90,6 +90,7 @@ export const AppShell: React.FC = () => {
   const isReviewDiffModalOpen = useProjectStore((s) => s.isReviewDiffModalOpen);
   const setReviewDiffModalOpen = useProjectStore((s) => s.setReviewDiffModalOpen);
   const setLastReviewSummary = useProjectStore((s) => s.setLastReviewSummary);
+  const setLastPrepassSummary = useProjectStore((s) => s.setLastPrepassSummary);
   const setVideoSrc = usePlayerStore((s) => s.setVideoSrc);
   const reducedVisualEffects = useSettingsStore((s) => s.reducedVisualEffects);
   const dir = useI18nStore((s) => s.dir);
@@ -705,7 +706,43 @@ export const AppShell: React.FC = () => {
                     ? (msg.data.message || null)
                     : null,
                 review_summary: msg.data.review_summary ?? sameJob?.review_summary ?? null,
+                prepass_summary: msg.data.prepass_summary ?? sameJob?.prepass_summary ?? null,
               });
+              if (msg.data.prepass_summary) {
+                setLastPrepassSummary(msg.data.prepass_summary);
+                if (
+                  activeProject &&
+                  (msg.data.phase === 'prepass_review_required' ||
+                    (msg.data.phase === 'translating' && (msg.data.prepass_summary.classified_cues ?? 0) > 0))
+                ) {
+                  api.getProject(activeProject.id)
+                    .then((proj) => useProjectStore.getState().syncProjectFromServer(proj))
+                    .catch(() => {});
+                }
+                if (msg.data.phase === 'prepass_review_required' && msg.data.status === 'paused') {
+                  useToastStore.getState().addToast(
+                    'warning',
+                    useI18nStore.getState().t('prepassPausedToast', { count: msg.data.prepass_summary.low_confidence_cues }),
+                    {
+                      actionLabel: useI18nStore.getState().t('prepassReviewLowConfidenceBtn', { count: msg.data.prepass_summary.low_confidence_cues }),
+                      onAction: () => useProjectStore.getState().openSpeakerReviewModal('unknown'),
+                      durationMs: 12000,
+                    }
+                  );
+                  useProjectStore.getState().openSpeakerReviewModal('unknown');
+                }
+                if (msg.data.status === 'completed' && (msg.data.prepass_summary.low_confidence_cues ?? 0) > 0) {
+                  useToastStore.getState().addToast(
+                    'warning',
+                    useI18nStore.getState().t('prepassLowConfDoneToast', { count: msg.data.prepass_summary.low_confidence_cues }),
+                    {
+                      actionLabel: useI18nStore.getState().t('prepassReviewLowConfidenceBtn', { count: msg.data.prepass_summary.low_confidence_cues }),
+                      onAction: () => useProjectStore.getState().openSpeakerReviewModal('unknown'),
+                      durationMs: 9000,
+                    }
+                  );
+                }
+              }
               if (msg.data.status === 'completed' && msg.data.review_summary) {
                 setLastReviewSummary(msg.data.review_summary);
                 if ((msg.data.review_summary.patched_cues ?? 0) > 0) {
@@ -1066,6 +1103,12 @@ export const AppShell: React.FC = () => {
               isOpen={isSpeakerReviewModalOpen}
               onClose={closeSpeakerReviewModal}
               onProceedToTranslation={() => {
+                const curJob = useProjectStore.getState().activeJob;
+                if (curJob && curJob.status === 'paused' && curJob.prepass_summary?.paused_for_review) {
+                  api.resumeTranslation(curJob.id).catch(() => {});
+                  closeSpeakerReviewModal();
+                  return;
+                }
                 setActiveTab('ai_engine');
                 setIsSidebarCollapsed(false);
               }}

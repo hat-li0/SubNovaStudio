@@ -205,6 +205,7 @@ async fn test_oracle_29_30_length_truncation_repetition_and_smooth_pc_mode() {
         enable_vlm_context: false,
         vlm_max_cue_chars: None,
         second_pass_review: subnova_core::SecondPassReviewConfig::default(),
+        speaker_prepass: subnova_core::SpeakerPrepassConfig::default(),
     };
     let applied = apply_preset_and_model_defaults(&cfg);
     assert_eq!(applied.concurrency, 1);
@@ -551,6 +552,7 @@ async fn test_prev_ctx_hydrates_arabic_translations_across_batches() {
         enable_vlm_context: false,
         vlm_max_cue_chars: None,
         second_pass_review: subnova_core::SecondPassReviewConfig::default(),
+        speaker_prepass: subnova_core::SpeakerPrepassConfig::default(),
     };
 
     let broadcast = std::sync::Arc::new(|_ev: &str, _val: serde_json::Value| {});
@@ -700,6 +702,7 @@ async fn test_duplicate_clean_text_in_same_batch_does_not_deadlock() {
         enable_vlm_context: false,
         vlm_max_cue_chars: None,
         second_pass_review: subnova_core::SecondPassReviewConfig::default(),
+        speaker_prepass: subnova_core::SpeakerPrepassConfig::default(),
     };
 
     let broadcast = Arc::new(|_ev: &str, _val: serde_json::Value| {});
@@ -864,6 +867,7 @@ fn test_glossary_matching_hashing_and_prompt_rules() {
         enable_vlm_context: false,
         vlm_max_cue_chars: None,
         second_pass_review: subnova_core::SecondPassReviewConfig::default(),
+        speaker_prepass: subnova_core::SpeakerPrepassConfig::default(),
     };
     let sys = build_system_prompt(&cfg, &glossary, false);
     assert!(sys.contains("ANTI-LITERAL"));
@@ -970,6 +974,7 @@ async fn test_auto_save_defaults_to_ass_file() {
         enable_vlm_context: false,
         vlm_max_cue_chars: None,
         second_pass_review: subnova_core::SecondPassReviewConfig::default(),
+        speaker_prepass: subnova_core::SpeakerPrepassConfig::default(),
     };
 
     // Case 1: .srt source project still auto-saves as .ara.ass
@@ -1165,6 +1170,7 @@ fn test_rolling_continuity_and_tightened_prompt_rules() {
         enable_vlm_context: false,
         vlm_max_cue_chars: None,
         second_pass_review: subnova_core::SecondPassReviewConfig::default(),
+        speaker_prepass: subnova_core::SpeakerPrepassConfig::default(),
     };
     let std_up = build_user_prompt(&cfg, &next_batch, &prev_ctx, &[], &matched, true);
     assert!(std_up.contains("#7 Line 7") && std_up.contains("#9 Line 9"));

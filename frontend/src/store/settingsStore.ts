@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { ProviderModelInfo, SecondPassReviewConfig, StylePreset, TranslationConfig, TranslationPresetId, TranslationPresetSpec } from '../core/types';
+import { ProviderModelInfo, SecondPassReviewConfig, SpeakerPrepassConfig, StylePreset, TranslationConfig, TranslationPresetId, TranslationPresetSpec } from '../core/types';
 import type { BackendKind, HardwareCapabilities } from '../core/localAiTypes';
 import {
   isTauriRuntime,
@@ -224,6 +224,7 @@ interface SettingsState {
   setEnableVlmContext: (enabled: boolean) => void;
   setVlmMaxCueChars: (maxChars: number) => void;
   setSecondPassReview: (patch: Partial<SecondPassReviewConfig>) => void;
+  setSpeakerPrepass: (patch: Partial<SpeakerPrepassConfig>) => void;
   setArabicFontName: (font: string) => void;
   setAvailableModels: (models: string[]) => void;
   setAvailableModelDetails: (details: ProviderModelInfo[]) => void;
@@ -440,6 +441,14 @@ const defaultConfig: TranslationConfig = {
   second_pass_review: {
     enabled: false,
     chunk_size: 25,
+    model_override: null,
+  },
+  speaker_prepass: {
+    enabled: false,
+    overwrite_existing: false,
+    confidence_threshold: 0.65,
+    pause_on_low_confidence: false,
+    chunk_size: null,
     model_override: null,
   },
   arabic_font_name: DEFAULT_ARABIC_FONT,
@@ -1049,6 +1058,38 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       second_pass_review: {
         ...cur,
         ...patch,
+        chunk_size: nextChunk,
+      },
+    };
+    saveConfigToStorage(updated);
+    set({ config: updated });
+  },
+
+  setSpeakerPrepass: (patch) => {
+    const cur = get().config.speaker_prepass ?? {
+      enabled: false,
+      overwrite_existing: false,
+      confidence_threshold: 0.65,
+      pause_on_low_confidence: false,
+      chunk_size: null,
+      model_override: null,
+    };
+    const nextThreshold =
+      patch.confidence_threshold !== undefined && Number.isFinite(patch.confidence_threshold)
+        ? Math.max(0.1, Math.min(0.95, patch.confidence_threshold))
+        : cur.confidence_threshold;
+    const nextChunk =
+      patch.chunk_size !== undefined && patch.chunk_size !== null && Number.isFinite(patch.chunk_size)
+        ? Math.max(15, Math.min(40, Math.round(patch.chunk_size)))
+        : patch.chunk_size === null
+          ? null
+          : cur.chunk_size;
+    const updated: TranslationConfig = {
+      ...get().config,
+      speaker_prepass: {
+        ...cur,
+        ...patch,
+        confidence_threshold: nextThreshold,
         chunk_size: nextChunk,
       },
     };

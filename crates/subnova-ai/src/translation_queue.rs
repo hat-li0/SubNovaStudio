@@ -15,6 +15,10 @@ use crate::prompt_builder::{
     parse_alternatives_response, CondenseCueInput, CueAlternative,
 };
 use crate::session_cache::{InflightClaim, SessionTranslationCache};
+use crate::speaker_classifier::{
+    clamp_chunk_size as clamp_prepass_chunk_size, collect_low_confidence_cue_ids,
+    select_eligible_cue_indices, SpeakerClassifierEngine,
+};
 use crate::translategemma_profile::{
     build_translategemma_user_prompt, parse_translategemma_response,
     should_use_translategemma_fast_profile, TRANSLATEGEMMA_OPTIMAL_CHUNK_SIZE,
@@ -35,9 +39,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use subnova_core::{
     build_subtitle_filename, compile_work_context, is_dir_writable, is_internal_project_dir,
-    resolve_unique_output_path, AppConfig, CueReviewStatus, GlossaryEntry, JobStatus, Project,
-    ProviderId, ReviewPatchDiff, SecondPassReviewSummary, SecretVault, SubtitleCue,
-    TranslationConfig, TranslationJob,
+    resolve_unique_output_path, AppConfig, CueReviewStatus, GlossaryEntry, JobStatus,
+    LabelSource, Project, ProviderId, ReviewPatchDiff, SecondPassReviewSummary, SecretVault,
+    SpeakerClassifyStartRequest, SpeakerPrepassSummary, SubtitleCue, TranslationConfig,
+    TranslationJob,
 };
 use subnova_db::Database;
 use subnova_subtitles::formatting::{
@@ -887,6 +892,7 @@ impl TranslationQueueManager {
             total_batches,
             error_message: None,
             review_summary: None,
+            prepass_summary: None,
         };
 
         let ctrl = JobControl {
@@ -919,6 +925,7 @@ impl TranslationQueueManager {
                 total_batches: 0,
                 error_message: Some(DUPLICATE_JOB_ERROR.to_string()),
                 review_summary: None,
+                prepass_summary: None,
             };
         }
 
@@ -942,6 +949,7 @@ impl TranslationQueueManager {
                     total_batches,
                     error_message: Some(message.clone()),
                     review_summary: None,
+                    prepass_summary: None,
                 };
                 self.jobs.write().await.insert(job_id.clone(), failed_job.clone());
                 self.record_finished_job(&job_id).await;
@@ -1000,6 +1008,7 @@ impl TranslationQueueManager {
                 total_batches: 0,
                 error_message: Some(DUPLICATE_JOB_ERROR.to_string()),
                 review_summary: None,
+                prepass_summary: None,
             };
         }
 
@@ -1034,7 +1043,7 @@ impl TranslationQueueManager {
         job_id: String,
         mut project: Project,
         mut cfg: TranslationConfig,
-        target_cues: Vec<SubtitleCue>,
+        mut target_cues: Vec<SubtitleCue>,
         ctrl: JobControl,
         ws_broadcast: WsBroadcastFn,
     ) {
@@ -1087,6 +1096,286 @@ impl TranslationQueueManager {
                 loaded_series_bible = Some(bible);
             }
         }
+
+        // Optional T2 speaker/addressee/gender pre-pass before Pass 1 translation starts.
+        let mut prepass_summary: Option<SpeakerPrepassSummary> = None;
+        if cfg.speaker_prepass.enabled {
+            if !self.wait_if_paused(&ctrl).await {
+                self.mark_cancelled(&job_id, &project.id, &ws_broadcast).await;
+                return;
+            }
+
+            let threshold = cfg.speaker_prepass.confidence_threshold.clamp(0.1, 0.95);
+            let prepass_req = SpeakerClassifyStartRequest {
+                task_id: None,
+                chunk_size: cfg.speaker_prepass.chunk_size,
+                confidence_threshold: Some(threshold),
+                overwrite_existing: cfg.speaker_prepass.overwrite_existing,
+                overwrite_manual: false,
+                skip_songs: cfg.skip_songs,
+                skip_signs: cfg.skip_signs,
+                skip_reviewed: true,
+                cue_ids: cfg.selected_cue_ids.clone(),
+                model_override: cfg.speaker_prepass.model_override.clone(),
+            };
+
+            let scope_ids: Option<HashSet<i64>> = prepass_req
+                .cue_ids
+                .as_ref()
+                .map(|ids| ids.iter().copied().collect());
+            let mut skipped_manual_cues = 0usize;
+            let mut skipped_protected_cues = 0usize;
+            for cue in &project.cues {
+                if let Some(ref set) = scope_ids {
+                    if !set.contains(&cue.id) {
+                        continue;
+                    }
+                }
+                if matches!(cue.review_status, CueReviewStatus::Locked | CueReviewStatus::Reviewed) {
+                    skipped_protected_cues += 1;
+                } else if cue.label_source == Some(LabelSource::Manual) {
+                    skipped_manual_cues += 1;
+                }
+            }
+
+            let (eligible_indices, _) = select_eligible_cue_indices(&project.cues, &prepass_req);
+            let eligible_ids: HashSet<i64> = eligible_indices
+                .iter()
+                .filter_map(|&idx| project.cues.get(idx).map(|c| c.id))
+                .collect();
+            let prepass_chunk_size = clamp_prepass_chunk_size(prepass_req.chunk_size);
+            let total_prepass_chunks = if eligible_indices.is_empty() {
+                0
+            } else {
+                eligible_indices.len().div_ceil(prepass_chunk_size)
+            };
+
+            let mut classified_cues = 0usize;
+            let mut cancelled_in_prepass = false;
+
+            if !eligible_indices.is_empty() {
+                ws_broadcast(
+                    "translation_progress",
+                    serde_json::json!({
+                        "project_id": project.id,
+                        "job_id": job_id,
+                        "completed": 0,
+                        "total": target_cues.len(),
+                        "percent": 0,
+                        "current_batch": 0,
+                        "total_batches": 0,
+                        "status": "running",
+                        "phase": "speaker_prepass",
+                        "prepass_chunk": 0,
+                        "prepass_total_chunks": total_prepass_chunks,
+                        "message": "Running speaker pre-pass...",
+                    }),
+                );
+
+                let mut engine = SpeakerClassifierEngine::new(self.vault.clone());
+                if let Some(ref rt) = self.embedded_ai {
+                    engine = engine.with_embedded_ai(rt.clone());
+                }
+
+                let db_for_prepass = self.db.clone();
+                let pid_for_prepass = project.id.clone();
+                let jid_for_prepass = job_id.clone();
+                let ws_for_prepass = ws_broadcast.clone();
+                let ctrl_for_prepass = ctrl.clone();
+                let target_total = target_cues.len();
+
+                let run_res = engine
+                    .classify_project(
+                        &project,
+                        loaded_series_bible.as_ref(),
+                        &prepass_req,
+                        &cfg,
+                        ctrl.cancel.clone(),
+                        |update| {
+                            let db_c = db_for_prepass.clone();
+                            let pid_c = pid_for_prepass.clone();
+                            let jid_c = jid_for_prepass.clone();
+                            let ws_c = ws_for_prepass.clone();
+                            let ctrl_c = ctrl_for_prepass.clone();
+                            async move {
+                                if !update.patches.is_empty() {
+                                    let patches = update.patches;
+                                    let pid_db = pid_c.clone();
+                                    db_c.run_blocking(move |db| {
+                                        db.update_cue_labels_guarded(
+                                            &pid_db, &patches, false, true, true,
+                                        )
+                                    })
+                                    .await?;
+                                }
+                                ws_c(
+                                    "translation_progress",
+                                    serde_json::json!({
+                                        "project_id": pid_c,
+                                        "job_id": jid_c,
+                                        "completed": 0,
+                                        "total": target_total,
+                                        "percent": 0,
+                                        "current_batch": 0,
+                                        "total_batches": 0,
+                                        "status": "running",
+                                        "phase": "speaker_prepass",
+                                        "prepass_chunk": update.chunk_idx + 1,
+                                        "prepass_total_chunks": update.total_chunks,
+                                        "prepass_classified": update.classified_cues_so_far,
+                                        "prepass_eligible": update.eligible_cues,
+                                        "message": format!(
+                                            "Classifying speakers {}/{}...",
+                                            update.chunk_idx + 1,
+                                            update.total_chunks
+                                        ),
+                                    }),
+                                );
+                                // Honor pause/cancel cleanly between pre-pass chunks.
+                                loop {
+                                    if ctrl_c.cancel.is_cancelled() {
+                                        return Err(AiError::Cancelled);
+                                    }
+                                    if !*ctrl_c.paused.read().await {
+                                        break;
+                                    }
+                                    tokio::select! {
+                                        _ = ctrl_c.cancel.cancelled() => return Err(AiError::Cancelled),
+                                        _ = ctrl_c.resume_notify.notified() => {}
+                                    }
+                                }
+                                Ok(())
+                            }
+                        },
+                    )
+                    .await;
+                // Release any Embedded AI GeneratingGuard before Pass 1 starts.
+                drop(engine);
+
+                match run_res {
+                    Ok(summary) => {
+                        classified_cues = summary.classified_cues;
+                    }
+                    Err(AiError::Cancelled) => {
+                        cancelled_in_prepass = true;
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            "Speaker pre-pass failed ({err}); continuing to translation with existing labels"
+                        );
+                    }
+                }
+            }
+
+            if cancelled_in_prepass || ctrl.cancel.is_cancelled() {
+                self.mark_cancelled(&job_id, &project.id, &ws_broadcast).await;
+                return;
+            }
+
+            // Reload fresh cues from SQLite so new AI labels are visible before low-conf check & Pass 1.
+            let pid_reload = project.id.clone();
+            if let Ok(Some(fresh_project)) = self
+                .db
+                .run_blocking(move |db| db.get_project(&pid_reload))
+                .await
+            {
+                project.cues = fresh_project.cues;
+            }
+
+            let low_confidence_cue_ids =
+                collect_low_confidence_cue_ids(&project.cues, &eligible_ids, threshold);
+            let mut summary = SpeakerPrepassSummary {
+                enabled: true,
+                total_chunks: total_prepass_chunks,
+                eligible_cues: eligible_indices.len(),
+                classified_cues,
+                low_confidence_cues: low_confidence_cue_ids.len(),
+                low_confidence_cue_ids,
+                skipped_manual_cues,
+                skipped_protected_cues,
+                confidence_threshold: threshold,
+                paused_for_review: false,
+            };
+
+            if cfg.speaker_prepass.pause_on_low_confidence && summary.low_confidence_cues > 0 {
+                summary.paused_for_review = true;
+                *ctrl.paused.write().await = true;
+                if let Some(j) = self.jobs.write().await.get_mut(&job_id) {
+                    j.status = JobStatus::Paused;
+                    j.prepass_summary = Some(summary.clone());
+                }
+                ws_broadcast(
+                    "translation_progress",
+                    serde_json::json!({
+                        "project_id": project.id,
+                        "job_id": job_id,
+                        "completed": 0,
+                        "total": target_cues.len(),
+                        "percent": 0,
+                        "current_batch": 0,
+                        "total_batches": 0,
+                        "status": "paused",
+                        "phase": "prepass_review_required",
+                        "prepass_summary": summary,
+                        "message": format!(
+                            "Speaker pre-pass found {} low-confidence cues for review",
+                            summary.low_confidence_cues
+                        ),
+                    }),
+                );
+
+                if !self.wait_if_paused(&ctrl).await {
+                    self.mark_cancelled(&job_id, &project.id, &ws_broadcast).await;
+                    return;
+                }
+
+                summary.paused_for_review = false;
+                let pid_after_review = project.id.clone();
+                if let Ok(Some(fresh_project)) = self
+                    .db
+                    .run_blocking(move |db| db.get_project(&pid_after_review))
+                    .await
+                {
+                    project.cues = fresh_project.cues;
+                }
+            }
+
+            // Refresh target_cues with the newly classified (or user-reviewed) labels.
+            let fresh_by_id: HashMap<i64, &SubtitleCue> =
+                project.cues.iter().map(|c| (c.id, c)).collect();
+            for cue in &mut target_cues {
+                if let Some(fresh) = fresh_by_id.get(&cue.id) {
+                    cue.classified_speaker = fresh.classified_speaker.clone();
+                    cue.speaker_gender = fresh.speaker_gender;
+                    cue.addressee = fresh.addressee.clone();
+                    cue.addressee_gender = fresh.addressee_gender;
+                    cue.label_confidence = fresh.label_confidence;
+                    cue.label_source = fresh.label_source;
+                }
+            }
+
+            if let Some(j) = self.jobs.write().await.get_mut(&job_id) {
+                j.prepass_summary = Some(summary.clone());
+            }
+            ws_broadcast(
+                "translation_progress",
+                serde_json::json!({
+                    "project_id": project.id,
+                    "job_id": job_id,
+                    "completed": 0,
+                    "total": target_cues.len(),
+                    "percent": 0,
+                    "current_batch": 0,
+                    "total_batches": 0,
+                    "status": "running",
+                    "phase": "translating",
+                    "prepass_summary": summary,
+                    "message": "Speaker pre-pass complete; starting translation...",
+                }),
+            );
+            prepass_summary = Some(summary);
+        }
+
         let project_media_path = project
             .media_path
             .as_deref()
@@ -1866,6 +2155,7 @@ impl TranslationQueueManager {
             j.untranslated_cue_ids = still_untranslated_ids.clone();
             j.current_batch = total_batches;
             j.review_summary = review_summary.clone();
+            j.prepass_summary = prepass_summary.clone();
         }
         self.controls.write().await.remove(&job_id);
         self.record_finished_job(&job_id).await;
@@ -1890,6 +2180,7 @@ impl TranslationQueueManager {
                 "untranslated_cue_ids": still_untranslated_ids,
                 "auto_saved_path": auto_saved_path,
                 "review_summary": review_summary,
+                "prepass_summary": prepass_summary,
             }),
         );
     }
@@ -2818,6 +3109,340 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn run_job_speaker_prepass_off_by_default_makes_no_prepass_calls() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let prepass_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": { "content": "{\"labels\":[{\"id\":1,\"s\":\"Kael\",\"sg\":\"male\",\"a\":\"\",\"ag\":\"unknown\",\"c\":0.9}]}" }
+            })))
+            .expect(0)
+            .mount(&prepass_server)
+            .await;
+
+        let pass1_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": { "content": "[{\"id\": 1, \"translation\": \"مرحباً بك\"}]" }
+            })))
+            .mount(&pass1_server)
+            .await;
+
+        let (_dir, mgr) = make_manager();
+        let project = test_project(
+            "p-prepass-off",
+            vec![SubtitleCue {
+                id: 1,
+                start_ms: 0,
+                end_ms: 1500,
+                text: "Hello there".to_string(),
+                ..Default::default()
+            }],
+        );
+        mgr.db.save_project(&project).expect("save project");
+
+        let mut cfg = test_config(None);
+        cfg.provider = ProviderId::Ollama;
+        cfg.endpoint_url = Some(pass1_server.uri());
+        cfg.model = "translator:e4b".to_string();
+        cfg.use_translation_cache = false;
+        cfg.bidi_rlm_anchor = false;
+        cfg.speaker_prepass.model_override = Some(subnova_core::SpeakerClassifyModelOverride {
+            provider: Some(ProviderId::Ollama),
+            model: Some("classifier:7b".to_string()),
+            endpoint_url: Some(prepass_server.uri()),
+            ..Default::default()
+        });
+        assert!(!cfg.speaker_prepass.enabled);
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+        for _ in 0..100 {
+            if let Some(j) = mgr.jobs.read().await.get(&job.id).cloned() {
+                if matches!(j.status, JobStatus::Completed | JobStatus::Failed) {
+                    assert_eq!(j.status, JobStatus::Completed);
+                    assert!(j.prepass_summary.is_none());
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let reloaded = mgr.db.get_project("p-prepass-off").expect("db").expect("proj");
+        assert_eq!(reloaded.cues[0].translated_text, "مرحباً بك");
+        assert!(reloaded.cues[0].classified_speaker.is_none());
+    }
+
+    #[tokio::test]
+    async fn run_job_speaker_prepass_uses_separate_model_and_protects_labels() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let prepass_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": {
+                    "content": "{\"labels\":[{\"id\":1,\"s\":\"Kael\",\"sg\":\"male\",\"a\":\"Lyra\",\"ag\":\"female\",\"c\":0.92},{\"id\":2,\"s\":\"Wrong\",\"sg\":\"female\",\"a\":\"\",\"ag\":\"unknown\",\"c\":0.9},{\"id\":3,\"s\":\"Wrong\",\"sg\":\"female\",\"a\":\"\",\"ag\":\"unknown\",\"c\":0.9},{\"id\":4,\"s\":\"Wrong\",\"sg\":\"female\",\"a\":\"\",\"ag\":\"unknown\",\"c\":0.9},{\"id\":5,\"s\":\"Wrong\",\"sg\":\"female\",\"a\":\"\",\"ag\":\"unknown\",\"c\":0.9},{\"id\":6,\"s\":\"Wrong\",\"sg\":\"female\",\"a\":\"\",\"ag\":\"unknown\",\"c\":0.9}]}"
+                }
+            })))
+            .expect(1)
+            .mount(&prepass_server)
+            .await;
+
+        let pass1_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": { "content": "[{\"id\": 1, \"translation\": \"انتبهي يا ليرا!\"},{\"id\": 2, \"translation\": \"حسناً\"},{\"id\": 3, \"translation\": \"لنذهب\"},{\"id\": 4, \"translation\": \"مراجعة\"}]" }
+            })))
+            .mount(&pass1_server)
+            .await;
+
+        let (_dir, mgr) = make_manager();
+        let project = test_project(
+            "p-prepass-on",
+            vec![
+                SubtitleCue {
+                    id: 1,
+                    start_ms: 0,
+                    end_ms: 1500,
+                    text: "Watch out!".to_string(),
+                    review_status: CueReviewStatus::Draft,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 2,
+                    start_ms: 1500,
+                    end_ms: 3000,
+                    text: "Okay".to_string(),
+                    classified_speaker: Some("ManualHero".to_string()),
+                    speaker_gender: Some(subnova_core::GenderLabel::Male),
+                    label_source: Some(LabelSource::Manual),
+                    review_status: CueReviewStatus::Draft,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 3,
+                    start_ms: 3000,
+                    end_ms: 4500,
+                    text: "Let us go".to_string(),
+                    classified_speaker: Some("ExistingAI".to_string()),
+                    speaker_gender: Some(subnova_core::GenderLabel::Female),
+                    label_source: Some(LabelSource::AiPrepass),
+                    label_confidence: Some(0.88),
+                    review_status: CueReviewStatus::Draft,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 4,
+                    start_ms: 4500,
+                    end_ms: 6000,
+                    text: "Reviewed".to_string(),
+                    review_status: CueReviewStatus::Reviewed,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 5,
+                    start_ms: 6000,
+                    end_ms: 7500,
+                    text: "Locked".to_string(),
+                    translated_text: "مقفل".to_string(),
+                    review_status: CueReviewStatus::Locked,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 6,
+                    start_ms: 7500,
+                    end_ms: 9000,
+                    text: "Opening song lyric".to_string(),
+                    style: Some("OP_Eng".to_string()),
+                    review_status: CueReviewStatus::Draft,
+                    ..Default::default()
+                },
+            ],
+        );
+        mgr.db.save_project(&project).expect("save project");
+
+        let mut cfg = test_config(None);
+        cfg.provider = ProviderId::Ollama;
+        cfg.endpoint_url = Some(pass1_server.uri());
+        cfg.model = "translator:e4b".to_string();
+        cfg.use_translation_cache = false;
+        cfg.skip_songs = true;
+        cfg.bidi_rlm_anchor = false;
+        cfg.speaker_prepass = subnova_core::SpeakerPrepassConfig {
+            enabled: true,
+            overwrite_existing: false,
+            confidence_threshold: 0.65,
+            pause_on_low_confidence: false,
+            chunk_size: Some(25),
+            model_override: Some(subnova_core::SpeakerClassifyModelOverride {
+                provider: Some(ProviderId::Ollama),
+                model: Some("classifier:7b".to_string()),
+                endpoint_url: Some(prepass_server.uri()),
+                ..Default::default()
+            }),
+        };
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+        let mut final_summary = None;
+        for _ in 0..120 {
+            if let Some(j) = mgr.jobs.read().await.get(&job.id).cloned() {
+                if matches!(j.status, JobStatus::Completed | JobStatus::Failed) {
+                    assert_eq!(j.status, JobStatus::Completed);
+                    final_summary = j.prepass_summary;
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+
+        let summary = final_summary.expect("prepass summary present");
+        assert!(summary.enabled);
+        assert_eq!(summary.eligible_cues, 1);
+        assert_eq!(summary.classified_cues, 1);
+        assert_eq!(summary.skipped_manual_cues, 1);
+        assert_eq!(summary.skipped_protected_cues, 2);
+        assert_eq!(summary.low_confidence_cues, 0);
+
+        let reloaded = mgr.db.get_project("p-prepass-on").expect("db").expect("proj");
+        assert_eq!(reloaded.cues[0].classified_speaker.as_deref(), Some("Kael"));
+        assert_eq!(reloaded.cues[0].speaker_gender, Some(subnova_core::GenderLabel::Male));
+        assert_eq!(reloaded.cues[1].classified_speaker.as_deref(), Some("ManualHero"));
+        assert_eq!(reloaded.cues[2].classified_speaker.as_deref(), Some("ExistingAI"));
+        assert!(reloaded.cues[3].classified_speaker.is_none());
+        assert!(reloaded.cues[4].classified_speaker.is_none());
+        assert!(reloaded.cues[5].classified_speaker.is_none());
+    }
+
+    #[tokio::test]
+    async fn run_job_speaker_prepass_pauses_on_low_confidence_and_resumes_cleanly() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let prepass_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": {
+                    "content": "{\"labels\":[{\"id\":1,\"s\":\"Kael\",\"sg\":\"male\",\"a\":\"\",\"ag\":\"unknown\",\"c\":0.35}]}"
+                }
+            })))
+            .expect(1)
+            .mount(&prepass_server)
+            .await;
+
+        let pass1_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": { "content": "[{\"id\": 1, \"translation\": \"مرحباً\"}]" }
+            })))
+            .mount(&pass1_server)
+            .await;
+
+        let (_dir, mgr) = make_manager();
+        let project = test_project(
+            "p-prepass-pause",
+            vec![SubtitleCue {
+                id: 1,
+                start_ms: 0,
+                end_ms: 1500,
+                text: "Hello".to_string(),
+                review_status: CueReviewStatus::Draft,
+                ..Default::default()
+            }],
+        );
+        mgr.db.save_project(&project).expect("save project");
+
+        let mut cfg = test_config(None);
+        cfg.provider = ProviderId::Ollama;
+        cfg.endpoint_url = Some(pass1_server.uri());
+        cfg.model = "translator:e4b".to_string();
+        cfg.use_translation_cache = false;
+        cfg.bidi_rlm_anchor = false;
+        cfg.speaker_prepass = subnova_core::SpeakerPrepassConfig {
+            enabled: true,
+            overwrite_existing: false,
+            confidence_threshold: 0.65,
+            pause_on_low_confidence: true,
+            chunk_size: Some(25),
+            model_override: Some(subnova_core::SpeakerClassifyModelOverride {
+                provider: Some(ProviderId::Ollama),
+                model: Some("classifier:7b".to_string()),
+                endpoint_url: Some(prepass_server.uri()),
+                ..Default::default()
+            }),
+        };
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+
+        // Wait for pause at prepass_review_required.
+        let mut paused_ok = false;
+        for _ in 0..100 {
+            if let Some(j) = mgr.jobs.read().await.get(&job.id).cloned() {
+                if j.status == JobStatus::Paused {
+                    let s = j.prepass_summary.expect("prepass summary");
+                    assert!(s.paused_for_review);
+                    assert_eq!(s.low_confidence_cue_ids, vec![1]);
+                    paused_ok = true;
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(paused_ok, "job must pause on low-confidence pre-pass cue");
+        assert!(
+            pass1_server.received_requests().await.unwrap_or_default().is_empty(),
+            "Pass 1 must not start while paused for review"
+        );
+
+        // User edits cue 1 manually while paused, then resumes the same job (no 409 restart).
+        mgr.db
+            .update_cue_labels_guarded(
+                "p-prepass-pause",
+                &[subnova_core::CueLabelPatchItem {
+                    cue_id: 1,
+                    classified_speaker: Some(Some("Lyra".to_string())),
+                    speaker_gender: Some(Some(subnova_core::GenderLabel::Female)),
+                    addressee: Some(None),
+                    addressee_gender: Some(Some(subnova_core::GenderLabel::Unknown)),
+                    label_confidence: Some(Some(1.0)),
+                    label_source: Some(Some(LabelSource::Manual)),
+                }],
+                true,
+                false,
+                false,
+            )
+            .expect("manual edit");
+
+        assert!(mgr.resume_job(&job.id).await);
+
+        let mut completed_ok = false;
+        for _ in 0..120 {
+            if let Some(j) = mgr.jobs.read().await.get(&job.id).cloned() {
+                if j.status == JobStatus::Completed {
+                    completed_ok = true;
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(completed_ok, "job must complete cleanly after resume");
+
+        let reloaded = mgr.db.get_project("p-prepass-pause").expect("db").expect("proj");
+        assert_eq!(reloaded.cues[0].classified_speaker.as_deref(), Some("Lyra"));
+        assert_eq!(reloaded.cues[0].label_source, Some(LabelSource::Manual));
+        assert_eq!(reloaded.cues[0].translated_text, "مرحباً");
+    }
+
+    #[tokio::test]
     async fn run_job_second_pass_review_off_by_default_makes_no_review_calls() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -3500,6 +4125,7 @@ mod tests {
             total_batches: 1,
             error_message: None,
             review_summary: None,
+            prepass_summary: None,
         };
         mgr.jobs.write().await.insert("active-1".to_string(), active_job);
 
@@ -3549,6 +4175,7 @@ mod tests {
                 total_batches: 1,
                 error_message: None,
                 review_summary: None,
+                prepass_summary: None,
             },
         );
         mgr.controls.write().await.insert(
@@ -3576,6 +4203,7 @@ mod tests {
                 total_batches: 1,
                 error_message: None,
                 review_summary: None,
+                prepass_summary: None,
             },
         );
 
@@ -3603,6 +4231,7 @@ mod tests {
                     total_batches: 1,
                     error_message: None,
                     review_summary: None,
+                    prepass_summary: None,
                 },
             );
             mgr.controls.write().await.insert(
@@ -3950,6 +4579,7 @@ mod parallel_wave_tests {
                 total_batches: 5,
                 error_message: None,
                 review_summary: None,
+                prepass_summary: None,
             },
         );
 

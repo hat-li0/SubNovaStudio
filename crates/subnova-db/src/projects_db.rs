@@ -486,6 +486,17 @@ impl Database {
         patches: &[CueLabelPatchItem],
         mark_manual: bool,
     ) -> DbResult<(usize, Vec<i64>)> {
+        self.update_cue_labels_guarded(project_id, patches, mark_manual, false, false)
+    }
+
+    pub fn update_cue_labels_guarded(
+        &self,
+        project_id: &str,
+        patches: &[CueLabelPatchItem],
+        mark_manual: bool,
+        skip_reviewed: bool,
+        skip_manual: bool,
+    ) -> DbResult<(usize, Vec<i64>)> {
         if patches.is_empty() {
             return Ok((0, Vec::new()));
         }
@@ -545,7 +556,10 @@ impl Database {
                 else {
                     continue;
                 };
-                if review_status.is_locked() {
+                if review_status.is_locked()
+                    || (skip_reviewed && review_status == CueReviewStatus::Reviewed)
+                    || (skip_manual && cur_source == Some(LabelSource::Manual))
+                {
                     skipped_locked_ids.push(patch.cue_id);
                     continue;
                 }
@@ -1926,6 +1940,96 @@ mod tests {
         let allowed = db.update_cue_timing(&pid, 2, 1500, 4600, false).unwrap().unwrap();
         assert_eq!(allowed.start_ms, 1500);
         assert_eq!(allowed.end_ms, 4600);
+    }
+
+    #[test]
+    fn update_cue_labels_guarded_protects_locked_reviewed_and_manual_cues() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("label_guard.sqlite3")).unwrap();
+        let pid = "p-label-guard".to_string();
+        let proj = Project {
+            id: pid.clone(),
+            name: "Label Guard".to_string(),
+            work_id: None,
+            series_bible_id: None,
+            media_path: None,
+            media_filename: None,
+            media_duration_sec: None,
+            source_dir: None,
+            original_filename: None,
+            raw_ass_header: None,
+            source_lang: "English".to_string(),
+            target_lang: "Arabic".to_string(),
+            style_preset: "modern_standard_arabic".to_string(),
+            created_at: 0.0,
+            updated_at: 0.0,
+            cues: vec![
+                SubtitleCue {
+                    id: 1,
+                    start_ms: 0,
+                    end_ms: 1000,
+                    text: "Unlabeled".to_string(),
+                    review_status: CueReviewStatus::Draft,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 2,
+                    start_ms: 1000,
+                    end_ms: 2000,
+                    text: "Manual".to_string(),
+                    classified_speaker: Some("Kael".to_string()),
+                    speaker_gender: Some(GenderLabel::Male),
+                    label_source: Some(LabelSource::Manual),
+                    review_status: CueReviewStatus::Draft,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 3,
+                    start_ms: 2000,
+                    end_ms: 3000,
+                    text: "Reviewed".to_string(),
+                    review_status: CueReviewStatus::Reviewed,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 4,
+                    start_ms: 3000,
+                    end_ms: 4000,
+                    text: "Locked".to_string(),
+                    review_status: CueReviewStatus::Locked,
+                    ..Default::default()
+                },
+            ],
+            glossary: vec![],
+            speaker_map: HashMap::new(),
+        };
+        db.save_project(&proj).unwrap();
+
+        let patches: Vec<CueLabelPatchItem> = [1, 2, 3, 4]
+            .into_iter()
+            .map(|id| CueLabelPatchItem {
+                cue_id: id,
+                classified_speaker: Some(Some("Lyra".to_string())),
+                speaker_gender: Some(Some(GenderLabel::Female)),
+                addressee: Some(None),
+                addressee_gender: Some(Some(GenderLabel::Unknown)),
+                label_confidence: Some(Some(0.9)),
+                label_source: Some(Some(LabelSource::AiPrepass)),
+            })
+            .collect();
+
+        let (updated, skipped) = db
+            .update_cue_labels_guarded(&pid, &patches, false, true, true)
+            .unwrap();
+        assert_eq!(updated, 1);
+        assert_eq!(skipped, vec![2, 3, 4]);
+
+        let reloaded = db.get_project(&pid).unwrap().unwrap();
+        assert_eq!(reloaded.cues[0].classified_speaker.as_deref(), Some("Lyra"));
+        assert_eq!(reloaded.cues[1].classified_speaker.as_deref(), Some("Kael"));
+        assert_eq!(reloaded.cues[1].label_source, Some(LabelSource::Manual));
+        assert!(reloaded.cues[2].classified_speaker.is_none());
+        assert!(reloaded.cues[3].classified_speaker.is_none());
     }
 
     #[test]

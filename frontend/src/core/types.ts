@@ -162,6 +162,29 @@ export interface TranslationConfig {
   enable_vlm_context?: boolean;
   vlm_max_cue_chars?: number;
   second_pass_review?: SecondPassReviewConfig;
+  speaker_prepass?: SpeakerPrepassConfig;
+}
+
+export interface SpeakerPrepassConfig {
+  enabled: boolean;
+  overwrite_existing?: boolean;
+  confidence_threshold?: number;
+  pause_on_low_confidence?: boolean;
+  chunk_size?: number | null;
+  model_override?: SpeakerClassifyModelOverride | null;
+}
+
+export interface SpeakerPrepassSummary {
+  enabled: boolean;
+  total_chunks: number;
+  eligible_cues: number;
+  classified_cues: number;
+  low_confidence_cues: number;
+  low_confidence_cue_ids: number[];
+  skipped_manual_cues: number;
+  skipped_protected_cues: number;
+  confidence_threshold: number;
+  paused_for_review: boolean;
 }
 
 export interface ReviewModelOverride {
@@ -233,6 +256,7 @@ export interface TranslationJob {
   total_batches: number;
   error_message?: string | null;
   review_summary?: SecondPassReviewSummary | null;
+  prepass_summary?: SpeakerPrepassSummary | null;
 }
 
 export interface Project {

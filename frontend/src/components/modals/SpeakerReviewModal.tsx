@@ -82,6 +82,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
   const cues = useProjectStore((s) => s.cues);
   const progress = useProjectStore((s) => s.speakerClassifyProgress);
   const setSpeakerClassifyProgress = useProjectStore((s) => s.setSpeakerClassifyProgress);
+  const speakerReviewInitialFilter = useProjectStore((s) => s.speakerReviewInitialFilter);
 
   // READ-ONLY snapshots from settingsStore — NEVER mutated by this modal
   const activeConfig = useSettingsStore((s) => s.config);
@@ -212,6 +213,11 @@ export const SpeakerReviewModal: React.FC<Props> = ({
     },
     [storedEndpoints, storedApiKeys, sepModel]
   );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setFilter(speakerReviewInitialFilter);
+  }, [isOpen, speakerReviewInitialFilter]);
 
   useEffect(() => {
     if (!isOpen || !useSeparateModel) return;

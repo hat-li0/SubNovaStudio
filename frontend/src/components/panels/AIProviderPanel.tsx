@@ -49,6 +49,7 @@ export const AIProviderPanel: React.FC = () => {
   const setEnableVlmContext = useSettingsStore((s) => s.setEnableVlmContext);
   const setVlmMaxCueChars = useSettingsStore((s) => s.setVlmMaxCueChars);
   const setSecondPassReview = useSettingsStore((s) => s.setSecondPassReview);
+  const setSpeakerPrepass = useSettingsStore((s) => s.setSpeakerPrepass);
   const storedEndpoints = useSettingsStore((s) => s.endpoints);
   const storedApiKeys = useSettingsStore((s) => s.apiKeys);
   const setArabicFontName = useSettingsStore((s) => s.setArabicFontName);
@@ -69,6 +70,7 @@ export const AIProviderPanel: React.FC = () => {
   const setGridFilterMode = useProjectStore((s) => s.setGridFilterMode);
   const speakerClassifyProgress = useProjectStore((s) => s.speakerClassifyProgress);
   const openSpeakerReviewModal = useProjectStore((s) => s.openSpeakerReviewModal);
+  const lastPrepassSummary = useProjectStore((s) => s.lastPrepassSummary);
   const lastReviewSummary = useProjectStore((s) => s.lastReviewSummary);
   const setReviewDiffModalOpen = useProjectStore((s) => s.setReviewDiffModalOpen);
   const speakerStats = useMemo(() => computeCueLabelStats(cues), [cues]);
@@ -616,6 +618,151 @@ export const AIProviderPanel: React.FC = () => {
         )}
       </div>
 
+      {/* Speaker Pre-Pass Before Translation (Off by Default) */}
+      <div className="flex flex-col gap-2 bg-studio-canvas p-2.5 rounded-panel border border-studio-border">
+        <label className="flex items-center justify-between gap-2 cursor-pointer">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Users className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span className="text-xs font-semibold text-studio-primary truncate">
+              {t('prepassBeforeTranslateTitle')}
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            disabled={isTranslating}
+            checked={Boolean(config.speaker_prepass?.enabled)}
+            onChange={(e) => setSpeakerPrepass({ enabled: e.target.checked })}
+            className="rounded border-studio-border bg-studio-elevated accent-cyan-500 cursor-pointer w-4 h-4 shrink-0 disabled:opacity-50"
+          />
+        </label>
+        <p className="text-[11px] text-studio-secondary leading-relaxed">
+          {t('prepassBeforeTranslateDesc')}
+        </p>
+        {config.speaker_prepass?.enabled && (
+          <div className="flex flex-col gap-2 pt-1.5 border-t border-studio-border-subtle text-xs">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={isTranslating}
+                checked={Boolean(config.speaker_prepass.pause_on_low_confidence)}
+                onChange={(e) => setSpeakerPrepass({ pause_on_low_confidence: e.target.checked })}
+                className="accent-cyan-500"
+              />
+              <span className="text-studio-primary">{t('prepassPauseLowConfidence')}</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={isTranslating}
+                checked={Boolean(config.speaker_prepass.overwrite_existing)}
+                onChange={(e) => setSpeakerPrepass({ overwrite_existing: e.target.checked })}
+                className="accent-cyan-500"
+              />
+              <span className="text-studio-primary">{t('prepassOverwriteExisting')}</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={isTranslating}
+                checked={Boolean(config.speaker_prepass.model_override)}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    const p = config.provider;
+                    setSpeakerPrepass({
+                      model_override: {
+                        provider: p,
+                        model: config.model,
+                        endpoint_url: (storedEndpoints[p] || config.endpoint_url || '').trim() || undefined,
+                        api_key: (storedApiKeys[p] || config.api_key || '').trim() || undefined,
+                      },
+                    });
+                  } else {
+                    setSpeakerPrepass({ model_override: null });
+                  }
+                }}
+                className="accent-cyan-500"
+              />
+              <span className="text-studio-primary">{t('prepassSeparateModel')}</span>
+            </label>
+            {config.speaker_prepass.model_override && (
+              <div className="grid grid-cols-1 gap-1.5 pt-1">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-studio-secondary">{t('prepassProvider')}</span>
+                  <select
+                    disabled={isTranslating}
+                    value={config.speaker_prepass.model_override.provider || config.provider}
+                    onChange={(e) => {
+                      const nextProvider = e.target.value as typeof config.provider;
+                      setSpeakerPrepass({
+                        model_override: {
+                          ...config.speaker_prepass?.model_override,
+                          provider: nextProvider,
+                          endpoint_url: (storedEndpoints[nextProvider] || '').trim() || undefined,
+                          api_key: (storedApiKeys[nextProvider] || '').trim() || undefined,
+                        },
+                      });
+                    }}
+                    className="bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-xs text-studio-primary outline-none focus:border-cyan-500"
+                  >
+                    <option value="ollama">Ollama</option>
+                    <option value="lmstudio">LM Studio</option>
+                    <option value="llamacpp">llama.cpp</option>
+                    <option value="vllm">vLLM</option>
+                    <option value="embedded">Embedded</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="claude">Claude</option>
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="groq">Groq</option>
+                    <option value="openrouter">OpenRouter</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-studio-secondary">{t('prepassModel')}</span>
+                  <input
+                    type="text"
+                    disabled={isTranslating}
+                    value={config.speaker_prepass.model_override.model || ''}
+                    onChange={(e) =>
+                      setSpeakerPrepass({
+                        model_override: {
+                          ...config.speaker_prepass?.model_override,
+                          model: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder={config.model}
+                    className="bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-xs text-studio-primary font-mono outline-none focus:border-cyan-500"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+        {lastPrepassSummary && lastPrepassSummary.low_confidence_cues > 0 && (
+          <div className="flex items-center gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => openSpeakerReviewModal('unknown')}
+              className="flex-1 py-1.5 rounded-control text-xs font-medium border border-amber-700/60 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50 transition-colors"
+            >
+              {t('prepassReviewLowConfidenceBtn', { count: lastPrepassSummary.low_confidence_cues })}
+            </button>
+            {activeJob?.status === 'paused' && activeJob.prepass_summary?.paused_for_review && (
+              <button
+                type="button"
+                onClick={() => {
+                  api.resumeTranslation(activeJob.id).catch(() => {});
+                }}
+                className="px-2.5 py-1.5 rounded-control text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white transition-colors"
+              >
+                {t('prepassProceedBtn')}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Second-Pass Review (Off by Default) */}
       <div className="flex flex-col gap-2 bg-studio-canvas p-2.5 rounded-panel border border-studio-border">
         <label className="flex items-center justify-between gap-2 cursor-pointer">
@@ -1073,7 +1220,7 @@ export const AIProviderPanel: React.FC = () => {
           <button
             type="button"
             disabled={!currentProject || cues.length === 0}
-            onClick={openSpeakerReviewModal}
+            onClick={() => openSpeakerReviewModal('all')}
             className="px-2 py-0.5 rounded-badge bg-studio-elevated hover:bg-studio-hover border border-studio-border text-accent-primary font-semibold text-[11px] shrink-0 transition-colors disabled:opacity-40"
           >
             {t('aiPrePassReviewBtn')}

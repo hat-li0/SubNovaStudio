@@ -13,8 +13,8 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use subnova_core::{
-    validate_endpoint_url, CueLabelPatchItem, EmbeddedAiRuntime, GenderLabel, GeneratingGuard,
-    GlossaryEntry, LabelSource, Project, ProviderId, SecretVault, SeriesBible,
+    validate_endpoint_url, CueLabelPatchItem, CueReviewStatus, EmbeddedAiRuntime, GenderLabel,
+    GeneratingGuard, GlossaryEntry, LabelSource, Project, ProviderId, SecretVault, SeriesBible,
     SpeakerClassifyStartRequest, SubtitleCue, TranslationConfig,
 };
 use subnova_subtitles::formatting::{extract_clean_dialogue, is_non_translatable_cue};
@@ -135,11 +135,15 @@ impl SpeakerClassifierEngine {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .or_else(|| {
-                base_config
-                    .endpoint_url
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                if provider == base_config.provider {
+                    base_config
+                        .endpoint_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                } else {
+                    None
+                }
             })
             .map(str::to_string);
         let raw_request_key = ov
@@ -147,11 +151,15 @@ impl SpeakerClassifierEngine {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .or_else(|| {
-                base_config
-                    .api_key
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                if provider == base_config.provider {
+                    base_config
+                        .api_key
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                } else {
+                    None
+                }
             });
         let temperature = ov
             .and_then(|o| o.temperature)
@@ -521,6 +529,10 @@ pub fn select_eligible_cue_indices(
             }
         }
         if cue.review_status.is_locked() {
+            skipped_locked = skipped_locked.saturating_add(1);
+            continue;
+        }
+        if req.skip_reviewed && cue.review_status == CueReviewStatus::Reviewed {
             skipped_locked = skipped_locked.saturating_add(1);
             continue;
         }
@@ -1152,4 +1164,137 @@ fn build_unknown_fallback_patches(
             label_source: Some(Some(LabelSource::AiPrepass)),
         })
         .collect()
+}
+
+/// Returns cue IDs (from `eligible_ids`) whose AI pre-pass classification is missing
+/// a concrete speaker/gender or falls below `threshold`.
+pub fn collect_low_confidence_cue_ids(
+    cues: &[SubtitleCue],
+    eligible_ids: &HashSet<i64>,
+    threshold: f32,
+) -> Vec<i64> {
+    cues.iter()
+        .filter(|cue| eligible_ids.contains(&cue.id))
+        .filter(|cue| cue.label_source == Some(LabelSource::AiPrepass))
+        .filter(|cue| {
+            let missing_speaker = cue
+                .classified_speaker
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty();
+            let unknown_gender = matches!(cue.speaker_gender, None | Some(GenderLabel::Unknown));
+            let low_conf = cue.label_confidence.is_some_and(|c| c < threshold);
+            missing_speaker || unknown_gender || low_conf
+        })
+        .map(|cue| cue.id)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_eligible_skips_reviewed_manual_songs_and_existing_ai_when_configured() {
+        let cues = vec![
+            SubtitleCue {
+                id: 1,
+                text: "Hello".to_string(),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 2,
+                text: "Manual line".to_string(),
+                label_source: Some(LabelSource::Manual),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 3,
+                text: "Existing AI line".to_string(),
+                label_source: Some(LabelSource::AiPrepass),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 4,
+                text: "Reviewed line".to_string(),
+                review_status: CueReviewStatus::Reviewed,
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 5,
+                text: "Locked line".to_string(),
+                review_status: CueReviewStatus::Locked,
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 6,
+                text: "Opening song".to_string(),
+                style: Some("OP_Eng".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let req = SpeakerClassifyStartRequest {
+            skip_songs: true,
+            skip_signs: true,
+            skip_reviewed: true,
+            overwrite_existing: false,
+            overwrite_manual: false,
+            ..Default::default()
+        };
+        let (eligible, skipped_protected) = select_eligible_cue_indices(&cues, &req);
+        assert_eq!(eligible, vec![0]);
+        assert_eq!(skipped_protected, 2);
+
+        let req_overwrite = SpeakerClassifyStartRequest {
+            overwrite_existing: true,
+            ..req
+        };
+        let (eligible2, _) = select_eligible_cue_indices(&cues, &req_overwrite);
+        assert_eq!(eligible2, vec![0, 2]);
+    }
+
+    #[test]
+    fn collect_low_confidence_cue_ids_matches_threshold_and_unknown_gender() {
+        let cues = vec![
+            SubtitleCue {
+                id: 1,
+                classified_speaker: Some("Kael".to_string()),
+                speaker_gender: Some(GenderLabel::Male),
+                label_confidence: Some(0.92),
+                label_source: Some(LabelSource::AiPrepass),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 2,
+                classified_speaker: Some("Lyra".to_string()),
+                speaker_gender: Some(GenderLabel::Female),
+                label_confidence: Some(0.45),
+                label_source: Some(LabelSource::AiPrepass),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 3,
+                classified_speaker: Some("Kael".to_string()),
+                speaker_gender: Some(GenderLabel::Unknown),
+                label_confidence: Some(0.95),
+                label_source: Some(LabelSource::AiPrepass),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 4,
+                classified_speaker: Some("Lyra".to_string()),
+                speaker_gender: Some(GenderLabel::Female),
+                label_confidence: Some(0.30),
+                label_source: Some(LabelSource::Manual),
+                ..Default::default()
+            },
+        ];
+        let eligible: HashSet<i64> = [1, 2, 3, 4].into_iter().collect();
+        assert_eq!(
+            collect_low_confidence_cue_ids(&cues, &eligible, 0.65),
+            vec![2, 3]
+        );
+    }
 }

@@ -219,6 +219,7 @@ async fn test_oracle_47_alias_matching_locked_merge_forbidden_and_llm_synthesis(
         enable_vlm_context: false,
         vlm_max_cue_chars: None,
         second_pass_review: subnova_core::SecondPassReviewConfig::default(),
+        speaker_prepass: subnova_core::SpeakerPrepassConfig::default(),
     };
     let eps = ResearchEndpoints {
         anilist_url: format!("{}/graphql", mock_server.uri()),
