@@ -33,8 +33,9 @@ impl UntranslatedReason {
     }
 }
 
-const COLLOQUIAL_DIALECT_TOKENS: [&str; 8] = [
+const COLLOQUIAL_DIALECT_TOKENS: [&str; 15] = [
     "ليش", "شو", "إيش", "ايش", "عشان", "علشان", "هيك", "وش",
+    "خلينا", "هون", "لسه", "يلا", "اللي", "تسوي", "سيبوا",
 ];
 
 /// Returns `true` when the active target language or custom instructions explicitly request
@@ -1192,5 +1193,80 @@ mod tests {
     #[test]
     fn legitimate_leading_space_without_leaked_prefix_is_preserved() {
         assert_eq!(strip_leaked_actor_prefixes("  مهلاً!", "Hey!"), "  مهلاً!");
+    }
+
+    #[test]
+    fn detects_extended_colloquial_dialect_tokens_only_when_disallowed() {
+        let samples = [
+            "خلينا نرجع",
+            "وقف هون",
+            "لسه ما وصل",
+            "يلا نذهب",
+            "اللي قاله صحيح",
+            "ماذا تسوي هنا؟",
+            "سيبوا المكان",
+            "خَلِّينَا نبدأ",
+        ];
+        for s in samples {
+            assert_eq!(
+                detect_untranslated_reason_with_dialect("Line", s, "Arabic", &[], false),
+                Some(UntranslatedReason::ColloquialDialect),
+                "expected ColloquialDialect for: {s}"
+            );
+            assert_eq!(
+                detect_untranslated_reason_with_dialect("Line", s, "Arabic", &[], true),
+                None,
+                "expected None when dialect allowed for: {s}"
+            );
+        }
+    }
+
+    #[test]
+    fn extended_dialect_tokens_respect_glossary_exemption() {
+        let approved_glossary = vec![GlossaryEntry {
+            term: "Hon".to_string(),
+            target: "هون".to_string(),
+            ..Default::default()
+        }];
+        assert_eq!(
+            detect_untranslated_reason_with_dialect("Stop here", "وقف هون", "Arabic", &approved_glossary, false),
+            None
+        );
+
+        let forbidden_glossary = vec![GlossaryEntry {
+            term: "Hon".to_string(),
+            target: "هون".to_string(),
+            gender: Some("forbidden".to_string()),
+            ..Default::default()
+        }];
+        assert_eq!(
+            detect_untranslated_reason_with_dialect("Stop here", "وقف هون", "Arabic", &forbidden_glossary, false),
+            Some(UntranslatedReason::ColloquialDialect)
+        );
+    }
+
+    #[test]
+    fn extended_dialect_tokens_do_not_false_positive_on_msa() {
+        let valid_msa = [
+            "يمشون على الأرض هوناً",
+            "هذا أهون علينا ولن تهون عزيمتنا",
+            "في الهون والسكينة",
+            "دخلنا الخلية السرية",
+            "جلسنا في جلسة طويلة",
+            "سلسلة الجبال العالية",
+            "يلاحظ الجميع هذا الأمر",
+            "يلاقي صديقه كل يوم",
+            "جاء الليل الهادئ في هذه الليلة",
+            "تمت تسوية الخلاف بالكامل",
+            "لا يستوي الأمران",
+            "سيبقى الحق ظاهراً وسيبلغ الجميع",
+        ];
+        for s in valid_msa {
+            assert_eq!(
+                detect_untranslated_reason_with_dialect("Line", s, "Arabic", &[], false),
+                None,
+                "unexpected rejection for valid MSA: {s}"
+            );
+        }
     }
 }
