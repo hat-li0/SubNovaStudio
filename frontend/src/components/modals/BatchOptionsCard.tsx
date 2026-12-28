@@ -71,7 +71,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
   return (
     <div className="bg-obsidian-card border border-obsidian-border p-4 rounded-xl flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-bold text-slate-200 flex items-center gap-2">
+        <span className="text-xs font-bold text-studio-primary flex items-center gap-2">
           <Sliders className="w-4 h-4 text-brand-primary" />
           <span>{t('batchFreeSizeLabel')}</span>
         </span>
@@ -90,7 +90,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
       {/* Free Batch Tuning Controls: Batch Size (1-100), Workers (1-10), Temperature */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-obsidian-canvas p-3 rounded-lg border border-obsidian-border">
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-300">
+          <div className="flex items-center justify-between text-[11px] text-studio-secondary">
             <span>{t('batchFreeSizeLabel')}</span>
             <input
               type="number"
@@ -119,7 +119,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
                 className={`px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors ${
                   overrides.batch_size === val
                     ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
-                    : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-slate-200'
+                    : 'bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-studio-primary'
                 }`}
               >
                 {val}
@@ -129,7 +129,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-300">
+          <div className="flex items-center justify-between text-[11px] text-studio-secondary">
             <span>{t('batchWorkersLabel')}</span>
             <input
               type="number"
@@ -152,7 +152,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-300">
+          <div className="flex items-center justify-between text-[11px] text-studio-secondary">
             <span>{t('batchTempLabel')}</span>
             <span className="font-mono text-xs text-brand-primary ltr-isolated">{overrides.temperature.toFixed(2)}</span>
           </div>
@@ -165,7 +165,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
             onChange={(e) => setOverride('temperature', parseFloat(e.target.value))}
             className="w-full accent-brand-primary cursor-pointer"
           />
-          <div className="flex items-center justify-between pt-1 border-t border-obsidian-border/50 text-[10px] text-slate-400">
+          <div className="flex items-center justify-between pt-1 border-t border-obsidian-border/50 text-[10px] text-studio-secondary">
             <span>{t('batchOptPrevContext')}</span>
             <div className="flex items-center gap-1">
               {[0, 3, 4, 5].map((cnt) => (
@@ -176,7 +176,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
                   className={`px-1.5 py-0.5 rounded font-mono border ${
                     (overrides.context_prev_count ?? 4) === cnt
                       ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
-                      : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-white'
+                      : 'bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-white'
                   }`}
                 >
                   {cnt}
@@ -190,11 +190,11 @@ export const BatchOptionsCard: React.FC<Props> = ({
       {/* Style Preset, Glossary Scope & Custom Instruction */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-slate-400">{t('batchStyleLabel')}</label>
+          <label className="text-[11px] text-studio-secondary">{t('batchStyleLabel')}</label>
           <select
             value={overrides.style_preset}
             onChange={(e) => setOverride('style_preset', e.target.value as StylePreset)}
-            className="bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs text-slate-200 outline-none"
+            className="bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs text-studio-primary outline-none"
           >
             <option value="faithful_source">{t('batchOptStyleFaithful')}</option>
             <option value="modern_standard_arabic">{t('batchOptStyleModern')}</option>
@@ -205,14 +205,14 @@ export const BatchOptionsCard: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-slate-400 flex items-center gap-1.5">
+          <label className="text-[11px] text-studio-secondary flex items-center gap-1.5">
             <BookOpen className="w-3 h-3 text-brand-primary" />
             <span>{t('batchGlossaryLabel')}</span>
           </label>
           <select
             value={glossaryProjectId || ''}
             onChange={(e) => setGlossaryProjectId(e.target.value || null)}
-            className="bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs text-slate-200 outline-none"
+            className="bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs text-studio-primary outline-none"
           >
             <option value="">{t('batchGlossaryNone')}</option>
             <option value="__all__">{t('batchGlossaryAll')}</option>
@@ -228,14 +228,14 @@ export const BatchOptionsCard: React.FC<Props> = ({
       {/* Permanent Works Archive Selector */}
       {setWorkId && (
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-slate-400 flex items-center gap-1.5">
+          <label className="text-[11px] text-studio-secondary flex items-center gap-1.5">
             <BookMarked className="w-3 h-3 text-brand-primary" />
             <span>{t('batchOptArchiveLabel')}</span>
           </label>
           <select
             value={workId || ''}
             onChange={(e) => setWorkId(e.target.value || null)}
-            className="bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-brand-primary"
+            className="bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs text-studio-primary outline-none focus:border-brand-primary"
           >
             <option value="">{t('batchOptArchiveAuto')}</option>
             {works.map((w) => (
@@ -252,19 +252,19 @@ export const BatchOptionsCard: React.FC<Props> = ({
       )}
 
       <div className="flex flex-col gap-1">
-        <label className="text-[11px] text-slate-400">{t('batchCustomInstLabel')}</label>
+        <label className="text-[11px] text-studio-secondary">{t('batchCustomInstLabel')}</label>
         <input
           type="text"
           value={overrides.custom_instruction}
           onChange={(e) => setOverride('custom_instruction', e.target.value)}
           placeholder={t('batchOptCustomInstPlaceholder')}
-          className="bg-obsidian-hover border border-obsidian-border rounded-md px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-brand-primary"
+          className="bg-obsidian-hover border border-obsidian-border rounded-md px-3 py-1.5 text-xs text-studio-primary outline-none focus:border-brand-primary"
         />
       </div>
 
       {/* Output Mode Selector */}
       <div className="flex flex-col gap-2 pt-2 border-t border-obsidian-border">
-        <span className="text-xs font-semibold text-slate-300 flex items-center gap-2">
+        <span className="text-xs font-semibold text-studio-secondary flex items-center gap-2">
           <Settings2 className="w-3.5 h-3.5 text-brand-primary" />
           <span>{t('exportMux')}</span>
         </span>
@@ -281,13 +281,13 @@ export const BatchOptionsCard: React.FC<Props> = ({
               className={`p-2.5 rounded-lg border text-start flex flex-col gap-1 transition-all ${
                 outputMode === mode
                   ? 'bg-brand-primary/15 border-brand-primary text-white'
-                  : 'bg-obsidian-hover border-obsidian-border text-slate-400 hover:text-slate-200'
+                  : 'bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-studio-primary'
               }`}
             >
-              <span className={`font-semibold text-xs ${outputMode === mode ? 'text-brand-primary' : 'text-slate-200'}`}>
+              <span className={`font-semibold text-xs ${outputMode === mode ? 'text-brand-primary' : 'text-studio-primary'}`}>
                 {title}
               </span>
-              <span className="text-[10px] text-slate-400 leading-snug">{desc}</span>
+              <span className="text-[10px] text-studio-secondary leading-snug">{desc}</span>
             </button>
           ))}
         </div>
@@ -296,14 +296,14 @@ export const BatchOptionsCard: React.FC<Props> = ({
       {/* Custom Output Directory, Suffix & Format */}
       <div className="grid grid-cols-1 md:grid-cols-[1fr_140px_120px] gap-2.5 items-end">
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-slate-400">{t('batchOutputDirLabel')}</label>
+          <label className="text-[11px] text-studio-secondary">{t('batchOutputDirLabel')}</label>
           <div className="flex items-center gap-1.5">
             <input
               type="text"
               value={outputDir}
               onChange={(e) => setOutputDir(e.target.value)}
               placeholder={t('batchOptOutputDirPlaceholder')}
-              className="flex-1 bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none ltr-isolated"
+              className="flex-1 bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-[11px] font-mono text-studio-primary outline-none ltr-isolated"
             />
             <button
               type="button"
@@ -317,21 +317,21 @@ export const BatchOptionsCard: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-slate-400">{t('batchOutputSuffixLabel')}</label>
+          <label className="text-[11px] text-studio-secondary">{t('batchOutputSuffixLabel')}</label>
           <input
             type="text"
             value={outputSuffix}
             onChange={(e) => setOutputSuffix(e.target.value)}
-            className="bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs font-mono text-slate-200 outline-none ltr-isolated"
+            className="bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs font-mono text-studio-primary outline-none ltr-isolated"
           />
         </div>
 
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-slate-400">{t('batchOptFormatLabel')}</label>
+          <label className="text-[11px] text-studio-secondary">{t('batchOptFormatLabel')}</label>
           <select
             value={subFormat}
             onChange={(e) => setSubFormat(e.target.value as 'ass' | 'srt')}
-            className="bg-obsidian-hover border border-obsidian-border rounded-md px-2 py-1.5 text-xs font-mono text-slate-200 outline-none ltr-isolated"
+            className="bg-obsidian-hover border border-obsidian-border rounded-md px-2 py-1.5 text-xs font-mono text-studio-primary outline-none ltr-isolated"
           >
             <option value="ass">ASS</option>
             <option value="srt">SRT</option>
@@ -340,7 +340,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
       </div>
 
       {/* Smart Filtering & Fidelity Toggles */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-2 pt-2 border-t border-obsidian-border text-[11px] text-slate-300">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2 pt-2 border-t border-obsidian-border text-[11px] text-studio-secondary">
         <label className="flex items-center gap-2 cursor-pointer">
           <input
             type="checkbox"

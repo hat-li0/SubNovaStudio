@@ -330,10 +330,10 @@ export const BatchQueueModal: React.FC = () => {
               <Layers className="w-4 h-4" />
             </div>
             <div>
-              <h2 id="batch-modal-title" className="text-sm font-bold text-slate-100">
+              <h2 id="batch-modal-title" className="text-sm font-bold text-studio-primary">
                 {t('batchTitle')}
               </h2>
-              <p className="text-[11px] text-slate-400">{t('batchSubtitle')}</p>
+              <p className="text-[11px] text-studio-secondary">{t('batchSubtitle')}</p>
             </div>
           </div>
 
@@ -343,7 +343,7 @@ export const BatchQueueModal: React.FC = () => {
                 type="button"
                 onClick={() => setActiveTab('queue')}
                 className={`px-3 py-1 rounded-md font-medium transition-colors ${
-                  activeTab === 'queue' ? 'bg-brand-primary text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+                  activeTab === 'queue' ? 'bg-brand-primary text-slate-950 font-bold' : 'text-studio-secondary hover:text-white'
                 }`}
               >
                 {t('batchTabQueue')}
@@ -355,7 +355,7 @@ export const BatchQueueModal: React.FC = () => {
                   loadBatchHistory();
                 }}
                 className={`px-3 py-1 rounded-md font-medium flex items-center gap-1.5 transition-colors ${
-                  activeTab === 'history' ? 'bg-brand-primary text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+                  activeTab === 'history' ? 'bg-brand-primary text-slate-950 font-bold' : 'text-studio-secondary hover:text-white'
                 }`}
               >
                 <History className="w-3.5 h-3.5" />
@@ -367,7 +367,7 @@ export const BatchQueueModal: React.FC = () => {
               type="button"
               onClick={closeModal}
               aria-label="Close"
-              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-obsidian-hover"
+              className="p-1.5 rounded-md text-studio-secondary hover:text-white hover:bg-obsidian-hover"
             >
               <X className="w-5 h-5" />
             </button>
@@ -377,7 +377,7 @@ export const BatchQueueModal: React.FC = () => {
         {/* Body */}
         <div className="p-5 flex flex-col gap-4 overflow-y-auto flex-1">
           {errorMessage && (
-            <div role="alert" className="bg-rose-950/70 border border-rose-700/60 p-3 rounded-lg flex items-center justify-between text-xs text-rose-200">
+            <div role="alert" className="bg-rose-950/70 border border-rose-700/60 p-3 rounded-lg flex items-center justify-between text-xs text-status-danger">
               <div className="flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>{errorMessage}</span>
@@ -391,11 +391,11 @@ export const BatchQueueModal: React.FC = () => {
           {activeTab === 'history' ? (
             <div className="flex flex-col gap-2">
               {isLoadingHistory ? (
-                <div className="flex justify-center py-10 text-slate-400">
+                <div className="flex justify-center py-10 text-studio-secondary">
                   <Loader2 className="w-6 h-6 animate-spin" />
                 </div>
               ) : batchHistory.length === 0 ? (
-                <div className="text-center py-10 text-xs text-slate-500">{t('batchHistoryEmpty')}</div>
+                <div className="text-center py-10 text-xs text-studio-muted">{t('batchHistoryEmpty')}</div>
               ) : (
                 batchHistory.map((job) => (
                   <div
@@ -403,8 +403,8 @@ export const BatchQueueModal: React.FC = () => {
                     className="flex items-center justify-between p-3.5 rounded-lg bg-obsidian-card border border-obsidian-border text-xs"
                   >
                     <div className="flex flex-col gap-1 min-w-0">
-                      <span className="font-bold text-slate-100 truncate">{job.name}</span>
-                      <span className="text-[11px] text-slate-400 font-mono ltr-isolated">
+                      <span className="font-bold text-studio-primary truncate">{job.name}</span>
+                      <span className="text-[11px] text-studio-secondary font-mono ltr-isolated">
                         {job.completed_episodes ?? 0}/{job.total_episodes ?? (job.episodes?.length ?? 0)} • {job.status}{job.config?.batch_size ? ` • batch=${job.config.batch_size}` : ''}
                       </span>
                     </div>
@@ -430,7 +430,7 @@ export const BatchQueueModal: React.FC = () => {
                           })
                         }
                         aria-label="Delete batch"
-                        className="p-1.5 rounded hover:bg-rose-950/60 text-slate-400 hover:text-rose-400"
+                        className="p-1.5 rounded hover:bg-rose-950/60 text-studio-secondary hover:text-rose-400"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -443,7 +443,7 @@ export const BatchQueueModal: React.FC = () => {
             <>
               {/* Folder & File Picker */}
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex-1 min-w-[240px] flex items-center gap-2 bg-obsidian-card border border-obsidian-border rounded-lg px-3 py-2 text-xs text-slate-200">
+                <div className="flex-1 min-w-[240px] flex items-center gap-2 bg-obsidian-card border border-obsidian-border rounded-lg px-3 py-2 text-xs text-studio-primary">
                   <FolderOpen className="w-4 h-4 text-brand-primary shrink-0" />
                   <input
                     type="text"
@@ -456,7 +456,7 @@ export const BatchQueueModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleBrowseFolder}
-                  className="px-3 py-2 rounded-lg bg-obsidian-hover hover:bg-obsidian-subtle border border-obsidian-border text-slate-200 text-xs font-medium flex items-center gap-1.5"
+                  className="px-3 py-2 rounded-lg bg-obsidian-hover hover:bg-obsidian-subtle border border-obsidian-border text-studio-primary text-xs font-medium flex items-center gap-1.5"
                 >
                   <FolderOpen className="w-3.5 h-3.5 text-brand-primary" />
                   <span>{t('batchBrowseFolder')}</span>
@@ -464,7 +464,7 @@ export const BatchQueueModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleAddSingleFile}
-                  className="px-3 py-2 rounded-lg bg-obsidian-hover hover:bg-obsidian-subtle border border-obsidian-border text-slate-200 text-xs font-medium flex items-center gap-1.5"
+                  className="px-3 py-2 rounded-lg bg-obsidian-hover hover:bg-obsidian-subtle border border-obsidian-border text-studio-primary text-xs font-medium flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5 text-signal-cyan" />
                   <span>{t('batchAddFile')}</span>
@@ -484,11 +484,11 @@ export const BatchQueueModal: React.FC = () => {
               {activeJob && (
                 <div className="bg-obsidian-card border border-brand-primary/30 p-4 rounded-xl flex flex-col gap-2.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-200">
+                    <span className="font-bold text-studio-primary">
                       {isRunning ? t('batchStatusRunning') : isCompleted ? t('batchStatusCompleted') : isPaused ? t('batchStatusPaused') : activeJob.status}
                     </span>
                     <div className="flex items-center gap-3">
-                      <span className="font-mono text-slate-300 text-[11px] ltr-isolated">
+                      <span className="font-mono text-studio-secondary text-[11px] ltr-isolated">
                         {completedCount}/{totalCount} ({failedCount} failed)
                       </span>
                       {(outputDir || folderPath) && (
@@ -519,7 +519,7 @@ export const BatchQueueModal: React.FC = () => {
                   className="bg-amber-950/50 border border-amber-700/60 p-3.5 rounded-xl flex flex-col gap-2 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-amber-200 font-bold">
+                    <div className="flex items-center gap-2 text-status-warning font-bold">
                       <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
                       <span>
                         {t('batchSkippedBanner', { count: skippedOrFailedEpisodes.length })}
@@ -536,7 +536,7 @@ export const BatchQueueModal: React.FC = () => {
                       </button>
                     )}
                   </div>
-                  <div className="flex flex-col gap-1 text-[11px] text-amber-100/90 max-h-24 overflow-y-auto">
+                  <div className="flex flex-col gap-1 text-[11px] text-status-warning/90 max-h-24 overflow-y-auto">
                     {skippedOrFailedEpisodes.map((ep) => (
                       <div key={ep.id} className="flex items-center justify-between gap-2 bg-obsidian-canvas/60 px-2.5 py-1 rounded">
                         <span className="font-mono ltr-isolated truncate max-w-[220px]">{ep.filename}</span>
@@ -556,12 +556,12 @@ export const BatchQueueModal: React.FC = () => {
                     <label className="font-semibold text-indigo-300">
                       {t('seasonBibleLabel')}
                     </label>
-                    <span className="text-[11px] text-slate-400">{t('seasonOrderHint')}</span>
+                    <span className="text-[11px] text-studio-secondary">{t('seasonOrderHint')}</span>
                   </div>
                   <select
                     value={seriesBibleId ?? ''}
                     onChange={(e) => setSeriesBibleId(e.target.value || null)}
-                    className="min-w-[220px] px-2.5 py-1.5 rounded-md bg-obsidian-canvas border border-obsidian-border text-slate-100 text-xs focus:outline-none focus:border-indigo-500"
+                    className="min-w-[220px] px-2.5 py-1.5 rounded-md bg-obsidian-canvas border border-obsidian-border text-studio-primary text-xs focus:outline-none focus:border-indigo-500"
                   >
                     <option value="">{t('seasonBibleNone')}</option>
                     {seriesBibles.map((sb) => (
@@ -579,12 +579,12 @@ export const BatchQueueModal: React.FC = () => {
                       <span className="font-semibold text-emerald-300">
                         {t('seasonProgressTitle')}
                       </span>
-                      <div className="flex items-center gap-3 text-slate-300 tabular-nums">
+                      <div className="flex items-center gap-3 text-studio-secondary tabular-nums">
                         <span>
                           {t('seasonTmPropagated')}: <strong className="text-indigo-300">{seasonProgress.tm_entries_propagated}</strong>
                         </span>
                         {seasonProgress.active_episode_id && (
-                          <span className="text-slate-400">
+                          <span className="text-studio-secondary">
                             {t('seasonActiveEpisode')}:{' '}
                             {activeJob.episodes.find((ep) => ep.id === seasonProgress.active_episode_id)?.filename ||
                               seasonProgress.active_episode_id}
@@ -635,7 +635,7 @@ export const BatchQueueModal: React.FC = () => {
               />
 
               {/* Post-Batch QA Gate Options */}
-              <div className="flex flex-wrap items-center gap-4 px-3 py-2 rounded-lg bg-obsidian-card border border-obsidian-border text-[11px] text-slate-300">
+              <div className="flex flex-wrap items-center gap-4 px-3 py-2 rounded-lg bg-obsidian-card border border-obsidian-border text-[11px] text-studio-secondary">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -670,7 +670,7 @@ export const BatchQueueModal: React.FC = () => {
               {/* Episodes Queue List */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-300">
+                  <span className="font-semibold text-studio-secondary">
                     {t('batchEpisodeListTitle', { selected: totalSelected, total: queueItems.length })}
                   </span>
                   {queueItems.length > 0 && (
@@ -678,7 +678,7 @@ export const BatchQueueModal: React.FC = () => {
                       <button type="button" onClick={selectAllFiles} className="text-brand-primary hover:underline text-[11px]">
                         {t('batchSelectAll')}
                       </button>
-                      <button type="button" onClick={deselectAllFiles} className="text-slate-400 hover:text-white text-[11px]">
+                      <button type="button" onClick={deselectAllFiles} className="text-studio-secondary hover:text-white text-[11px]">
                         {t('batchDeselectAll')}
                       </button>
                     </div>
@@ -686,7 +686,7 @@ export const BatchQueueModal: React.FC = () => {
                 </div>
 
                 {queueItems.length === 0 ? (
-                  <div className="border border-dashed border-obsidian-border rounded-xl p-8 text-center text-xs text-slate-500">
+                  <div className="border border-dashed border-obsidian-border rounded-xl p-8 text-center text-xs text-studio-muted">
                     {t('batchNoEpisodes')}
                   </div>
                 ) : (
@@ -756,8 +756,8 @@ export const BatchQueueModal: React.FC = () => {
                               title={t('subFetchBtn')}
                               className={`px-2.5 py-2 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 shrink-0 transition-colors ${
                                 isActiveFetch
-                                  ? 'bg-indigo-950/80 border-indigo-500/60 text-indigo-200'
-                                  : 'bg-obsidian-card hover:bg-obsidian-hover border-obsidian-border text-slate-300 hover:text-white'
+                                  ? 'bg-indigo-950/80 border-indigo-500/60 text-accent-indigo'
+                                  : 'bg-obsidian-card hover:bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-white'
                               }`}
                             >
                               <Subtitles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
@@ -777,8 +777,8 @@ export const BatchQueueModal: React.FC = () => {
                       <div className="flex items-center gap-2 min-w-0">
                         <Subtitles className="w-4 h-4 text-indigo-400 shrink-0" />
                         <div className="flex flex-col min-w-0">
-                          <span className="font-semibold text-slate-100">{t('subFetchModalTitle')}</span>
-                          <span className="text-[10px] text-slate-400 font-mono truncate ltr-isolated text-start">
+                          <span className="font-semibold text-studio-primary">{t('subFetchModalTitle')}</span>
+                          <span className="text-[10px] text-studio-secondary font-mono truncate ltr-isolated text-start">
                             {subFetchTarget.filename}
                           </span>
                         </div>
@@ -798,7 +798,7 @@ export const BatchQueueModal: React.FC = () => {
                           onClick={() => handleOpenSubFetch(subFetchTarget)}
                           disabled={isSearchingSubs}
                           aria-label="Retry search"
-                          className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-white disabled:opacity-40"
+                          className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white disabled:opacity-40"
                         >
                           <RotateCcw className={`w-3.5 h-3.5 ${isSearchingSubs ? 'animate-spin' : ''}`} />
                         </button>
@@ -810,7 +810,7 @@ export const BatchQueueModal: React.FC = () => {
                             setSubFetchError(null);
                           }}
                           aria-label="Close"
-                          className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-white"
+                          className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -818,12 +818,12 @@ export const BatchQueueModal: React.FC = () => {
                     </div>
 
                     {isSearchingSubs ? (
-                      <div className="flex items-center justify-center gap-2 py-4 text-slate-400">
+                      <div className="flex items-center justify-center gap-2 py-4 text-studio-secondary">
                         <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
                         <span>{t('subFetchSearching')}</span>
                       </div>
                     ) : subFetchError ? (
-                      <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-800/50 text-rose-200 flex items-center justify-between gap-2 text-[11px]">
+                      <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-800/50 text-status-danger flex items-center justify-between gap-2 text-[11px]">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                           <span className="truncate">{subFetchError}</span>
@@ -839,20 +839,20 @@ export const BatchQueueModal: React.FC = () => {
                     ) : subFetchResult ? (
                       <div className="flex flex-col gap-2">
                         {subFetchResult.api_key_configured === false && (
-                          <div className="p-2.5 rounded-lg bg-amber-950/50 border border-amber-700/50 text-amber-200 text-[11px] flex items-start gap-2">
+                          <div className="p-2.5 rounded-lg bg-amber-950/50 border border-amber-700/50 text-status-warning text-[11px] flex items-start gap-2">
                             <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
                             <span>{t('subFetchNoApiKeyHint')}</span>
                           </div>
                         )}
                         {subFetchResult.offline_fallback === true && (
-                          <div className="p-2.5 rounded-lg bg-amber-950/50 border border-amber-700/50 text-amber-200 text-[11px] flex items-start gap-2">
+                          <div className="p-2.5 rounded-lg bg-amber-950/50 border border-amber-700/50 text-status-warning text-[11px] flex items-start gap-2">
                             <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
                             <span>{t('subFetchOfflineHint')}</span>
                           </div>
                         )}
 
                         {subFetchResult.candidates.length === 0 ? (
-                          <div className="py-3 text-center text-[11px] text-slate-400">
+                          <div className="py-3 text-center text-[11px] text-studio-secondary">
                             {t('subFetchNoResults')}
                           </div>
                         ) : (
@@ -866,7 +866,7 @@ export const BatchQueueModal: React.FC = () => {
                                 >
                                   <div className="flex flex-col gap-0.5 min-w-0">
                                     <div className="flex items-center gap-2 min-w-0">
-                                      <span className="font-medium text-slate-100 truncate ltr-isolated text-start">
+                                      <span className="font-medium text-studio-primary truncate ltr-isolated text-start">
                                         {cand.title}
                                       </span>
                                       {cand.matched_by_hash && (
@@ -875,7 +875,7 @@ export const BatchQueueModal: React.FC = () => {
                                         </span>
                                       )}
                                     </div>
-                                    <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono ltr-isolated">
+                                    <div className="flex items-center gap-2 text-[10px] text-studio-secondary font-mono ltr-isolated">
                                       <span>{cand.language.toUpperCase()}</span>
                                       <span>•</span>
                                       <span>{cand.format.toUpperCase()}</span>
@@ -923,7 +923,7 @@ export const BatchQueueModal: React.FC = () => {
               <button
                 type="button"
                 onClick={retryFailedBatch}
-                className="px-3.5 py-2 rounded-lg bg-amber-950/60 hover:bg-amber-900/60 border border-amber-700/50 text-amber-200 text-xs font-semibold flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-lg bg-amber-950/60 hover:bg-amber-900/60 border border-amber-700/50 text-status-warning text-xs font-semibold flex items-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>{t('batchRetryRemainingCount', { count: skippedOrFailedEpisodes.length })}</span>
@@ -956,7 +956,7 @@ export const BatchQueueModal: React.FC = () => {
               <button
                 type="button"
                 onClick={handleConfirmCancel}
-                className="px-3.5 py-2 rounded-lg bg-rose-950/70 hover:bg-rose-900/70 border border-rose-700/50 text-rose-200 text-xs font-semibold"
+                className="px-3.5 py-2 rounded-lg bg-rose-950/70 hover:bg-rose-900/70 border border-rose-700/50 text-status-danger text-xs font-semibold"
               >
                 {t('batchCancelBtn')}
               </button>

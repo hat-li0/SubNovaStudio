@@ -148,7 +148,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
       onClick={() => { if (!isSaving) onClose(); }}
     >
       <div
-        className="bg-obsidian-card border border-obsidian-border rounded-xl w-full max-w-2xl max-h-[90vh] shadow-2xl overflow-hidden flex flex-col text-xs text-slate-200"
+        className="bg-obsidian-card border border-obsidian-border rounded-xl w-full max-w-2xl max-h-[90vh] shadow-2xl overflow-hidden flex flex-col text-xs text-studio-primary"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-obsidian-border bg-obsidian-hover/50">
@@ -159,7 +159,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+            className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated"
           >
             <X className="w-4 h-4" />
           </button>
@@ -167,7 +167,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
 
         <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-4 overflow-y-auto">
           {errorMsg && (
-            <div className="p-2.5 rounded bg-rose-950/60 border border-rose-700/50 text-rose-200 text-xs">
+            <div className="p-2.5 rounded bg-rose-950/60 border border-rose-700/50 text-status-danger text-xs">
               {errorMsg}
             </div>
           )}
@@ -175,30 +175,30 @@ export const CharacterEditorModal: React.FC<Props> = ({
           {/* Basic Info */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <label className="text-[11px] text-slate-400 mb-1 block">{t('charSourceNameLabel')}</label>
+              <label className="text-[11px] text-studio-secondary mb-1 block">{t('charSourceNameLabel')}</label>
               <input
                 type="text"
                 value={sourceName}
                 onChange={(e) => setSourceName(e.target.value)}
                 placeholder="Levi Ackerman"
-                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-slate-100 outline-none focus:border-brand-primary ltr-isolated"
+                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-studio-primary outline-none focus:border-brand-primary ltr-isolated"
               />
             </div>
             <div>
-              <label className="text-[11px] text-slate-400 mb-1 block">{t('charArabicNameLabel')}</label>
+              <label className="text-[11px] text-studio-secondary mb-1 block">{t('charArabicNameLabel')}</label>
               <input
                 type="text"
                 dir="rtl"
                 value={arabicName}
                 onChange={(e) => setArabicName(e.target.value)}
                 placeholder={t('charArabicNamePlaceholder')}
-                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-slate-100 outline-none focus:border-brand-primary font-arabic"
+                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-studio-primary outline-none focus:border-brand-primary font-arabic"
               />
             </div>
           </div>
 
           <div>
-            <label className="text-[11px] text-slate-400 mb-1 block">
+            <label className="text-[11px] text-studio-secondary mb-1 block">
               {t('charAliasesLabel')}
             </label>
             <input
@@ -206,19 +206,19 @@ export const CharacterEditorModal: React.FC<Props> = ({
               value={aliasesText}
               onChange={(e) => setAliasesText(e.target.value)}
               placeholder={t('charAliasesPlaceholder')}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-slate-200 outline-none focus:border-brand-primary"
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-studio-primary outline-none focus:border-brand-primary"
             />
           </div>
 
           {/* Gender, Role, Formality, Pin */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div>
-              <label className="text-[11px] text-slate-400 mb-1 block">{t('charGenderLabel')}</label>
+              <label className="text-[11px] text-studio-secondary mb-1 block">{t('charGenderLabel')}</label>
               <select
                 value={gender}
                 onChange={(e) => setGender(e.target.value as CharacterGender)}
                 className={`w-full bg-obsidian-hover border rounded-md px-2 py-1.5 text-xs outline-none ${
-                  gender === 'unknown' ? 'border-amber-500 text-amber-300' : 'border-obsidian-border text-slate-100'
+                  gender === 'unknown' ? 'border-amber-500 text-amber-300' : 'border-obsidian-border text-studio-primary'
                 }`}
               >
                 <option value="male">{t('charGenderMale')}</option>
@@ -228,11 +228,11 @@ export const CharacterEditorModal: React.FC<Props> = ({
               </select>
             </div>
             <div>
-              <label className="text-[11px] text-slate-400 mb-1 block">{t('charRoleLabel')}</label>
+              <label className="text-[11px] text-studio-secondary mb-1 block">{t('charRoleLabel')}</label>
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value as CharacterRole)}
-                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2 py-1.5 text-xs text-slate-100 outline-none"
+                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2 py-1.5 text-xs text-studio-primary outline-none"
               >
                 <option value="main">{t('charRoleMain')}</option>
                 <option value="supporting">{t('charRoleSupporting')}</option>
@@ -241,11 +241,11 @@ export const CharacterEditorModal: React.FC<Props> = ({
               </select>
             </div>
             <div>
-              <label className="text-[11px] text-slate-400 mb-1 block">{t('charFormalityLabel')}</label>
+              <label className="text-[11px] text-studio-secondary mb-1 block">{t('charFormalityLabel')}</label>
               <select
                 value={formality}
                 onChange={(e) => setFormality(e.target.value as SpeechFormality)}
-                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2 py-1.5 text-xs text-slate-100 outline-none"
+                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2 py-1.5 text-xs text-studio-primary outline-none"
               >
                 <option value="casual">{t('charFormCasual')}</option>
                 <option value="formal">{t('charFormFormal')}</option>
@@ -266,13 +266,13 @@ export const CharacterEditorModal: React.FC<Props> = ({
                   onChange={(e) => setIsPinned(e.target.checked)}
                   className="accent-brand-primary"
                 />
-                <span className="text-[11px] text-slate-200">{t('charPinEveryBatch')}</span>
+                <span className="text-[11px] text-studio-primary">{t('charPinEveryBatch')}</span>
               </label>
             </div>
           </div>
 
           {gender === 'unknown' && (
-            <div className="flex items-center gap-2 p-2 rounded bg-amber-950/40 border border-amber-700/50 text-amber-200 text-[11px]">
+            <div className="flex items-center gap-2 p-2 rounded bg-amber-950/40 border border-amber-700/50 text-status-warning text-[11px]">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{t('charUnknownGenderHint')}</span>
             </div>
@@ -280,7 +280,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
 
           {/* Speech Style Presets & Details */}
           <div className="bg-obsidian-canvas border border-obsidian-border rounded-lg p-3 flex flex-col gap-2.5">
-            <span className="text-[11px] font-semibold text-slate-200">{t('charQuickTemplates')}</span>
+            <span className="text-[11px] font-semibold text-studio-primary">{t('charQuickTemplates')}</span>
             <div className="flex flex-wrap gap-1.5">
               {SPEECH_PRESET_CHIPS.map((chip) => (
                 <button
@@ -290,24 +290,24 @@ export const CharacterEditorModal: React.FC<Props> = ({
                     setFormality(chip.formality);
                     setSpeechStyle(t(chip.styleKey));
                   }}
-                  className="px-2 py-1 rounded-md bg-obsidian-hover hover:bg-brand-primary/20 border border-obsidian-border hover:border-brand-primary/50 text-[10px] text-slate-300 hover:text-brand-primary transition-colors"
+                  className="px-2 py-1 rounded-md bg-obsidian-hover hover:bg-brand-primary/20 border border-obsidian-border hover:border-brand-primary/50 text-[10px] text-studio-secondary hover:text-brand-primary transition-colors"
                 >
                   {t(chip.labelKey)}
                 </button>
               ))}
             </div>
             <div>
-              <label className="text-[11px] text-slate-400 mb-1 block">{t('charSpeechStyleLabel')}</label>
+              <label className="text-[11px] text-studio-secondary mb-1 block">{t('charSpeechStyleLabel')}</label>
               <textarea
                 rows={2}
                 value={speechStyle}
                 onChange={(e) => setSpeechStyle(e.target.value)}
                 placeholder={t('charSpeechStylePlaceholder')}
-                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-slate-200 outline-none focus:border-brand-primary"
+                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-studio-primary outline-none focus:border-brand-primary"
               />
             </div>
             <div>
-              <label className="text-[11px] text-slate-400 mb-1 block">
+              <label className="text-[11px] text-studio-secondary mb-1 block">
                 {t('charAddressRulesLabel')}
               </label>
               <textarea
@@ -315,7 +315,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
                 value={addressRules}
                 onChange={(e) => setAddressRules(e.target.value)}
                 placeholder={t('charAddressRulesPlaceholder')}
-                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-slate-200 outline-none focus:border-brand-primary"
+                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-studio-primary outline-none focus:border-brand-primary"
               />
             </div>
           </div>
@@ -323,11 +323,11 @@ export const CharacterEditorModal: React.FC<Props> = ({
           {/* Relationships Builder */}
           <div className="bg-obsidian-canvas border border-obsidian-border rounded-lg p-3 flex flex-col gap-2">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-200">{t('charRelationsTitle')}</span>
+              <span className="text-[11px] font-semibold text-studio-primary">{t('charRelationsTitle')}</span>
               <button
                 type="button"
                 onClick={() => setRelationships([...relationships, { target_name: '', relation: '', address_style: '' }])}
-                className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-[10px] text-brand-primary flex items-center gap-1"
+                className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-[10px] text-brand-primary flex items-center gap-1"
               >
                 <Plus className="w-3 h-3" />
                 <span>{t('charAddRelationBtn')}</span>
@@ -345,7 +345,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
                     setRelationships(next);
                   }}
                   placeholder={t('charRelTargetPlaceholder')}
-                  className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-slate-200 outline-none"
+                  className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-studio-primary outline-none"
                 />
                 <input
                   type="text"
@@ -356,7 +356,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
                     setRelationships(next);
                   }}
                   placeholder={t('charRelTypePlaceholder')}
-                  className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-slate-200 outline-none"
+                  className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-studio-primary outline-none"
                 />
                 <input
                   type="text"
@@ -367,12 +367,12 @@ export const CharacterEditorModal: React.FC<Props> = ({
                     setRelationships(next);
                   }}
                   placeholder={t('charRelTonePlaceholder')}
-                  className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-slate-200 outline-none"
+                  className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-studio-primary outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setRelationships(relationships.filter((_, i) => i !== idx))}
-                  className="p-1 text-slate-500 hover:text-rose-400"
+                  className="p-1 text-studio-muted hover:text-rose-400"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -388,11 +388,11 @@ export const CharacterEditorModal: React.FC<Props> = ({
           {/* Catchphrases */}
           <div className="bg-obsidian-canvas border border-obsidian-border rounded-lg p-3 flex flex-col gap-2">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-200">{t('charCatchphrasesTitle')}</span>
+              <span className="text-[11px] font-semibold text-studio-primary">{t('charCatchphrasesTitle')}</span>
               <button
                 type="button"
                 onClick={() => setCatchphrases([...catchphrases, { source: '', target: '', notes: '' }])}
-                className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-[10px] text-emerald-400 flex items-center gap-1"
+                className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-[10px] text-emerald-400 flex items-center gap-1"
               >
                 <Plus className="w-3 h-3" />
                 <span>{t('charAddCatchphraseBtn')}</span>
@@ -409,7 +409,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
                     setCatchphrases(next);
                   }}
                   placeholder={t('charCatchSourcePlaceholder')}
-                  className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-slate-200 outline-none ltr-isolated"
+                  className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-studio-primary outline-none ltr-isolated"
                 />
                 <input
                   type="text"
@@ -421,12 +421,12 @@ export const CharacterEditorModal: React.FC<Props> = ({
                     setCatchphrases(next);
                   }}
                   placeholder={t('charCatchArabicPlaceholder')}
-                  className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-slate-200 outline-none font-arabic"
+                  className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-studio-primary outline-none font-arabic"
                 />
                 <button
                   type="button"
                   onClick={() => setCatchphrases(catchphrases.filter((_, i) => i !== idx))}
-                  className="p-1 text-slate-500 hover:text-rose-400"
+                  className="p-1 text-studio-muted hover:text-rose-400"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -442,7 +442,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors ${
                 isLocked
                   ? 'bg-amber-950/40 border-amber-600/50 text-amber-300'
-                  : 'bg-obsidian-hover border-obsidian-border text-slate-400'
+                  : 'bg-obsidian-hover border-obsidian-border text-studio-secondary'
               }`}
             >
               {isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
@@ -453,7 +453,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-1.5 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-300 text-xs"
+                className="px-4 py-1.5 rounded-md bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-secondary text-xs"
               >
                 {t('charCancelBtn')}
               </button>

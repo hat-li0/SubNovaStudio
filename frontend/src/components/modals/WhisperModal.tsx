@@ -210,7 +210,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
       aria-modal="true"
       aria-labelledby="whisper-modal-title"
     >
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl overflow-hidden text-slate-200">
+      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl overflow-hidden text-studio-primary">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-obsidian-border bg-obsidian-canvas/70 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -221,13 +221,13 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
               <h2 id="whisper-modal-title" className="text-sm font-semibold text-white truncate">
                 {t('whisperTitle')}
               </h2>
-              <p className="text-xs text-slate-400 truncate">{t('whisperSubtitle')}</p>
+              <p className="text-xs text-studio-secondary truncate">{t('whisperSubtitle')}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-obsidian-hover transition-colors"
+            className="p-1.5 rounded-md text-studio-secondary hover:text-white hover:bg-obsidian-hover transition-colors"
             aria-label="Close"
           >
             <X className="w-4 h-4" />
@@ -240,7 +240,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
           <div className="rounded-lg border border-obsidian-border bg-obsidian-canvas/60 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-400">{t('whisperBinaryStatus')}:</span>
+                <span className="text-studio-secondary">{t('whisperBinaryStatus')}:</span>
                 {loadingStatus && !status ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
                 ) : status?.binary_installed ? (
@@ -258,7 +258,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
 
               <div className="flex items-center gap-2">
                 {status && (
-                  <span className="inline-flex items-center gap-1.5 text-xs text-slate-300 tabular-nums">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-studio-secondary tabular-nums">
                     {status.gpu_supported ? (
                       <>
                         <Zap className="w-3.5 h-3.5 text-emerald-400" />
@@ -269,7 +269,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
                       </>
                     ) : (
                       <>
-                        <Cpu className="w-3.5 h-3.5 text-slate-400" />
+                        <Cpu className="w-3.5 h-3.5 text-studio-secondary" />
                         <span>{t('whisperAccelCpu')}</span>
                       </>
                     )}
@@ -315,7 +315,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
                   </span>
                   <span dir="ltr">{downloadPercent}%</span>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                <div className="h-1.5 w-full rounded-full bg-studio-elevated overflow-hidden">
                   <div
                     className="h-full bg-indigo-500 transition-[width] duration-150"
                     style={{ width: `${downloadPercent}%` }}
@@ -327,7 +327,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
 
           {/* Models Catalog */}
           <div className="space-y-2">
-            <h3 className="text-xs font-semibold text-slate-300">{t('whisperModelsTitle')}</h3>
+            <h3 className="text-xs font-semibold text-studio-secondary">{t('whisperModelsTitle')}</h3>
             <div className="divide-y divide-obsidian-border rounded-lg border border-obsidian-border bg-obsidian-canvas/40 overflow-hidden">
               {(status?.models || []).map((model) => {
                 const isSelected = selectedModelId === model.id;
@@ -350,10 +350,10 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
                           className="accent-indigo-500"
                         />
                         <div className="min-w-0">
-                          <div className="text-xs font-medium text-slate-100 truncate">
+                          <div className="text-xs font-medium text-studio-primary truncate">
                             {model.display_name}
                           </div>
-                          <div className="text-[11px] text-slate-400 tabular-nums">
+                          <div className="text-[11px] text-studio-secondary tabular-nums">
                             {t('whisperModelSize')}: {model.size_mb} MB · {t('whisperModelMinVram')}: {model.min_vram_gb} GB
                           </div>
                         </div>
@@ -384,7 +384,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
                             type="button"
                             disabled={Boolean(activeDownloadTarget) || isTranscribing}
                             onClick={() => handleDownload('model', model.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-obsidian-hover hover:bg-slate-700 disabled:opacity-40 border border-obsidian-border text-xs text-slate-200 transition-colors"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-obsidian-hover hover:bg-studio-hover disabled:opacity-40 border border-obsidian-border text-xs text-studio-primary transition-colors"
                           >
                             <Download className="w-3 h-3" />
                             {t('whisperModelDownload')}
@@ -407,7 +407,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
                           </span>
                           <span dir="ltr">{downloadPercent}%</span>
                         </div>
-                        <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                        <div className="h-1.5 w-full rounded-full bg-studio-elevated overflow-hidden">
                           <div
                             className="h-full bg-indigo-500 transition-[width] duration-150"
                             style={{ width: `${downloadPercent}%` }}
@@ -423,13 +423,13 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
 
           {/* Transcription Options */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            <label className="flex flex-col gap-1 text-xs text-slate-300">
-              <span className="text-slate-400">{t('whisperLanguageLabel')}</span>
+            <label className="flex flex-col gap-1 text-xs text-studio-secondary">
+              <span className="text-studio-secondary">{t('whisperLanguageLabel')}</span>
               <select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value)}
                 disabled={isTranscribing}
-                className="bg-obsidian-canvas border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-indigo-500"
+                className="bg-obsidian-canvas border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs text-studio-primary outline-none focus:border-indigo-500"
               >
                 <option value="auto">{t('whisperLangAuto')}</option>
                 <option value="ar">{t('whisperLangAr')}</option>
@@ -438,7 +438,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
               </select>
             </label>
 
-            <label className="flex items-center gap-2 text-xs text-slate-300 self-end pb-1.5 cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-studio-secondary self-end pb-1.5 cursor-pointer">
               <input
                 type="checkbox"
                 checked={replaceExisting}
@@ -452,7 +452,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
 
           {/* Wave 3: Word-Level Timestamps & Vocal Isolation Pre-Pass */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-obsidian-border bg-obsidian-canvas/45 p-3">
-            <label className="flex items-start gap-2 text-xs text-slate-200 cursor-pointer">
+            <label className="flex items-start gap-2 text-xs text-studio-primary cursor-pointer">
               <input
                 type="checkbox"
                 checked={wordTimestamps}
@@ -462,13 +462,13 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
               />
               <div className="flex flex-col gap-0.5">
                 <span className="font-medium">{t('whisperWordTimestamps')}</span>
-                <span className="text-[11px] text-slate-400 leading-snug">
+                <span className="text-[11px] text-studio-secondary leading-snug">
                   {t('whisperWordTimestampsHint')}
                 </span>
               </div>
             </label>
 
-            <label className="flex items-start gap-2 text-xs text-slate-200 cursor-pointer">
+            <label className="flex items-start gap-2 text-xs text-studio-primary cursor-pointer">
               <input
                 type="checkbox"
                 checked={vocalIsolation}
@@ -478,7 +478,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
               />
               <div className="flex flex-col gap-0.5">
                 <span className="font-medium">{t('whisperVocalIsolation')}</span>
-                <span className="text-[11px] text-slate-400 leading-snug">
+                <span className="text-[11px] text-studio-secondary leading-snug">
                   {t('whisperVocalIsolationHint')}
                 </span>
               </div>
@@ -488,14 +488,14 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
           {/* Active Transcription Progress */}
           {isTranscribing && (
             <div className="rounded-lg border border-indigo-500/40 bg-indigo-950/25 p-3 space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-indigo-200 tabular-nums">
+              <div className="flex items-center justify-between text-xs text-accent-indigo tabular-nums">
                 <span className="inline-flex items-center gap-1.5">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   {t('whisperTranscribing')}
                 </span>
                 <span>{transcribePercent}%</span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-studio-elevated overflow-hidden">
                 <div
                   className="h-full bg-indigo-500 transition-[width] duration-150"
                   style={{ width: `${transcribePercent}%` }}
@@ -506,28 +506,28 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
 
           {/* Warnings / Results / Errors */}
           {!currentProject?.media_path && (
-            <div className="rounded-lg border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-amber-200 flex items-center gap-2">
+            <div className="rounded-lg border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-status-warning flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{t('whisperNoMediaWarning')}</span>
             </div>
           )}
 
           {lastResult?.gpu_fallback_to_cpu && (
-            <div className="rounded-lg border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-amber-200 flex items-center gap-2">
+            <div className="rounded-lg border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-status-warning flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{t('whisperGpuFallbackNotice')}</span>
             </div>
           )}
 
           {lastResult && (
-            <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/25 px-3 py-2 text-xs text-emerald-200 flex items-center gap-2">
+            <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/25 px-3 py-2 text-xs text-status-success flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{t('whisperCompletedSummary', { count: lastResult.cue_count })}</span>
             </div>
           )}
 
           {errorMessage && (
-            <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
+            <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-status-danger flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span className="break-words">{errorMessage}</span>
             </div>

@@ -373,11 +373,11 @@ export const ProjectsHub: React.FC<Props> = ({
       <div className="bg-obsidian-card border border-obsidian-border rounded-xl w-full max-w-2xl shadow-lg overflow-hidden flex flex-col max-h-[85vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-obsidian-border bg-obsidian-hover/50">
-          <div className="flex items-center gap-2.5 text-slate-100 font-semibold text-base">
+          <div className="flex items-center gap-2.5 text-studio-primary font-semibold text-base">
             <FolderOpen className="w-5 h-5 text-indigo-400" />
             <span>{t('projectsHubTitle')}</span>
           </div>
-          <button onClick={onClose} className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800">
+          <button onClick={onClose} className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -387,7 +387,7 @@ export const ProjectsHub: React.FC<Props> = ({
           <div className="mx-6 mt-4 p-3 rounded-lg bg-rose-950/70 border border-rose-800/60 text-rose-300 text-xs flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span className="flex-1">{errorMessage}</span>
-            <button onClick={() => setErrorMessage(null)} className="text-rose-400 hover:text-rose-200">
+            <button onClick={() => setErrorMessage(null)} className="text-rose-400 hover:text-status-danger">
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -418,21 +418,21 @@ export const ProjectsHub: React.FC<Props> = ({
                 <Upload className="w-6 h-6" />
               </div>
             )}
-            <p className="font-semibold text-slate-200 text-sm">
+            <p className="font-semibold text-studio-primary text-sm">
               {locale === 'ar'
                 ? 'اسحب وأفلت ملف فيديو أو ترجمة هنا'
                 : 'Drag & Drop Video or Subtitle File Here'}
             </p>
-            <p className="text-xs text-slate-500 max-w-sm">
+            <p className="text-xs text-studio-muted max-w-sm">
               {locale === 'ar' ? (
                 <>
-                  يدعم <span className="font-mono text-slate-400 ltr-isolated">.mkv, .mp4, .webm</span> و{' '}
-                  <span className="font-mono text-slate-400 ltr-isolated">.srt, .ass, .vtt</span>
+                  يدعم <span className="font-mono text-studio-secondary ltr-isolated">.mkv, .mp4, .webm</span> و{' '}
+                  <span className="font-mono text-studio-secondary ltr-isolated">.srt, .ass, .vtt</span>
                 </>
               ) : (
                 <>
-                  Supports <span className="font-mono text-slate-400">.mkv, .mp4, .webm</span> and{' '}
-                  <span className="font-mono text-slate-400">.srt, .ass, .vtt</span>
+                  Supports <span className="font-mono text-studio-secondary">.mkv, .mp4, .webm</span> and{' '}
+                  <span className="font-mono text-studio-secondary">.srt, .ass, .vtt</span>
                 </>
               )}
             </p>
@@ -443,7 +443,7 @@ export const ProjectsHub: React.FC<Props> = ({
                   e.stopPropagation();
                   handleNativeBrowseFile();
                 }}
-                className="px-3 py-1.5 rounded-lg bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-indigo-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                className="px-3 py-1.5 rounded-lg bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-indigo-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span>{t('hubBrowseFile')}</span>
@@ -470,7 +470,7 @@ export const ProjectsHub: React.FC<Props> = ({
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
               placeholder={locale === 'ar' ? 'اسم المشروع الجديد...' : 'New project name...'}
-              className="flex-1 bg-obsidian-hover border border-obsidian-border rounded-md px-3 py-2 text-slate-200 text-xs outline-none focus:border-indigo-500"
+              className="flex-1 bg-obsidian-hover border border-obsidian-border rounded-md px-3 py-2 text-studio-primary text-xs outline-none focus:border-indigo-500"
             />
             <button
               onClick={handleCreateNew}
@@ -481,7 +481,7 @@ export const ProjectsHub: React.FC<Props> = ({
             </button>
             <button
               onClick={handleLoadDemo}
-              className="px-3 py-2 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-indigo-300 font-medium text-xs flex items-center gap-1.5 transition-colors"
+              className="px-3 py-2 rounded-md bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-indigo-300 font-medium text-xs flex items-center gap-1.5 transition-colors"
               title={locale === 'ar' ? 'تحميل مشروع تجريبي جاهز' : 'Load preloaded sample project'}
             >
               <Sparkles className="w-3.5 h-3.5 text-indigo-400" />

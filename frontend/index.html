@@ -7,6 +7,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SubNova Studio - Subtitle Studio</title>
     <link rel="preload" href="/fonts/Cairo.ttf" as="font" type="font/ttf" crossorigin />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('subnova_theme_v1');
+          var valid = t === 'default' || t === 'light' || t === 'dark' || t === 'oled' ? t : 'default';
+          var el = document.documentElement;
+          el.dataset.theme = valid;
+          if (valid === 'light') {
+            el.classList.remove('dark');
+          } else {
+            el.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="bg-studio-canvas text-studio-primary font-sans antialiased overflow-hidden">
     <div id="root"></div>

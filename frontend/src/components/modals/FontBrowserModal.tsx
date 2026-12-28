@@ -110,13 +110,13 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-obsidian-border bg-obsidian-hover/50">
-          <div className="flex items-center gap-2.5 text-slate-100">
+          <div className="flex items-center gap-2.5 text-studio-primary">
             <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-300">
               <Type className="w-4 h-4" />
             </div>
             <div>
               <h2 className="text-sm font-bold leading-tight">{t('fontBrowserTitle')}</h2>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-studio-secondary">
                 {t('fontBrowserSubtitle')}
               </p>
             </div>
@@ -124,7 +124,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated transition-colors"
             title={t('fontBrowserClose')}
           >
             <X className="w-4 h-4" />
@@ -138,7 +138,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-obsidian-border/80 bg-obsidian-hover/40 text-[11px]">
               <div className="flex items-center gap-2">
                 <Film className="w-3.5 h-3.5 text-amber-400" />
-                <span className="font-semibold text-slate-200">
+                <span className="font-semibold text-studio-primary">
                   {isSelectedSourceDefault
                     ? t('fontBrowserSourceDefault')
                     : `${selectedOption?.nameAr || selectedFont}`}
@@ -171,7 +171,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
                       className={`px-2 py-0.5 rounded text-[10px] transition-colors ${
                         scene === opt.id
                           ? 'bg-indigo-600 text-white font-semibold'
-                          : 'text-slate-400 hover:text-slate-200'
+                          : 'text-studio-secondary hover:text-studio-primary'
                       }`}
                     >
                       {opt.label}
@@ -179,7 +179,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
                   ))}
                 </div>
 
-                <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                <div className="flex items-center gap-1.5 text-[10px] text-studio-secondary">
                   <span>{t('fontBrowserSize')}</span>
                   <input
                     type="range"
@@ -191,7 +191,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
                     className="w-20 accent-indigo-500 cursor-pointer"
                     aria-label={t('fontBrowserSizeAria')}
                   />
-                  <span className="font-mono text-slate-200 w-7 text-center ltr-isolated">{previewSize}</span>
+                  <span className="font-mono text-studio-primary w-7 text-center ltr-isolated">{previewSize}</span>
                 </div>
               </div>
             </div>
@@ -221,15 +221,15 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
             </div>
 
             <div className="px-3.5 py-2 border-t border-obsidian-border/80 bg-obsidian-card/70 flex flex-col sm:flex-row sm:items-center gap-2">
-              <span className="text-[11px] text-slate-400 shrink-0">{t('fontBrowserPreviewLabel')}</span>
+              <span className="text-[11px] text-studio-secondary shrink-0">{t('fontBrowserPreviewLabel')}</span>
               <textarea
                 rows={1}
                 value={sampleText}
                 onChange={(e) => setSampleText(e.target.value)}
                 placeholder={t('fontBrowserPreviewPlaceholder')}
-                className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1 text-xs text-slate-100 outline-none focus:border-indigo-500 resize-none"
+                className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1 text-xs text-studio-primary outline-none focus:border-indigo-500 resize-none"
               />
-              <span className="text-[10px] text-slate-500 shrink-0">
+              <span className="text-[10px] text-studio-muted shrink-0">
                 {isSelectedSourceDefault
                   ? sourceHeaderFonts.length > 0
                     ? t('fontBrowserDetectedFont', { fonts: sourceHeaderFonts.join(', ') })
@@ -247,13 +247,13 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
             className={`w-full text-right p-3.5 rounded-xl border transition-all flex items-center justify-between gap-3 ${
               isSelectedSourceDefault
                 ? 'bg-indigo-950/50 border-indigo-500 ring-1 ring-indigo-500/40'
-                : 'bg-obsidian-canvas border-obsidian-border hover:border-slate-600'
+                : 'bg-obsidian-canvas border-obsidian-border hover:border-studio-border-strong'
             }`}
           >
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-                <span className="text-xs font-bold text-slate-100">
+                <span className="text-xs font-bold text-studio-primary">
                   {t('fontBrowserUseSourceDefault')}
                 </span>
                 {isSourceDefaultFont(currentFont) && (
@@ -262,7 +262,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-studio-secondary">
                 {t('fontBrowserKeepOriginalDesc')}
               </p>
               {sourceHeaderFonts.length > 0 && (
@@ -275,7 +275,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
               className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 ${
                 isSelectedSourceDefault
                   ? 'bg-indigo-600 border-indigo-400 text-white'
-                  : 'border-slate-600 text-transparent'
+                  : 'border-studio-border-strong text-transparent'
               }`}
             >
               <Check className="w-3.5 h-3.5" />
@@ -285,13 +285,13 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
           {/* Search & Category Filters */}
           <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
             <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-studio-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t('fontBrowserSearchPlaceholder')}
-                className="w-full bg-obsidian-canvas border border-obsidian-border rounded-lg pr-8 pl-3 py-1.5 text-xs text-slate-100 outline-none focus:border-indigo-500"
+                className="w-full bg-obsidian-canvas border border-obsidian-border rounded-lg pr-8 pl-3 py-1.5 text-xs text-studio-primary outline-none focus:border-indigo-500"
               />
             </div>
 
@@ -304,7 +304,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
                   className={`px-2.5 py-1 rounded-lg text-[11px] border transition-colors ${
                     category === cat.id
                       ? 'bg-indigo-600 border-indigo-500 text-white font-semibold'
-                      : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:text-slate-200 hover:border-slate-600'
+                      : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:text-studio-primary hover:border-studio-border-strong'
                   }`}
                 >
                   {cat.labelAr}
@@ -328,12 +328,12 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
                   className={`text-right rounded-xl border overflow-hidden transition-all flex flex-col ${
                     isSelected
                       ? 'bg-indigo-950/35 border-indigo-500 ring-1 ring-indigo-500/40'
-                      : 'bg-obsidian-canvas border-obsidian-border hover:border-slate-600'
+                      : 'bg-obsidian-canvas border-obsidian-border hover:border-studio-border-strong'
                   }`}
                 >
                   <div className="px-3.5 py-2.5 border-b border-obsidian-border/60 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-xs font-bold text-slate-100 truncate">{font.nameAr}</span>
+                      <span className="text-xs font-bold text-studio-primary truncate">{font.nameAr}</span>
                       {font.recommended && (
                         <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-semibold shrink-0">
                           {t('fontBrowserBestDefault')}
@@ -345,7 +345,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
                         </span>
                       )}
                     </div>
-                    <span className="text-[10px] text-slate-500 shrink-0">{font.tagAr}</span>
+                    <span className="text-[10px] text-studio-muted shrink-0">{font.tagAr}</span>
                   </div>
 
                   <div className="px-3.5 py-3 bg-black/55 flex items-center justify-center min-h-[64px]">
@@ -366,7 +366,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
                     </span>
                   </div>
 
-                  <div className="px-3.5 py-2 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <div className="px-3.5 py-2 flex items-center justify-between gap-2 text-[10px] text-studio-secondary">
                     <span className="truncate">{font.descriptionAr}</span>
                     {isSelected && (
                       <span className="text-indigo-300 font-semibold shrink-0 flex items-center gap-1">
@@ -381,7 +381,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
           </div>
 
           {filteredFonts.length === 0 && (
-            <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-obsidian-border rounded-xl">
+            <div className="py-8 text-center text-xs text-studio-muted border border-dashed border-obsidian-border rounded-xl">
               {t('fontBrowserNoMatches')}
             </div>
           )}
@@ -392,7 +392,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
           <button
             type="button"
             onClick={() => setSelectedFont(DEFAULT_ARABIC_FONT)}
-            className="px-3 py-1.5 rounded-lg bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-slate-300 text-xs flex items-center gap-1.5 transition-colors"
+            className="px-3 py-1.5 rounded-lg bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-studio-secondary text-xs flex items-center gap-1.5 transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>{t('fontBrowserRestoreDefault')}</span>
@@ -402,7 +402,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-1.5 rounded-lg bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-slate-300 text-xs transition-colors"
+              className="px-4 py-1.5 rounded-lg bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-studio-secondary text-xs transition-colors"
             >
               {t('fontBrowserCancel')}
             </button>

@@ -110,9 +110,9 @@ export const GlossaryManager: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-obsidian-card p-4 text-xs text-slate-300 gap-3.5 overflow-y-auto select-none">
+    <div className="flex flex-col h-full bg-obsidian-card p-4 text-xs text-studio-secondary gap-3.5 overflow-y-auto select-none">
       <div className="flex items-center justify-between border-b border-obsidian-border pb-2">
-        <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+        <div className="flex items-center gap-1.5 font-semibold text-studio-primary">
           <BookOpen className="w-4 h-4 text-brand-primary" />
           <span>{t('glossaryLocalTitle')}</span>
         </div>
@@ -127,14 +127,14 @@ export const GlossaryManager: React.FC = () => {
             {isRecognizing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3 text-indigo-400" />}
             <span>{t('glossaryAutoRecognizeBtn')}</span>
           </button>
-          <span className="text-[10px] text-slate-500 font-mono ltr-isolated">{glossary.length}</span>
+          <span className="text-[10px] text-studio-muted font-mono ltr-isolated">{glossary.length}</span>
         </div>
       </div>
 
       {/* Linked Permanent Work Banner */}
       <div className="bg-obsidian-canvas border border-brand-primary/30 rounded-lg p-2.5 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-studio-primary">
             <BookMarked className="w-3.5 h-3.5 text-brand-primary shrink-0" />
             <span className="truncate">
               {linkedWork
@@ -145,7 +145,7 @@ export const GlossaryManager: React.FC = () => {
             </span>
           </div>
           {linkedWork && (
-            <p className="text-[10px] text-slate-400 mt-0.5">
+            <p className="text-[10px] text-studio-secondary mt-0.5">
               {t('glossaryLinkedAutoApply', {
                 chars: linkedWork.characters.length,
                 terms: linkedWork.terms.length,
@@ -163,47 +163,47 @@ export const GlossaryManager: React.FC = () => {
       </div>
 
       {recognizeStatus && (
-        <div className="bg-indigo-950/40 border border-indigo-700/50 rounded p-2 text-[11px] text-indigo-200 flex items-center justify-between">
+        <div className="bg-indigo-950/40 border border-indigo-700/50 rounded p-2 text-[11px] text-accent-indigo flex items-center justify-between">
           <span>{recognizeStatus}</span>
-          <button type="button" onClick={() => setRecognizeStatus(null)} className="text-slate-400 hover:text-slate-200 ms-2">×</button>
+          <button type="button" onClick={() => setRecognizeStatus(null)} className="text-studio-secondary hover:text-studio-primary ms-2">×</button>
         </div>
       )}
 
       {/* Add / Edit Form */}
       <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2">
-        <span className="font-semibold text-slate-300 text-[11px]">
+        <span className="font-semibold text-studio-secondary text-[11px]">
           {editingOriginalTerm ? t('glossaryEditRule', { term: editingOriginalTerm }) : t('glossaryAddRule')}
         </span>
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">{t('glossarySourceTermLabel')}</label>
+            <label className="text-[10px] text-studio-muted mb-0.5 block">{t('glossarySourceTermLabel')}</label>
             <input
               type="text"
               value={term}
               onChange={(e) => setTerm(e.target.value)}
               placeholder="Captain, John"
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 outline-none text-xs ltr-isolated"
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-studio-primary outline-none text-xs ltr-isolated"
             />
           </div>
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">{t('glossaryTargetTermLabel')}</label>
+            <label className="text-[10px] text-studio-muted mb-0.5 block">{t('glossaryTargetTermLabel')}</label>
             <input
               type="text"
               dir="rtl"
               value={target}
               onChange={(e) => setTarget(e.target.value)}
               placeholder={t('glossaryTargetPlaceholder')}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 outline-none text-xs font-arabic"
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-studio-primary outline-none text-xs font-arabic"
             />
           </div>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">{t('glossaryCategoryLabel')}</label>
+            <label className="text-[10px] text-studio-muted mb-0.5 block">{t('glossaryCategoryLabel')}</label>
             <select
               value={gender}
               onChange={(e) => setGender(e.target.value)}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 outline-none text-xs"
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-studio-primary outline-none text-xs"
             >
               <option value="term">{t('glossaryCatTerm')}</option>
               <option value="female">{t('glossaryCatFemale')}</option>
@@ -212,17 +212,17 @@ export const GlossaryManager: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="text-[10px] text-slate-500 mb-0.5 block">{t('glossaryNotesLabel')}</label>
+            <label className="text-[10px] text-studio-muted mb-0.5 block">{t('glossaryNotesLabel')}</label>
             <input
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder={t('glossaryNotesPlaceholder')}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-slate-200 outline-none text-xs"
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-studio-primary outline-none text-xs"
             />
           </div>
         </div>
-        <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none mt-0.5">
+        <label className="flex items-center gap-2 text-[11px] text-studio-secondary cursor-pointer select-none mt-0.5">
           <input
             type="checkbox"
             checked={keepOriginal}
@@ -236,7 +236,7 @@ export const GlossaryManager: React.FC = () => {
             <button
               type="button"
               onClick={resetForm}
-              className="px-2.5 py-1 rounded bg-obsidian-hover text-slate-300 text-xs"
+              className="px-2.5 py-1 rounded bg-obsidian-hover text-studio-secondary text-xs"
             >
               {t('glossaryCancel')}
             </button>
@@ -256,13 +256,13 @@ export const GlossaryManager: React.FC = () => {
       {/* Search Local Glossary */}
       {glossary.length > 0 && (
         <div className="flex items-center gap-1.5 bg-obsidian-canvas border border-obsidian-border rounded px-2.5 py-1">
-          <Search className="w-3.5 h-3.5 text-slate-500" />
+          <Search className="w-3.5 h-3.5 text-studio-muted" />
           <input
             type="search"
             value={searchQ}
             onChange={(e) => setSearchQ(e.target.value)}
             placeholder={t('glossaryFilterPlaceholder')}
-            className="w-full bg-transparent text-xs text-slate-200 outline-none"
+            className="w-full bg-transparent text-xs text-studio-primary outline-none"
           />
         </div>
       )}
@@ -275,11 +275,11 @@ export const GlossaryManager: React.FC = () => {
           filteredGlossary.map((entry) => (
             <div
               key={entry.term}
-              className="flex items-center justify-between p-2 rounded bg-obsidian-canvas border border-obsidian-border hover:border-slate-700 transition-colors"
+              className="flex items-center justify-between p-2 rounded bg-obsidian-canvas border border-obsidian-border hover:border-studio-border transition-colors"
             >
               <div className="flex flex-col gap-0.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-semibold text-slate-200 ltr-isolated">{entry.term}</span>
+                  <span className="font-semibold text-studio-primary ltr-isolated">{entry.term}</span>
                   <span className="text-slate-600">➔</span>
                   <span className="font-arabic font-medium text-emerald-400" dir="rtl">
                     {entry.target}
@@ -305,13 +305,13 @@ export const GlossaryManager: React.FC = () => {
                     </span>
                   )}
                 </div>
-                {entry.notes && <span className="text-[10px] text-slate-500 italic">{entry.notes}</span>}
+                {entry.notes && <span className="text-[10px] text-studio-muted italic">{entry.notes}</span>}
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => handleEdit(entry)}
-                  className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-brand-primary transition-colors"
+                  className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-brand-primary transition-colors"
                   title={t('glossaryEditTitle')}
                 >
                   <Edit3 className="w-3.5 h-3.5" />
@@ -319,7 +319,7 @@ export const GlossaryManager: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleRemove(entry.term)}
-                  className="p-1 rounded hover:bg-rose-950/60 text-slate-500 hover:text-rose-400 transition-colors"
+                  className="p-1 rounded hover:bg-rose-950/60 text-studio-muted hover:text-rose-400 transition-colors"
                   title={t('glossaryDeleteTitle')}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -333,7 +333,7 @@ export const GlossaryManager: React.FC = () => {
       <button
         type="button"
         onClick={saveCurrentProject}
-        className="w-full py-2 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium flex items-center justify-center gap-1.5 transition-colors mt-auto"
+        className="w-full py-2 rounded bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-primary font-medium flex items-center justify-center gap-1.5 transition-colors mt-auto"
       >
         <Save className="w-3.5 h-3.5" />
         <span>{t('glossarySaveProjectBtn')}</span>

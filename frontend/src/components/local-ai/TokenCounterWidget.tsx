@@ -160,14 +160,14 @@ export const TokenCounterWidget: React.FC = () => {
           className="absolute bottom-full left-1/2 mb-2 w-72 -translate-x-1/2 rounded-panel border border-studio-border bg-studio-elevated p-3.5 text-xs text-studio-primary"
         >
           <div className="mb-2.5 flex items-center justify-between border-b border-obsidian-border pb-2">
-            <span className="font-bold text-slate-100">
+            <span className="font-bold text-studio-primary">
               {isAr ? 'تفاصيل التوكن للجلسة' : 'Session token details'}
             </span>
             <span
               className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
                 telemetry.is_actual_usage
                   ? 'bg-signal-emerald/15 text-signal-emerald'
-                  : 'bg-obsidian-hover text-slate-300'
+                  : 'bg-obsidian-hover text-studio-secondary'
               }`}
             >
               {telemetry.is_actual_usage
@@ -182,25 +182,25 @@ export const TokenCounterWidget: React.FC = () => {
 
           <dl className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-400">
+              <dt className="text-studio-secondary">
                 {`${t('tokenCounterPromptLabel')} (${isAr ? 'الجلسة' : 'session'})`}
               </dt>
-              <dd className="ltr-isolated tabular-nums font-semibold text-slate-100">
+              <dd className="ltr-isolated tabular-nums font-semibold text-studio-primary">
                 {formatInt(telemetry.session_prompt_tokens)}
               </dd>
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-400">
+              <dt className="text-studio-secondary">
                 {`${t('tokenCounterPromptLabel')} (${isAr ? 'الأخير' : 'last'})`}
               </dt>
-              <dd className="ltr-isolated tabular-nums font-semibold text-slate-100">
+              <dd className="ltr-isolated tabular-nums font-semibold text-studio-primary">
                 {formatInt(telemetry.last_prompt_tokens)}
               </dd>
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-400">{t('tokenCounterActiveModel')}</dt>
+              <dt className="text-studio-secondary">{t('tokenCounterActiveModel')}</dt>
               <dd
                 className="ltr-isolated max-w-[10.5rem] truncate font-semibold text-signal-cyan"
                 title={telemetry.active_model ?? undefined}
@@ -214,7 +214,7 @@ export const TokenCounterWidget: React.FC = () => {
             </div>
           </dl>
 
-          <p className={`mt-2.5 border-t border-obsidian-border pt-2 text-[11px] leading-relaxed text-slate-400 ${isAr ? 'arabic-text' : ''}`}>
+          <p className={`mt-2.5 border-t border-obsidian-border pt-2 text-[11px] leading-relaxed text-studio-secondary ${isAr ? 'arabic-text' : ''}`}>
             {telemetry.is_actual_usage
               ? t('tokenCounterActualHint')
               : t('tokenCounterUnavailableHint')}
@@ -229,7 +229,7 @@ export const TokenCounterWidget: React.FC = () => {
           onClick={handleToggleCollapse}
           aria-expanded={false}
           aria-label={t('tokenCounterExpand')}
-          className="inline-flex h-8 items-center gap-2 rounded-full border border-obsidian-border bg-obsidian-card px-3 text-xs font-semibold text-slate-200 shadow-lg transition-colors duration-150 ease-out hover:border-obsidian-subtle hover:bg-obsidian-hover hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+          className="inline-flex h-8 items-center gap-2 rounded-full border border-obsidian-border bg-obsidian-card px-3 text-xs font-semibold text-studio-primary shadow-lg transition-colors duration-150 ease-out hover:border-obsidian-subtle hover:bg-obsidian-hover hover:text-studio-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
         >
           <span
             aria-hidden="true"
@@ -240,11 +240,11 @@ export const TokenCounterWidget: React.FC = () => {
             }`}
           />
           <span>{t('tokenCounterPill')}</span>
-          <ChevronUp className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+          <ChevronUp className="h-3.5 w-3.5 text-studio-secondary" aria-hidden="true" />
         </button>
       ) : (
         /* Expanded Persistent Counter Pill */
-        <div className="inline-flex items-center gap-2 rounded-full border border-obsidian-border bg-obsidian-card px-3 py-1.5 text-xs text-slate-100 shadow-xl">
+        <div className="inline-flex items-center gap-2 rounded-full border border-obsidian-border bg-obsidian-card px-3 py-1.5 text-xs text-studio-primary shadow-xl">
           {/* Status Indicator Dot */}
           <span
             aria-hidden="true"
@@ -266,7 +266,7 @@ export const TokenCounterWidget: React.FC = () => {
 
           {/* Label + Session Completion Tokens */}
           <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="font-semibold text-slate-300">
+            <span className="font-semibold text-studio-secondary">
               {t('tokenCounterLabel')}
             </span>
             <span className="ltr-isolated tabular-nums text-sm font-bold text-slate-50">
@@ -282,12 +282,12 @@ export const TokenCounterWidget: React.FC = () => {
           <span className="h-3.5 w-px bg-obsidian-border" aria-hidden="true" />
 
           {/* Real Speed */}
-          <div className="flex items-center gap-1 whitespace-nowrap text-slate-300">
+          <div className="flex items-center gap-1 whitespace-nowrap text-studio-secondary">
             <Activity
               className="h-3.5 w-3.5 shrink-0 text-signal-cyan"
               aria-hidden="true"
             />
-            <span className="ltr-isolated tabular-nums font-semibold text-slate-200">
+            <span className="ltr-isolated tabular-nums font-semibold text-studio-primary">
               {speedText}
             </span>
           </div>
@@ -304,7 +304,7 @@ export const TokenCounterWidget: React.FC = () => {
             className={`inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
               isDetailsOpen
                 ? 'bg-obsidian-hover text-brand-primary'
-                : 'text-slate-400 hover:bg-obsidian-hover hover:text-slate-100'
+                : 'text-studio-secondary hover:bg-obsidian-hover hover:text-studio-primary'
             }`}
           >
             <Info className="h-3.5 w-3.5" aria-hidden="true" />
@@ -315,7 +315,7 @@ export const TokenCounterWidget: React.FC = () => {
             type="button"
             onClick={() => void handleReset()}
             disabled={isResetting}
-            className="inline-flex h-6 items-center gap-1 rounded-full border border-obsidian-border bg-obsidian-canvas px-2 text-[11px] font-semibold text-slate-300 transition-colors duration-150 ease-out hover:border-obsidian-subtle hover:bg-obsidian-hover hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+            className="inline-flex h-6 items-center gap-1 rounded-full border border-obsidian-border bg-obsidian-canvas px-2 text-[11px] font-semibold text-studio-secondary transition-colors duration-150 ease-out hover:border-obsidian-subtle hover:bg-obsidian-hover hover:text-studio-primary disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
           >
             <RotateCcw className="h-3 w-3" aria-hidden="true" />
             <span>{t('tokenCounterReset')}</span>
@@ -328,7 +328,7 @@ export const TokenCounterWidget: React.FC = () => {
             aria-expanded={true}
             aria-label={t('tokenCounterCollapse')}
             title={t('tokenCounterCollapse')}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-400 transition-colors duration-150 ease-out hover:bg-obsidian-hover hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-studio-secondary transition-colors duration-150 ease-out hover:bg-obsidian-hover hover:text-studio-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
           >
             <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
           </button>

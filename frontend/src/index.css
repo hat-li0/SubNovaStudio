@@ -10,7 +10,9 @@
   font-display: swap;
 }
 
-:root {
+:root,
+[data-theme="default"] {
+  color-scheme: dark;
   /* Surfaces — Deep Obsidian Navy Hierarchy */
   --bg-canvas: #0B1120;
   --bg-canvas-rgb: 11 17 32;
@@ -43,12 +45,154 @@
   --accent-indigo: #6366F1;
   --accent-indigo-rgb: 99 102 241;
   --accent-indigo-soft: rgba(99, 102, 241, 0.14);
+  --accent-ink: #06131C;
   --status-success: #10B981;
   --status-success-rgb: 16 185 129;
   --status-warning: #F59E0B;
   --status-warning-rgb: 245 158 11;
   --status-danger: #F43F5E;
   --status-danger-rgb: 244 63 94;
+
+  --scrollbar-thumb: rgba(148, 163, 184, 0.22);
+  --scrollbar-thumb-hover: rgba(148, 163, 184, 0.36);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  /* Surfaces — Crisp Studio Light */
+  --bg-canvas: #F8FAFC;
+  --bg-canvas-rgb: 248 250 252;
+  --bg-surface: #FFFFFF;
+  --bg-surface-rgb: 255 255 255;
+  --bg-elevated: #EEF2F7;
+  --bg-elevated-rgb: 238 242 247;
+  --bg-hover: #E2E8F0;
+  --bg-hover-rgb: 226 232 240;
+
+  /* Borders — Crisp Slate */
+  --border-subtle: rgba(203, 213, 225, 0.72);
+  --border-default: rgba(148, 163, 184, 0.55);
+  --border-strong: rgba(100, 116, 139, 0.60);
+
+  /* Text — High Contrast Ink */
+  --text-primary: #0F172A;
+  --text-primary-rgb: 15 23 42;
+  --text-secondary: #475569;
+  --text-secondary-rgb: 71 85 105;
+  --text-muted: #64748B;
+  --text-muted-rgb: 100 116 139;
+
+  /* Brand & Semantic Accents — WCAG AA Cyan + Indigo */
+  --accent-primary: #0891B2;
+  --accent-primary-rgb: 8 145 178;
+  --accent-hover: #0E7490;
+  --accent-hover-rgb: 14 116 144;
+  --accent-soft: rgba(8, 145, 178, 0.12);
+  --accent-indigo: #4F46E5;
+  --accent-indigo-rgb: 79 70 229;
+  --accent-indigo-soft: rgba(79, 70, 229, 0.12);
+  --accent-ink: #FFFFFF;
+  --status-success: #059669;
+  --status-success-rgb: 5 150 105;
+  --status-warning: #D97706;
+  --status-warning-rgb: 217 119 6;
+  --status-danger: #E11D48;
+  --status-danger-rgb: 225 29 72;
+
+  --scrollbar-thumb: rgba(100, 116, 139, 0.30);
+  --scrollbar-thumb-hover: rgba(71, 85, 105, 0.48);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  /* Surfaces — Neutral Studio Charcoal */
+  --bg-canvas: #111215;
+  --bg-canvas-rgb: 17 18 21;
+  --bg-surface: #181A1F;
+  --bg-surface-rgb: 24 26 31;
+  --bg-elevated: #20232A;
+  --bg-elevated-rgb: 32 35 42;
+  --bg-hover: #2A2E37;
+  --bg-hover-rgb: 42 46 55;
+
+  /* Borders — Neutral Graphite */
+  --border-subtle: rgba(44, 48, 58, 0.72);
+  --border-default: rgba(58, 63, 75, 0.78);
+  --border-strong: rgba(82, 88, 102, 0.85);
+
+  /* Text */
+  --text-primary: #F3F4F6;
+  --text-primary-rgb: 243 244 246;
+  --text-secondary: #9CA3AF;
+  --text-secondary-rgb: 156 163 175;
+  --text-muted: #6B7280;
+  --text-muted-rgb: 107 114 128;
+
+  /* Brand & Semantic Accents — Electric Cyan + Soft Indigo */
+  --accent-primary: #38BDF8;
+  --accent-primary-rgb: 56 189 248;
+  --accent-hover: #06B6D4;
+  --accent-hover-rgb: 6 182 212;
+  --accent-soft: rgba(6, 182, 212, 0.14);
+  --accent-indigo: #6366F1;
+  --accent-indigo-rgb: 99 102 241;
+  --accent-indigo-soft: rgba(99, 102, 241, 0.14);
+  --accent-ink: #06131C;
+  --status-success: #10B981;
+  --status-success-rgb: 16 185 129;
+  --status-warning: #F59E0B;
+  --status-warning-rgb: 245 158 11;
+  --status-danger: #F43F5E;
+  --status-danger-rgb: 244 63 94;
+
+  --scrollbar-thumb: rgba(156, 163, 175, 0.22);
+  --scrollbar-thumb-hover: rgba(156, 163, 175, 0.36);
+}
+
+[data-theme="oled"] {
+  color-scheme: dark;
+  /* Surfaces — Pitch-Black OLED */
+  --bg-canvas: #000000;
+  --bg-canvas-rgb: 0 0 0;
+  --bg-surface: #070709;
+  --bg-surface-rgb: 7 7 9;
+  --bg-elevated: #0D0E12;
+  --bg-elevated-rgb: 13 14 18;
+  --bg-hover: #161820;
+  --bg-hover-rgb: 22 24 32;
+
+  /* Borders — Crisp Hairlines for OLED Separation */
+  --border-subtle: rgba(31, 36, 48, 0.72);
+  --border-default: rgba(31, 36, 48, 0.95);
+  --border-strong: rgba(56, 65, 82, 0.95);
+
+  /* Text */
+  --text-primary: #F8FAFC;
+  --text-primary-rgb: 248 250 252;
+  --text-secondary: #94A3B8;
+  --text-secondary-rgb: 148 163 184;
+  --text-muted: #64748B;
+  --text-muted-rgb: 100 116 139;
+
+  /* Brand & Semantic Accents — Electric Cyan + Soft Indigo */
+  --accent-primary: #38BDF8;
+  --accent-primary-rgb: 56 189 248;
+  --accent-hover: #06B6D4;
+  --accent-hover-rgb: 6 182 212;
+  --accent-soft: rgba(6, 182, 212, 0.16);
+  --accent-indigo: #6366F1;
+  --accent-indigo-rgb: 99 102 241;
+  --accent-indigo-soft: rgba(99, 102, 241, 0.16);
+  --accent-ink: #06131C;
+  --status-success: #10B981;
+  --status-success-rgb: 16 185 129;
+  --status-warning: #F59E0B;
+  --status-warning-rgb: 245 158 11;
+  --status-danger: #F43F5E;
+  --status-danger-rgb: 244 63 94;
+
+  --scrollbar-thumb: rgba(148, 163, 184, 0.22);
+  --scrollbar-thumb-hover: rgba(148, 163, 184, 0.36);
 }
 
 @layer base {
@@ -85,12 +229,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.20);
+  background: var(--scrollbar-thumb);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.34);
+  background: var(--scrollbar-thumb-hover);
 }
 
 /* Arabic RTL typography & BiDi isolation */

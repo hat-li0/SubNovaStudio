@@ -74,7 +74,7 @@ export const SaveLocationBar: React.FC<Props> = ({
         </p>
       )}
       <div className="flex items-center justify-between text-[11px] pt-1 border-t border-obsidian-border/60">
-        <span className="text-slate-400">{t('saveLocFileOutputName')}</span>
+        <span className="text-studio-secondary">{t('saveLocFileOutputName')}</span>
         <span
           dir="ltr"
           className="ltr-isolated font-mono text-indigo-400 font-semibold truncate max-w-[280px]"

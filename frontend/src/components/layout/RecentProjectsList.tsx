@@ -23,7 +23,7 @@ export const RecentProjectsList: React.FC<Props> = ({
 
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-xs font-semibold text-slate-400">
+      <span className="text-xs font-semibold text-studio-secondary">
         {t('recentProjectsCount', { count: projects.length })}
       </span>
 
@@ -34,7 +34,7 @@ export const RecentProjectsList: React.FC<Props> = ({
           ))}
         </div>
       ) : projects.length === 0 ? (
-        <div className="text-center py-8 text-slate-500 text-xs">{t('recentProjectsEmpty')}</div>
+        <div className="text-center py-8 text-studio-muted text-xs">{t('recentProjectsEmpty')}</div>
       ) : (
         <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
           {projects.map((proj) => {
@@ -46,14 +46,14 @@ export const RecentProjectsList: React.FC<Props> = ({
                 className={`flex items-center justify-between p-3 rounded-lg border cursor-pointer transition-all ${
                   isCurrent
                     ? 'bg-brand-primary/10 border-brand-primary/60 text-white'
-                    : 'bg-obsidian-canvas border-obsidian-border text-slate-300 hover:border-obsidian-subtle'
+                    : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:border-obsidian-subtle'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <FileText className="w-4 h-4 text-brand-primary shrink-0" />
                   <div className="flex flex-col min-w-0">
-                    <span className="font-semibold text-xs text-slate-200 truncate">{proj.name}</span>
-                    <span className="text-[10px] text-slate-500 font-mono ltr-isolated">
+                    <span className="font-semibold text-xs text-studio-primary truncate">{proj.name}</span>
+                    <span className="text-[10px] text-studio-muted font-mono ltr-isolated">
                       {proj.cue_count || 0} cues • {proj.translated_count || 0} translated • {proj.target_lang || 'Arabic'}
                     </span>
                   </div>
@@ -71,7 +71,7 @@ export const RecentProjectsList: React.FC<Props> = ({
                     });
                   }}
                   aria-label={`Delete ${proj.name}`}
-                  className="p-1.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors"
+                  className="p-1.5 rounded text-studio-muted hover:text-rose-400 hover:bg-rose-950/40 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>

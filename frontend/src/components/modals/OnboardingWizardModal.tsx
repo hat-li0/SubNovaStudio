@@ -543,23 +543,23 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
       aria-modal="true"
       aria-labelledby="onboarding-wizard-title"
     >
-      <div className="w-[95vw] max-w-3xl max-h-[90vh] flex flex-col bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl overflow-hidden text-slate-100">
+      <div className="w-[95vw] max-w-3xl max-h-[90vh] flex flex-col bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl overflow-hidden text-studio-primary">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-obsidian-border shrink-0">
           <div className="min-w-0">
             <h2
               id="onboarding-wizard-title"
-              className="text-base font-semibold text-slate-100 tracking-tight"
+              className="text-base font-semibold text-studio-primary tracking-tight"
             >
               {t('onboardingTitle')}
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">{t('onboardingSubtitle')}</p>
+            <p className="text-xs text-studio-secondary mt-0.5">{t('onboardingSubtitle')}</p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={toggleLocale}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-obsidian-border bg-obsidian-canvas hover:bg-obsidian-hover text-xs text-slate-300 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-obsidian-border bg-obsidian-canvas hover:bg-obsidian-hover text-xs text-studio-secondary transition-colors"
             >
               <Globe className="w-3.5 h-3.5 text-brand-primary" />
               <span>{t('switchLang')}</span>
@@ -569,7 +569,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
               onClick={handleSkip}
               disabled={isSettingUpEmbedded}
               aria-label={t('closeBtn')}
-              className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-obsidian-hover transition-colors disabled:opacity-50"
+              className="p-1.5 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-obsidian-hover transition-colors disabled:opacity-50"
             >
               <X className="w-4 h-4" />
             </button>
@@ -589,10 +589,10 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 onClick={() => setStep(idx as 0 | 1 | 2)}
                 className={`py-2.5 px-3 flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
                   active
-                    ? 'border-brand-primary text-slate-100 font-semibold'
+                    ? 'border-brand-primary text-studio-primary font-semibold'
                     : done
                     ? 'border-emerald-500/70 text-emerald-300'
-                    : 'border-transparent text-slate-500 hover:text-slate-300'
+                    : 'border-transparent text-studio-muted hover:text-studio-secondary'
                 }`}
               >
                 <span className="tabular-nums text-[11px]">{idx + 1}.</span>
@@ -607,7 +607,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
           {step === 0 && (
             <div className="space-y-4">
               {loadingProbe ? (
-                <div className="py-10 flex flex-col items-center justify-center gap-2 text-slate-400">
+                <div className="py-10 flex flex-col items-center justify-center gap-2 text-studio-secondary">
                   <Loader2 className="w-5 h-5 animate-spin text-brand-primary" />
                   <span>{t('onbInspectingHardware')}</span>
                 </div>
@@ -615,11 +615,11 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="p-3.5 rounded-lg bg-obsidian-canvas border border-obsidian-border space-y-1">
-                      <div className="flex items-center gap-1.5 text-slate-400">
+                      <div className="flex items-center gap-1.5 text-studio-secondary">
                         <HardDrive className="w-3.5 h-3.5 text-brand-primary shrink-0" />
                         <span>{t('onboardingRamLabel')}</span>
                       </div>
-                      <div className="text-sm font-semibold text-slate-100 ltr-isolated tabular-nums">
+                      <div className="text-sm font-semibold text-studio-primary ltr-isolated tabular-nums">
                         {localHw
                           ? formatGb(localHw.total_ram_mb)
                           : hardware
@@ -627,7 +627,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                             : '--'}
                       </div>
                       {(localHw || hardware) && (
-                        <div className="text-[11px] text-slate-400 tabular-nums">
+                        <div className="text-[11px] text-studio-secondary tabular-nums">
                           {t('onbAvailableRam', {
                             size: formatGb(
                               localHw?.available_ram_mb ?? hardware?.available_ram_mb ?? 0
@@ -638,14 +638,14 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     </div>
 
                     <div className="p-3.5 rounded-lg bg-obsidian-canvas border border-obsidian-border space-y-1 min-w-0">
-                      <div className="flex items-center gap-1.5 text-slate-400">
+                      <div className="flex items-center gap-1.5 text-studio-secondary">
                         <Cpu className="w-3.5 h-3.5 text-brand-primary shrink-0" />
                         <span>{t('onboardingGpuLabel')}</span>
                       </div>
                       {primaryGpuName ? (
                         <div className="space-y-0.5">
                           <div
-                            className="text-slate-100 font-medium truncate ltr-isolated"
+                            className="text-studio-primary font-medium truncate ltr-isolated"
                             title={primaryGpuName}
                           >
                             {primaryGpuName}
@@ -657,7 +657,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           )}
                         </div>
                       ) : (
-                        <div className="text-slate-400">{t('onboardingNoGpu')}</div>
+                        <div className="text-studio-secondary">{t('onboardingNoGpu')}</div>
                       )}
                     </div>
                   </div>
@@ -668,7 +668,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       className="p-4 rounded-lg bg-obsidian-canvas border border-brand-primary/35 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="flex items-center gap-1.5 text-slate-100 font-semibold">
+                        <span className="flex items-center gap-1.5 text-studio-primary font-semibold">
                           <Sparkles className="w-4 h-4 text-brand-primary shrink-0" />
                           <span>
                             {isAr
@@ -680,18 +680,18 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           {recQualityLabel}
                         </span>
                       </div>
-                      <p className={`text-slate-300 leading-relaxed ${arTextClass}`}>
+                      <p className={`text-studio-secondary leading-relaxed ${arTextClass}`}>
                         {recVerdict}
                       </p>
                       {recommendedModel && (
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-slate-300">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-studio-secondary">
                           <span>
                             {isAr ? 'النموذج المرشح:' : 'Recommended model:'}{' '}
-                            <span className="ltr-isolated font-semibold text-slate-100">
+                            <span className="ltr-isolated font-semibold text-studio-primary">
                               {recommendedModel.display_name}
                             </span>
                           </span>
-                          <span className="ltr-isolated tabular-nums text-slate-400">
+                          <span className="ltr-isolated tabular-nums text-studio-secondary">
                             {formatBytesGb(recommendedModel.size_bytes)}
                           </span>
                         </div>
@@ -703,7 +703,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   {!localRec && hardware && (
                     <div className="p-3.5 rounded-lg bg-indigo-950/35 border border-indigo-500/40 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-slate-300 font-medium">
+                        <span className="text-studio-secondary font-medium">
                           {t('onboardingRecommendedLabel')}
                         </span>
                         <span className="text-indigo-300 font-semibold">
@@ -712,7 +712,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                             : t('onboardingModeCloud')}
                         </span>
                       </div>
-                      <p className="text-slate-300 leading-relaxed">
+                      <p className="text-studio-secondary leading-relaxed">
                         {locale === 'ar'
                           ? hardware.recommendation_reason_ar
                           : hardware.recommendation_reason_en}
@@ -722,11 +722,11 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
                   {/* Non-blocking FFmpeg/FFprobe Notice */}
                   {missingFfmpeg && (
-                    <div className="p-3 rounded-lg bg-amber-950/35 border border-amber-500/35 flex items-start gap-2.5 text-amber-200">
+                    <div className="p-3 rounded-lg bg-amber-950/35 border border-amber-500/35 flex items-start gap-2.5 text-status-warning">
                       <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                       <div className="space-y-1 min-w-0">
                         <div className="font-semibold">{t('onboardingFfmpegNoticeTitle')}</div>
-                        <p className="text-[11px] text-amber-200/90 leading-relaxed break-words">
+                        <p className="text-[11px] text-status-warning/90 leading-relaxed break-words">
                           {ffmpegHint}
                         </p>
                       </div>
@@ -768,7 +768,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-primary/15 text-brand-primary">
                           <Zap className="h-4 w-4" aria-hidden="true" />
                         </div>
-                        <h3 className={`text-sm font-bold text-slate-100 ${arTextClass}`}>
+                        <h3 className={`text-sm font-bold text-studio-primary ${arTextClass}`}>
                           {isAr
                             ? 'المحرك المدمج (موصى به — جاهز بضغطة زر)'
                             : 'Embedded Engine (Recommended — 1-Click Setup)'}
@@ -776,7 +776,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       </div>
                     </div>
 
-                    <p className={`text-xs text-slate-300 leading-relaxed ${arTextClass}`}>
+                    <p className={`text-xs text-studio-secondary leading-relaxed ${arTextClass}`}>
                       {isAr
                         ? 'يعمل مباشرة داخل التطبيق دون الحاجة لتثبيت برامج خارجية أو مفاتيح API.'
                         : 'Runs directly inside the app with no external software or API keys required.'}
@@ -785,10 +785,10 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     {/* Hardware & Recommended Model Details */}
                     <div className="space-y-1.5 rounded-lg border border-obsidian-border bg-obsidian-card/80 p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-400">
+                        <span className="text-studio-secondary">
                           {isAr ? 'البطاقة الرسومية:' : 'GPU:'}
                         </span>
-                        <span className="ltr-isolated truncate font-medium text-slate-200 max-w-[190px]">
+                        <span className="ltr-isolated truncate font-medium text-studio-primary max-w-[190px]">
                           {primaryGpuName
                             ? primaryGpuVramMb > 0
                               ? `${primaryGpuName} (${formatGb(primaryGpuVramMb)})`
@@ -802,10 +802,10 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       {recommendedModel ? (
                         <>
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-400">
+                            <span className="text-studio-secondary">
                               {isAr ? 'النموذج المختار:' : 'Selected model:'}
                             </span>
-                            <span className="ltr-isolated font-semibold text-slate-100 truncate">
+                            <span className="ltr-isolated font-semibold text-studio-primary truncate">
                               {recommendedModel.display_name}
                             </span>
                           </div>
@@ -818,7 +818,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                                 className={`inline-flex items-center gap-1 text-[11px] font-medium ${
                                   speedInfo.isMeasured
                                     ? 'text-signal-emerald'
-                                    : 'text-slate-300'
+                                    : 'text-studio-secondary'
                                 }`}
                               >
                                 <Gauge className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -827,7 +827,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                                   {speedInfo.range}
                                 </span>
                                 {!speedInfo.isMeasured && (
-                                  <span className="text-slate-400">
+                                  <span className="text-studio-secondary">
                                     ({t('localAiSpeedEstimated')})
                                   </span>
                                 )}
@@ -836,7 +836,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           </div>
                         </>
                       ) : (
-                        <div className={`text-slate-400 ${arTextClass}`}>
+                        <div className={`text-studio-secondary ${arTextClass}`}>
                           {isTauriRuntime()
                             ? isAr
                               ? 'سيتم اختيار النموذج الأنسب من الإعدادات.'
@@ -849,7 +849,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     </div>
 
                     {isTier0Cloud && (
-                      <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5 text-[11px] text-amber-200">
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5 text-[11px] text-status-warning">
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-400" />
                         <span className={arTextClass}>
                           {isAr
@@ -895,7 +895,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
                       {embeddedProgress && isSettingUpEmbedded && (
                         <div className="space-y-1 rounded-lg border border-obsidian-border bg-obsidian-card p-2.5">
-                          <div className="flex items-center justify-between text-[11px] text-slate-300">
+                          <div className="flex items-center justify-between text-[11px] text-studio-secondary">
                             <span className="truncate">{progressLabel}</span>
                             <span className="ltr-isolated tabular-nums font-semibold text-brand-primary">
                               {Math.round(embeddedProgress.percent)}%
@@ -913,7 +913,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       {embeddedError && (
                         <div
                           role="alert"
-                          className={`rounded-lg border border-signal-rose/40 bg-signal-rose/10 p-2 text-[11px] text-rose-200 ${arTextClass}`}
+                          className={`rounded-lg border border-signal-rose/40 bg-signal-rose/10 p-2 text-[11px] text-status-danger ${arTextClass}`}
                         >
                           {embeddedError}
                         </div>
@@ -944,25 +944,25 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-signal-cyan/15 text-signal-cyan">
                         <Server className="h-4 w-4" aria-hidden="true" />
                       </div>
-                      <h3 className={`text-sm font-bold text-slate-100 ${arTextClass}`}>
+                      <h3 className={`text-sm font-bold text-studio-primary ${arTextClass}`}>
                         {isAr
                           ? 'مزوّد خارجي أو كلاود (LM Studio / Ollama / Gemini)'
                           : 'External or Cloud Provider (LM Studio / Ollama / Gemini)'}
                       </h3>
                     </div>
 
-                    <p className={`text-xs text-slate-300 leading-relaxed ${arTextClass}`}>
+                    <p className={`text-xs text-studio-secondary leading-relaxed ${arTextClass}`}>
                       {isAr
                         ? 'مسار مباشر للمستخدمين المتقدمين أو الأجهزة ذات الذاكرة المحدودة للربط مع خادم محلي جاهز أو واجهات السحابة.'
                         : 'Direct path for advanced users or memory-constrained PCs to connect to an external local server or cloud APIs.'}
                     </p>
 
-                    <div className="space-y-1.5 rounded-lg border border-obsidian-border bg-obsidian-card/80 p-3 text-[11px] text-slate-300">
+                    <div className="space-y-1.5 rounded-lg border border-obsidian-border bg-obsidian-card/80 p-3 text-[11px] text-studio-secondary">
                       <div className="flex items-center justify-between">
                         <span className="ltr-isolated">Ollama</span>
                         <span
                           className={
-                            hardware?.ollama_reachable ? 'text-signal-emerald font-semibold' : 'text-slate-500'
+                            hardware?.ollama_reachable ? 'text-signal-emerald font-semibold' : 'text-studio-muted'
                           }
                         >
                           {hardware?.ollama_reachable
@@ -974,7 +974,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         <span className="ltr-isolated">LM Studio</span>
                         <span
                           className={
-                            hardware?.lmstudio_reachable ? 'text-signal-emerald font-semibold' : 'text-slate-500'
+                            hardware?.lmstudio_reachable ? 'text-signal-emerald font-semibold' : 'text-studio-muted'
                           }
                         >
                           {hardware?.lmstudio_reachable
@@ -1018,7 +1018,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       className={`py-2 px-3 rounded-md font-medium transition-colors ${
                         selectedMode === 'local_gpu'
                           ? 'bg-indigo-600 text-white'
-                          : 'text-slate-400 hover:text-slate-200'
+                          : 'text-studio-secondary hover:text-studio-primary'
                       }`}
                     >
                       {t('onboardingModeLocal')}
@@ -1031,7 +1031,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       className={`py-2 px-3 rounded-md font-medium transition-colors ${
                         selectedMode === 'cloud_byok'
                           ? 'bg-indigo-600 text-white'
-                          : 'text-slate-400 hover:text-slate-200'
+                          : 'text-studio-secondary hover:text-studio-primary'
                       }`}
                     >
                       {t('onboardingModeCloud')}
@@ -1041,13 +1041,13 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {/* Provider Selector */}
                     <div className="space-y-1.5">
-                      <label className="block text-slate-300 font-medium">
+                      <label className="block text-studio-secondary font-medium">
                         {t('onbSelectProvider')}
                       </label>
                       <select
                         value={selectedProvider}
                         onChange={(e) => handleProviderChange(e.target.value as ProviderId)}
-                        className="w-full px-3 py-2 rounded-md bg-obsidian-card border border-obsidian-border text-slate-100 outline-none focus:border-brand-primary"
+                        className="w-full px-3 py-2 rounded-md bg-obsidian-card border border-obsidian-border text-studio-primary outline-none focus:border-brand-primary"
                       >
                         {(selectedMode === 'local_gpu' ? LOCAL_PROVIDERS : CLOUD_PROVIDERS).map(
                           (p) => (
@@ -1062,7 +1062,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     {/* Endpoint or API Key */}
                     {isLocalProvider ? (
                       <div className="space-y-1.5">
-                        <label className="flex items-center gap-1.5 text-slate-300 font-medium">
+                        <label className="flex items-center gap-1.5 text-studio-secondary font-medium">
                           <Server className="w-3.5 h-3.5 text-brand-primary" />
                           <span>{t('onbLocalEndpoint')}</span>
                         </label>
@@ -1082,7 +1082,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                             'http://127.0.0.1:11434'
                           }
                           aria-invalid={Boolean(endpointError)}
-                          className={`w-full px-3 py-2 rounded-md bg-obsidian-card border text-slate-100 outline-none font-mono ${
+                          className={`w-full px-3 py-2 rounded-md bg-obsidian-card border text-studio-primary outline-none font-mono ${
                             endpointError
                               ? 'border-rose-500 focus:border-rose-400'
                               : 'border-obsidian-border focus:border-brand-primary'
@@ -1096,7 +1096,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       </div>
                     ) : (
                       <div className="space-y-1.5">
-                        <label className="flex items-center gap-1.5 text-slate-300 font-medium">
+                        <label className="flex items-center gap-1.5 text-studio-secondary font-medium">
                           <Key className="w-3.5 h-3.5 text-brand-primary" />
                           <span>{t('onbApiKeyLabel')}</span>
                         </label>
@@ -1106,7 +1106,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           value={apiKeyInput}
                           onChange={(e) => setApiKeyInput(e.target.value)}
                           placeholder="sk-... / AIza..."
-                          className="w-full px-3 py-2 rounded-md bg-obsidian-card border border-obsidian-border text-slate-100 outline-none focus:border-brand-primary font-mono"
+                          className="w-full px-3 py-2 rounded-md bg-obsidian-card border border-obsidian-border text-studio-primary outline-none focus:border-brand-primary font-mono"
                         />
                       </div>
                     )}
@@ -1118,7 +1118,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       type="button"
                       onClick={handleTestConnection}
                       disabled={isTesting}
-                      className="w-full py-2 px-3 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-100 font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                      className="w-full py-2 px-3 rounded-md bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-primary font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                     >
                       {isTesting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                       <span>{isTesting ? t('onboardingTesting') : t('onboardingTestConn')}</span>
@@ -1128,8 +1128,8 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       <div
                         className={`p-3 rounded-lg border flex items-start gap-2.5 ${
                           testResult.connected
-                            ? 'bg-emerald-950/50 border-emerald-700/50 text-emerald-200'
-                            : 'bg-rose-950/50 border-rose-700/50 text-rose-200'
+                            ? 'bg-emerald-950/50 border-emerald-700/50 text-status-success'
+                            : 'bg-rose-950/50 border-rose-700/50 text-status-danger'
                         }`}
                       >
                         {testResult.connected ? (
@@ -1165,17 +1165,17 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   <Sparkles className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-100">
+                  <h3 className="text-sm font-semibold text-studio-primary">
                     {t('onboardingReadyTitle')}
                   </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">{t('onboardingReadyDesc')}</p>
+                  <p className="text-xs text-studio-secondary mt-0.5">{t('onboardingReadyDesc')}</p>
                 </div>
               </div>
 
               <div className="p-3.5 rounded-lg bg-obsidian-canvas border border-obsidian-border space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400">{t('onboardingRecommendedLabel')}</span>
-                  <span className="text-slate-100 font-medium">
+                  <span className="text-studio-secondary">{t('onboardingRecommendedLabel')}</span>
+                  <span className="text-studio-primary font-medium">
                     {setupChoice === 'embedded'
                       ? isAr
                         ? 'المحرك المدمج (SubNova Embedded)'
@@ -1186,14 +1186,14 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400">{t('onboardingStepProvider')}</span>
+                  <span className="text-studio-secondary">{t('onboardingStepProvider')}</span>
                   <span className="text-brand-primary font-mono font-semibold uppercase ltr-isolated">
                     {setupChoice === 'embedded' ? 'EMBEDDED' : selectedProvider}
                   </span>
                 </div>
                 {setupChoice === 'embedded' && recommendedModel && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-400">
+                    <span className="text-studio-secondary">
                       {isAr ? 'النموذج النشط' : 'Active model'}
                     </span>
                     <span className="text-emerald-300 font-semibold ltr-isolated">
@@ -1222,7 +1222,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
             type="button"
             disabled={isSettingUpEmbedded}
             onClick={handleSkip}
-            className="px-3 py-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800 text-xs transition-colors disabled:opacity-50"
+            className="px-3 py-1.5 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-studio-elevated text-xs transition-colors disabled:opacity-50"
           >
             {t('onboardingSkip')}
           </button>
@@ -1233,7 +1233,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 type="button"
                 disabled={isSettingUpEmbedded}
                 onClick={() => setStep((s) => (s > 0 ? ((s - 1) as 0 | 1 | 2) : s))}
-                className="px-3 py-1.5 rounded-md border border-obsidian-border bg-obsidian-canvas hover:bg-obsidian-hover text-slate-200 text-xs transition-colors disabled:opacity-50"
+                className="px-3 py-1.5 rounded-md border border-obsidian-border bg-obsidian-canvas hover:bg-obsidian-hover text-studio-primary text-xs transition-colors disabled:opacity-50"
               >
                 {t('onboardingBack')}
               </button>

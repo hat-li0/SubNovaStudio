@@ -280,10 +280,10 @@ export const AIProviderPanel: React.FC = () => {
           })}
         </div>
         {!isCustomPreset && (
-          <div className="flex items-center justify-between gap-2 pt-1.5 mt-0.5 border-t border-studio-border-subtle">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 mt-0.5 border-t border-studio-border-subtle">
             <div
               dir="ltr"
-              className="flex items-center gap-1.5 text-[11px] text-studio-secondary font-mono tabular-nums truncate ltr-isolated"
+              className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-studio-secondary font-mono tabular-nums ltr-isolated min-w-0"
             >
               <span>
                 Batch: <span className="text-studio-primary font-semibold">{config.batch_size}</span>

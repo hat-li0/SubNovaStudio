@@ -125,13 +125,13 @@ export const ExportMuxModal: React.FC<Props> = ({ isOpen, onClose }) => {
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-obsidian-border bg-obsidian-hover/50">
-          <div className="flex items-center gap-2 text-slate-100 font-semibold">
+          <div className="flex items-center gap-2 text-studio-primary font-semibold">
             <Download className="w-5 h-5 text-indigo-400" />
             <span>{t('exportMuxModalTitle')}</span>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+            className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated"
             title={isBusy ? t('runInBackground') : t('closeBtn')}
           >
             <X className="w-4 h-4" />
@@ -143,7 +143,7 @@ export const ExportMuxModal: React.FC<Props> = ({ isOpen, onClose }) => {
           <button
             onClick={() => setActiveTab('subtitle')}
             className={`py-1.5 rounded-md font-medium transition-colors flex items-center justify-center gap-1.5 ${
-              activeTab === 'subtitle' ? 'bg-obsidian-hover text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+              activeTab === 'subtitle' ? 'bg-obsidian-hover text-white shadow-sm' : 'text-studio-secondary hover:text-studio-primary'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
@@ -152,7 +152,7 @@ export const ExportMuxModal: React.FC<Props> = ({ isOpen, onClose }) => {
           <button
             onClick={() => setActiveTab('video')}
             className={`py-1.5 rounded-md font-medium transition-colors flex items-center justify-center gap-1.5 ${
-              activeTab === 'video' ? 'bg-obsidian-hover text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+              activeTab === 'video' ? 'bg-obsidian-hover text-white shadow-sm' : 'text-studio-secondary hover:text-studio-primary'
             }`}
           >
             <Film className="w-3.5 h-3.5" />
@@ -161,7 +161,7 @@ export const ExportMuxModal: React.FC<Props> = ({ isOpen, onClose }) => {
         </div>
 
         {/* Content Body */}
-        <div className="p-5 flex flex-col gap-4 text-xs text-slate-300">
+        <div className="p-5 flex flex-col gap-4 text-xs text-studio-secondary">
           <SaveLocationBar
             destinationDir={destinationDir}
             outputFilename={activeTab === 'subtitle' ? subtitleFilename : videoFilename}

@@ -206,10 +206,10 @@ export const WorksArchivePanel: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-obsidian-card p-3.5 text-xs text-slate-300 gap-3 overflow-y-auto select-none">
+    <div className="flex flex-col h-full bg-obsidian-card p-3.5 text-xs text-studio-secondary gap-3 overflow-y-auto select-none">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-obsidian-border pb-2.5">
-        <div className="flex items-center gap-2 font-bold text-slate-100">
+        <div className="flex items-center gap-2 font-bold text-studio-primary">
           <BookMarked className="w-4 h-4 text-brand-primary" />
           <span>{t('worksPanelTitle')}</span>
         </div>
@@ -229,7 +229,7 @@ export const WorksArchivePanel: React.FC = () => {
           type="button"
           onClick={handleExportPack}
           disabled={isExportingPack}
-          className="py-1.5 px-2 rounded-md bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium text-[11px] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+          className="py-1.5 px-2 rounded-md bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-studio-primary font-medium text-[11px] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
         >
           {isExportingPack ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
@@ -242,7 +242,7 @@ export const WorksArchivePanel: React.FC = () => {
           type="button"
           onClick={() => packInputRef.current?.click()}
           disabled={isImportingPack}
-          className="py-1.5 px-2 rounded-md bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-slate-200 font-medium text-[11px] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+          className="py-1.5 px-2 rounded-md bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-studio-primary font-medium text-[11px] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
         >
           {isImportingPack ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
@@ -269,15 +269,15 @@ export const WorksArchivePanel: React.FC = () => {
                 <span className="px-1.5 py-0.5 rounded bg-brand-primary/20 text-brand-primary text-[9px] font-bold">
                   {t('worksLinkedBadge')}
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-obsidian-hover text-slate-400 text-[9px]">
+                <span className="px-1.5 py-0.5 rounded bg-obsidian-hover text-studio-secondary text-[9px]">
                   {mediaTypeLabel(linkedWork.media_type)}
                 </span>
               </div>
-              <h4 className="font-bold text-slate-100 text-sm truncate mt-1">
+              <h4 className="font-bold text-studio-primary text-sm truncate mt-1">
                 {linkedWork.arabic_title || linkedWork.canonical_title}
               </h4>
               {linkedWork.arabic_title && (
-                <p className="text-[11px] text-slate-400 truncate ltr-isolated">{linkedWork.canonical_title}</p>
+                <p className="text-[11px] text-studio-secondary truncate ltr-isolated">{linkedWork.canonical_title}</p>
               )}
             </div>
             {currentProject && (
@@ -285,14 +285,14 @@ export const WorksArchivePanel: React.FC = () => {
                 type="button"
                 onClick={() => unlinkProject(currentProject.id).catch((err: any) => addToast('error', err?.message || t('worksUnlinkFailed')))}
                 title={t('worksUnlinkTitle')}
-                className="p-1.5 rounded hover:bg-obsidian-hover text-slate-400 hover:text-rose-400 transition-colors"
+                className="p-1.5 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-rose-400 transition-colors"
               >
                 <Unlink className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-3 text-[11px] text-slate-400">
+          <div className="flex items-center gap-3 text-[11px] text-studio-secondary">
             <span className="flex items-center gap-1">
               <Users className="w-3.5 h-3.5 text-signal-cyan" />
               <span>{t('worksCharsCount', { count: linkedWork.characters.length })}</span>
@@ -314,7 +314,7 @@ export const WorksArchivePanel: React.FC = () => {
             <button
               type="button"
               onClick={() => openStudio(linkedWork.id)}
-              className="flex-1 py-1.5 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium text-[11px] transition-colors"
+              className="flex-1 py-1.5 rounded bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-primary font-medium text-[11px] transition-colors"
             >
               {t('worksEditCharsStyle')}
             </button>
@@ -338,7 +338,7 @@ export const WorksArchivePanel: React.FC = () => {
         </div>
       ) : (
         <div className="bg-obsidian-canvas border border-dashed border-obsidian-border rounded-lg p-3 flex flex-col gap-2 text-center">
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-studio-secondary">
             {t('worksEmptyLinkedHint')}
           </p>
           <div className="grid grid-cols-2 gap-2">
@@ -353,7 +353,7 @@ export const WorksArchivePanel: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowQuickCreate((v) => !v)}
-              className="py-1.5 px-2 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium text-[11px] flex items-center justify-center gap-1 transition-colors"
+              className="py-1.5 px-2 rounded-md bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-primary font-medium text-[11px] flex items-center justify-center gap-1 transition-colors"
             >
               <Plus className="w-3.5 h-3.5 text-brand-primary" />
               <span>{t('worksCreateManualBtn')}</span>
@@ -368,7 +368,7 @@ export const WorksArchivePanel: React.FC = () => {
           <button
             type="button"
             onClick={() => openResearch(null)}
-            className="py-1.5 px-2 rounded-md bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 font-medium text-[11px] flex items-center justify-center gap-1 transition-colors"
+            className="py-1.5 px-2 rounded-md bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-accent-indigo font-medium text-[11px] flex items-center justify-center gap-1 transition-colors"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>{t('worksSearchNewBtn')}</span>
@@ -376,7 +376,7 @@ export const WorksArchivePanel: React.FC = () => {
           <button
             type="button"
             onClick={() => setShowQuickCreate((v) => !v)}
-            className="py-1.5 px-2 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium text-[11px] flex items-center justify-center gap-1 transition-colors"
+            className="py-1.5 px-2 rounded-md bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-primary font-medium text-[11px] flex items-center justify-center gap-1 transition-colors"
           >
             <Plus className="w-3.5 h-3.5 text-brand-primary" />
             <span>{t('worksNewManualBtn')}</span>
@@ -390,26 +390,26 @@ export const WorksArchivePanel: React.FC = () => {
           onSubmit={handleQuickCreate}
           className="bg-obsidian-canvas border border-obsidian-border rounded-lg p-3 flex flex-col gap-2"
         >
-          <span className="text-[11px] font-semibold text-slate-200">{t('worksManualFormTitle')}</span>
+          <span className="text-[11px] font-semibold text-studio-primary">{t('worksManualFormTitle')}</span>
           <input
             type="text"
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
             placeholder={t('worksCanonicalPlaceholder')}
-            className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-brand-primary"
+            className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-xs text-studio-primary outline-none focus:border-brand-primary"
           />
           <input
             type="text"
             value={newArabicTitle}
             onChange={(e) => setNewArabicTitle(e.target.value)}
             placeholder={t('worksArabicTitlePlaceholder')}
-            className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-brand-primary font-arabic"
+            className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-xs text-studio-primary outline-none focus:border-brand-primary font-arabic"
           />
           <div className="flex items-center gap-2">
             <select
               value={newType}
               onChange={(e) => setNewType(e.target.value as any)}
-              className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-xs text-slate-200 outline-none"
+              className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-xs text-studio-primary outline-none"
             >
               <option value="anime">{t('workTypeAnime')}</option>
               <option value="series">{t('workTypeSeries')}</option>
@@ -430,22 +430,22 @@ export const WorksArchivePanel: React.FC = () => {
 
       {/* Search Saved Archive */}
       <div className="flex items-center gap-2 bg-obsidian-canvas border border-obsidian-border rounded-md px-2.5 py-1.5">
-        <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+        <Search className="w-3.5 h-3.5 text-studio-muted shrink-0" />
         <input
           type="search"
           value={searchQ}
           onChange={(e) => setSearchQ(e.target.value)}
           placeholder={t('worksSearchArchivePlaceholder')}
-          className="w-full bg-transparent text-xs text-slate-200 outline-none"
+          className="w-full bg-transparent text-xs text-studio-primary outline-none"
         />
       </div>
 
       {/* Works List */}
       <div className="flex-1 flex flex-col gap-1.5 overflow-y-auto">
         {isLoading && works.length === 0 ? (
-          <div className="text-center py-6 text-slate-500">{t('worksLoadingArchive')}</div>
+          <div className="text-center py-6 text-studio-muted">{t('worksLoadingArchive')}</div>
         ) : filteredWorks.length === 0 ? (
-          <div className="text-center py-6 text-slate-500">{t('worksNoArchiveMatches')}</div>
+          <div className="text-center py-6 text-studio-muted">{t('worksNoArchiveMatches')}</div>
         ) : (
           filteredWorks.map((w) => {
             const isLinked = linkedWork?.id === w.id;
@@ -455,7 +455,7 @@ export const WorksArchivePanel: React.FC = () => {
                 className={`p-2.5 rounded-lg border transition-colors flex flex-col gap-1.5 ${
                   isLinked
                     ? 'bg-brand-primary/10 border-brand-primary/50'
-                    : 'bg-obsidian-canvas border-obsidian-border hover:border-slate-700'
+                    : 'bg-obsidian-canvas border-obsidian-border hover:border-studio-border'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -464,11 +464,11 @@ export const WorksArchivePanel: React.FC = () => {
                     onClick={() => openStudio(w.id)}
                     className="text-start min-w-0 flex-1"
                   >
-                    <div className="font-semibold text-slate-100 truncate">
+                    <div className="font-semibold text-studio-primary truncate">
                       {w.arabic_title || w.canonical_title}
                     </div>
                     {w.arabic_title && (
-                      <div className="text-[10px] text-slate-400 truncate ltr-isolated">{w.canonical_title}</div>
+                      <div className="text-[10px] text-studio-secondary truncate ltr-isolated">{w.canonical_title}</div>
                     )}
                   </button>
                   <div className="flex items-center gap-1 shrink-0">
@@ -477,7 +477,7 @@ export const WorksArchivePanel: React.FC = () => {
                         type="button"
                         onClick={() => linkToProject(w.id, currentProject.id).catch((err: any) => addToast('error', err?.message || t('worksLinkFailed')))}
                         title={t('worksLinkToProjectTitle')}
-                        className="p-1 rounded bg-obsidian-hover hover:bg-brand-primary/20 text-slate-300 hover:text-brand-primary transition-colors"
+                        className="p-1 rounded bg-obsidian-hover hover:bg-brand-primary/20 text-studio-secondary hover:text-brand-primary transition-colors"
                       >
                         <Link2 className="w-3.5 h-3.5" />
                       </button>
@@ -493,17 +493,17 @@ export const WorksArchivePanel: React.FC = () => {
                         })
                       }
                       title={t('worksDeleteBtnTitle')}
-                      className="p-1 rounded hover:bg-rose-950/60 text-slate-500 hover:text-rose-400 transition-colors"
+                      className="p-1 rounded hover:bg-rose-950/60 text-studio-muted hover:text-rose-400 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
-                <div className="flex items-center justify-between text-[10px] text-slate-500">
+                <div className="flex items-center justify-between text-[10px] text-studio-muted">
                   <span>
                     {t('worksCountsCompact', { chars: w.character_count, terms: w.term_count })}
                   </span>
-                  <span className="px-1.5 py-0.2 rounded bg-obsidian-hover text-slate-400">
+                  <span className="px-1.5 py-0.2 rounded bg-obsidian-hover text-studio-secondary">
                     {mediaTypeLabel(w.media_type)}
                   </span>
                 </div>

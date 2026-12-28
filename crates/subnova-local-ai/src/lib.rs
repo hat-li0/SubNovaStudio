@@ -605,6 +605,133 @@ impl LocalAiRuntime {
         hw.recommended_backend
     }
 
+    async fn resolve_and_verify_engine_binary(
+        &self,
+        hw: &HardwareCapabilities,
+        cat: &ModelsCatalog,
+        initial_backend: BackendKind,
+        controller: &downloader::DownloadController,
+        task_id: &str,
+        verify_existing: bool,
+    ) -> LocalAiResult<(BackendKind, PathBuf)> {
+        let tmp_dir = self.config.local_ai_tmp_dir();
+        std::fs::create_dir_all(&tmp_dir)?;
+
+        let cpu_backend = if hw.has_avx2 {
+            BackendKind::CpuAvx2
+        } else {
+            BackendKind::CpuNoAvx
+        };
+
+        let mut try_backend = initial_backend;
+        loop {
+            let release = match find_engine_release(cat, try_backend) {
+                Ok(r) => r,
+                Err(e) if try_backend == BackendKind::Cuda => {
+                    tracing::warn!("CUDA release unavailable, falling back to Vulkan: {e}");
+                    try_backend = BackendKind::Vulkan;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+
+            let bin_dir = self.config.local_ai_bin_dir().join(try_backend.as_str());
+            std::fs::create_dir_all(&bin_dir)?;
+
+            let existing_exe = find_exe_in_dir(&bin_dir, &release.exe_name);
+            let need_self_test = verify_existing || existing_exe.is_none();
+
+            let exe_path = match existing_exe {
+                Some(p) => p,
+                None => {
+                    match installer::install_engine_release(
+                        &self.http_client,
+                        task_id,
+                        &release,
+                        &bin_dir,
+                        &tmp_dir,
+                        controller,
+                        false,
+                        self.make_download_progress_callback(),
+                    )
+                    .await
+                    {
+                        Ok(p) => p,
+                        Err(e) if matches!(e, LocalAiError::Cancelled | LocalAiError::Paused) => {
+                            return Err(e);
+                        }
+                        Err(e) if try_backend == BackendKind::Cuda => {
+                            tracing::warn!(
+                                "CUDA engine install failed, falling back to Vulkan: {e}"
+                            );
+                            try_backend = BackendKind::Vulkan;
+                            continue;
+                        }
+                        Err(e) if try_backend == BackendKind::Vulkan => {
+                            tracing::warn!(
+                                "Vulkan engine install failed, falling back to CPU: {e}"
+                            );
+                            try_backend = cpu_backend;
+                            continue;
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+            };
+
+            if !need_self_test {
+                return Ok((try_backend, exe_path));
+            }
+
+            match installer::self_test_engine(&exe_path, try_backend).await {
+                Ok(installer::SelfTestOutcome::Passed) => {
+                    return Ok((try_backend, exe_path));
+                }
+                Ok(installer::SelfTestOutcome::GpuFailedCpuModeWorked { reason }) => {
+                    if try_backend == BackendKind::Cuda {
+                        tracing::warn!(
+                            "CUDA self-test failed (CPU mode worked), falling back to Vulkan: {reason}"
+                        );
+                        try_backend = BackendKind::Vulkan;
+                        continue;
+                    }
+                    tracing::warn!(
+                        "GPU self-test failed, using CPU mode on same binary: {reason}"
+                    );
+                    return Ok((cpu_backend, exe_path));
+                }
+                Ok(installer::SelfTestOutcome::NeedsCpuBinaryFallback { reason }) => {
+                    if try_backend == BackendKind::Cuda {
+                        tracing::warn!(
+                            "CUDA self-test failed (needs fallback), falling back to Vulkan: {reason}"
+                        );
+                        try_backend = BackendKind::Vulkan;
+                        continue;
+                    }
+                    if try_backend.is_gpu() {
+                        tracing::warn!(
+                            "GPU self-test failed, installing CPU fallback binary: {reason}"
+                        );
+                        try_backend = cpu_backend;
+                        continue;
+                    }
+                    return Ok((try_backend, exe_path));
+                }
+                Err(e) if try_backend == BackendKind::Cuda => {
+                    tracing::warn!("CUDA self-test error, falling back to Vulkan: {e}");
+                    try_backend = BackendKind::Vulkan;
+                    continue;
+                }
+                Err(e) if try_backend == BackendKind::Vulkan => {
+                    tracing::warn!("Vulkan self-test error, falling back to CPU: {e}");
+                    try_backend = cpu_backend;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
     pub async fn setup_engine_and_model(
         &self,
         model_id: String,
@@ -622,76 +749,27 @@ impl LocalAiRuntime {
             .cloned()
             .ok_or_else(|| LocalAiError::Catalog(format!("Unknown model id: {model_id}")))?;
 
-        let mut active_backend = Self::resolve_backend(&hw, prefer_cuda, backend_override);
-        let release = find_engine_release(&cat, active_backend)?;
+        let active_backend = Self::resolve_backend(&hw, prefer_cuda, backend_override);
 
         let controller = downloader::DownloadController::new();
         let _ctrl_guard =
             DownloadControllerGuard::acquire(&self.download_controller, controller.clone()).await;
 
         let task_id = format!("setup-{}", uuid::Uuid::new_v4());
-        let bin_dir = self.config.local_ai_bin_dir().join(active_backend.as_str());
-        let tmp_dir = self.config.local_ai_tmp_dir();
         let models_dir = self.config.local_ai_models_dir();
-        std::fs::create_dir_all(&bin_dir)?;
-        std::fs::create_dir_all(&tmp_dir)?;
         std::fs::create_dir_all(&models_dir)?;
 
         let setup_res: LocalAiResult<PathBuf> = async {
-            let mut exe_path = match find_exe_in_dir(&bin_dir, &release.exe_name) {
-                Some(p) => p,
-                None => {
-                    installer::install_engine_release(
-                        &self.http_client,
-                        &task_id,
-                        &release,
-                        &bin_dir,
-                        &tmp_dir,
-                        &controller,
-                        false,
-                        self.make_download_progress_callback(),
-                    )
-                    .await?
-                }
-            };
-
-            let test_outcome = installer::self_test_engine(&exe_path, active_backend).await?;
-            match test_outcome {
-                installer::SelfTestOutcome::Passed => {}
-                installer::SelfTestOutcome::GpuFailedCpuModeWorked { reason } => {
-                    tracing::warn!("GPU self-test failed, using CPU mode on same binary: {reason}");
-                    active_backend = if hw.has_avx2 {
-                        BackendKind::CpuAvx2
-                    } else {
-                        BackendKind::CpuNoAvx
-                    };
-                }
-                installer::SelfTestOutcome::NeedsCpuBinaryFallback { reason } => {
-                    tracing::warn!("GPU self-test failed, installing CPU fallback binary: {reason}");
-                    active_backend = if hw.has_avx2 {
-                        BackendKind::CpuAvx2
-                    } else {
-                        BackendKind::CpuNoAvx
-                    };
-                    let cpu_release = find_engine_release(&cat, active_backend)?;
-                    let cpu_bin_dir = self
-                        .config
-                        .local_ai_bin_dir()
-                        .join(active_backend.as_str());
-                    std::fs::create_dir_all(&cpu_bin_dir)?;
-                    exe_path = installer::install_engine_release(
-                        &self.http_client,
-                        &task_id,
-                        &cpu_release,
-                        &cpu_bin_dir,
-                        &tmp_dir,
-                        &controller,
-                        false,
-                        self.make_download_progress_callback(),
-                    )
-                    .await?;
-                }
-            }
+            let (active_backend, exe_path) = self
+                .resolve_and_verify_engine_binary(
+                    &hw,
+                    &cat,
+                    active_backend,
+                    &controller,
+                    &task_id,
+                    true,
+                )
+                .await?;
 
             let model_path = models_dir.join(&model.filename);
             if !model_path.is_file() {
@@ -813,65 +891,30 @@ impl LocalAiRuntime {
         let (model_path, resolved_id, calc_ngl, extra_args) =
             model_manager::resolve_launch_model(&models_dir, &registry_path, &hw, &cat, &target_id)?;
 
-        let mut backend = Self::resolve_backend(&hw, prefer_cuda, backend_override);
-        let release = find_engine_release(&cat, backend)?;
-        let bin_dir = self.config.local_ai_bin_dir().join(backend.as_str());
-        let exe_path = match find_exe_in_dir(&bin_dir, &release.exe_name) {
-            Some(p) => p,
+        let initial_backend = Self::resolve_backend(&hw, prefer_cuda, backend_override);
+        let fast_path_exe = find_engine_release(&cat, initial_backend)
+            .ok()
+            .and_then(|rel| {
+                let bin_dir = self.config.local_ai_bin_dir().join(initial_backend.as_str());
+                find_exe_in_dir(&bin_dir, &rel.exe_name)
+            });
+        let (backend, exe_path) = match fast_path_exe {
+            Some(p) => (initial_backend, p),
             None => {
-                let tmp_dir = self.config.local_ai_tmp_dir();
-                std::fs::create_dir_all(&bin_dir)?;
-                std::fs::create_dir_all(&tmp_dir)?;
                 let controller = downloader::DownloadController::new();
                 let _ctrl_guard =
                     DownloadControllerGuard::acquire(&self.download_controller, controller.clone())
                         .await;
                 let task_id = format!("engine-{}", uuid::Uuid::new_v4());
-                let mut candidate_exe = installer::install_engine_release(
-                    &self.http_client,
-                    &task_id,
-                    &release,
-                    &bin_dir,
-                    &tmp_dir,
+                self.resolve_and_verify_engine_binary(
+                    &hw,
+                    &cat,
+                    initial_backend,
                     &controller,
+                    &task_id,
                     false,
-                    self.make_download_progress_callback(),
                 )
-                .await?;
-                match installer::self_test_engine(&candidate_exe, backend).await? {
-                    installer::SelfTestOutcome::Passed => {}
-                    installer::SelfTestOutcome::GpuFailedCpuModeWorked { reason } => {
-                        tracing::warn!("GPU self-test failed on start_engine; using CPU mode: {reason}");
-                        backend = if hw.has_avx2 {
-                            BackendKind::CpuAvx2
-                        } else {
-                            BackendKind::CpuNoAvx
-                        };
-                    }
-                    installer::SelfTestOutcome::NeedsCpuBinaryFallback { reason } => {
-                        tracing::warn!("GPU self-test failed on start_engine; installing CPU fallback: {reason}");
-                        backend = if hw.has_avx2 {
-                            BackendKind::CpuAvx2
-                        } else {
-                            BackendKind::CpuNoAvx
-                        };
-                        let cpu_release = find_engine_release(&cat, backend)?;
-                        let cpu_bin_dir = self.config.local_ai_bin_dir().join(backend.as_str());
-                        std::fs::create_dir_all(&cpu_bin_dir)?;
-                        candidate_exe = installer::install_engine_release(
-                            &self.http_client,
-                            &task_id,
-                            &cpu_release,
-                            &cpu_bin_dir,
-                            &tmp_dir,
-                            &controller,
-                            false,
-                            self.make_download_progress_callback(),
-                        )
-                        .await?;
-                    }
-                }
-                candidate_exe
+                .await?
             }
         };
 
@@ -1213,5 +1256,107 @@ mod tests {
         rt.set_generating(Some("test-model"), false);
         assert_eq!(rt.engine.active_generation_count(), 0);
         assert!(!rt.get_token_telemetry().is_generating);
+    }
+
+    fn make_gpu(
+        name: &str,
+        vendor: GpuVendor,
+        vendor_id: u32,
+        dedicated_vram_mb: u64,
+        is_discrete: bool,
+    ) -> GpuAdapterInfo {
+        GpuAdapterInfo {
+            name: name.to_string(),
+            vendor,
+            vendor_id,
+            device_id: 0x1234,
+            dedicated_vram_mb,
+            shared_system_mb: 8192,
+            is_discrete,
+            is_software: false,
+        }
+    }
+
+    #[test]
+    fn resolve_backend_auto_selects_cuda_for_nvidia_and_vulkan_for_amd_intel() {
+        let nvidia = hardware::build_hardware_capabilities(
+            vec![make_gpu("RTX 4060", GpuVendor::Nvidia, 0x10DE, 8192, true)],
+            16384,
+            12000,
+            50000,
+            16,
+            true,
+        );
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&nvidia, false, None),
+            BackendKind::Cuda
+        );
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&nvidia, true, None),
+            BackendKind::Cuda
+        );
+
+        let amd = hardware::build_hardware_capabilities(
+            vec![make_gpu("RX 7800 XT", GpuVendor::Amd, 0x1002, 16384, true)],
+            16384,
+            12000,
+            50000,
+            16,
+            true,
+        );
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&amd, true, None),
+            BackendKind::Vulkan
+        );
+
+        let intel = hardware::build_hardware_capabilities(
+            vec![make_gpu("Intel Arc A750", GpuVendor::Intel, 0x8086, 8192, true)],
+            16384,
+            12000,
+            50000,
+            16,
+            true,
+        );
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&intel, true, None),
+            BackendKind::Vulkan
+        );
+    }
+
+    #[test]
+    fn resolve_backend_auto_cpu_and_manual_overrides() {
+        let cpu_avx2 =
+            hardware::build_hardware_capabilities(Vec::new(), 8192, 5000, 10000, 8, true);
+        let cpu_no_avx =
+            hardware::build_hardware_capabilities(Vec::new(), 8192, 5000, 10000, 8, false);
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&cpu_avx2, true, None),
+            BackendKind::CpuAvx2
+        );
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&cpu_no_avx, false, None),
+            BackendKind::CpuNoAvx
+        );
+
+        let nvidia = hardware::build_hardware_capabilities(
+            vec![make_gpu("RTX 4060", GpuVendor::Nvidia, 0x10DE, 8192, true)],
+            16384,
+            12000,
+            50000,
+            16,
+            true,
+        );
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&nvidia, true, Some(BackendKind::Vulkan)),
+            BackendKind::Vulkan
+        );
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&nvidia, true, Some(BackendKind::CpuAvx2)),
+            BackendKind::CpuAvx2
+        );
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&cpu_avx2, false, Some(BackendKind::Cuda)),
+            BackendKind::Cuda
+        );
     }
 }

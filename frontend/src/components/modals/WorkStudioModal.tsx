@@ -272,7 +272,7 @@ export const WorkStudioModal: React.FC = () => {
       onClick={closeStudio}
     >
       <div
-        className="bg-obsidian-card border border-obsidian-border rounded-2xl w-full max-w-6xl h-[88vh] shadow-2xl overflow-hidden flex flex-col text-xs text-slate-200"
+        className="bg-obsidian-card border border-obsidian-border rounded-2xl w-full max-w-6xl h-[88vh] shadow-2xl overflow-hidden flex flex-col text-xs text-studio-primary"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Bar */}
@@ -304,7 +304,7 @@ export const WorkStudioModal: React.FC = () => {
             <button
               type="button"
               onClick={handleCreateBlankManual}
-              className="px-3 py-1.5 rounded-lg bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 font-medium text-xs flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-lg bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-primary font-medium text-xs flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5 text-brand-primary" />
               <span>{t('worksNewManualBtn')}</span>
@@ -312,7 +312,7 @@ export const WorkStudioModal: React.FC = () => {
             <button
               type="button"
               onClick={() => importInputRef.current?.click()}
-              className="px-2.5 py-1.5 rounded-lg bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-300 text-xs flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-lg bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-secondary text-xs flex items-center gap-1"
             >
               <FileUp className="w-3.5 h-3.5" />
               <span>{t('wsImportBtn')}</span>
@@ -321,7 +321,7 @@ export const WorkStudioModal: React.FC = () => {
             <button
               type="button"
               onClick={closeStudio}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              className="p-1.5 rounded-lg text-studio-secondary hover:text-white hover:bg-studio-elevated"
             >
               <X className="w-4 h-4" />
             </button>
@@ -333,19 +333,19 @@ export const WorkStudioModal: React.FC = () => {
           {/* Left Rail */}
           <div className="w-72 border-e border-obsidian-border bg-obsidian-canvas flex flex-col p-3 gap-2.5 shrink-0">
             <div className="flex items-center gap-1.5 bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5">
-              <Search className="w-3.5 h-3.5 text-slate-500" />
+              <Search className="w-3.5 h-3.5 text-studio-muted" />
               <input
                 type="search"
                 value={listFilter}
                 onChange={(e) => setListFilter(e.target.value)}
                 placeholder={t('wsSearchWorksPlaceholder')}
-                className="w-full bg-transparent text-xs text-slate-200 outline-none"
+                className="w-full bg-transparent text-xs text-studio-primary outline-none"
               />
             </div>
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value)}
-              className="bg-obsidian-hover border border-obsidian-border rounded-md px-2 py-1 text-[11px] text-slate-300 outline-none"
+              className="bg-obsidian-hover border border-obsidian-border rounded-md px-2 py-1 text-[11px] text-studio-secondary outline-none"
             >
               <option value="all">{t('wsAllTypesCount', { count: works.length })}</option>
               <option value="anime">{t('workTypeAnime')}</option>
@@ -367,7 +367,7 @@ export const WorkStudioModal: React.FC = () => {
                     className={`w-full text-start p-2.5 rounded-lg border transition-colors flex flex-col gap-1 ${
                       isSelected
                         ? 'bg-brand-primary/15 border-brand-primary text-white'
-                        : 'bg-obsidian-card border-obsidian-border text-slate-300 hover:border-slate-700'
+                        : 'bg-obsidian-card border-obsidian-border text-studio-secondary hover:border-studio-border'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
@@ -378,7 +378,7 @@ export const WorkStudioModal: React.FC = () => {
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-slate-500">
+                    <div className="flex items-center justify-between text-[10px] text-studio-muted">
                       <span className="truncate ltr-isolated">{w.canonical_title}</span>
                       <span className="shrink-0">{t('wsCountsTiny', { chars: w.character_count, terms: w.term_count })}</span>
                     </div>
@@ -398,7 +398,7 @@ export const WorkStudioModal: React.FC = () => {
                     <h3 className="text-base font-bold text-white truncate">
                       {activeWork.arabic_title || activeWork.canonical_title}
                     </h3>
-                    <p className="text-[11px] text-slate-400 truncate ltr-isolated">{activeWork.canonical_title}</p>
+                    <p className="text-[11px] text-studio-secondary truncate ltr-isolated">{activeWork.canonical_title}</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {currentProject && (
@@ -425,7 +425,7 @@ export const WorkStudioModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openResearch(activeWork.id)}
-                      className="px-3 py-1.5 rounded-md bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-indigo-200 text-[11px] flex items-center gap-1.5"
+                      className="px-3 py-1.5 rounded-md bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-accent-indigo text-[11px] flex items-center gap-1.5"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>{t('wsEnrichWebBtn')}</span>
@@ -449,7 +449,7 @@ export const WorkStudioModal: React.FC = () => {
                       className={`px-3.5 py-2 text-xs font-medium border-b-2 flex items-center gap-1.5 transition-colors ${
                         tab === id
                           ? 'border-brand-primary text-brand-primary'
-                          : 'border-transparent text-slate-400 hover:text-slate-200'
+                          : 'border-transparent text-studio-secondary hover:text-studio-primary'
                       }`}
                     >
                       <Icon className="w-3.5 h-3.5" />
@@ -466,19 +466,19 @@ export const WorkStudioModal: React.FC = () => {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <div className="flex items-center gap-1.5 bg-obsidian-canvas border border-obsidian-border rounded-md px-2.5 py-1.5">
-                          <Search className="w-3.5 h-3.5 text-slate-500" />
+                          <Search className="w-3.5 h-3.5 text-studio-muted" />
                           <input
                             type="search"
                             value={charSearch}
                             onChange={(e) => setCharSearch(e.target.value)}
                             placeholder={t('wsSearchCharsPlaceholder')}
-                            className="bg-transparent text-xs text-slate-200 outline-none w-44"
+                            className="bg-transparent text-xs text-studio-primary outline-none w-44"
                           />
                         </div>
                         <select
                           value={genderFilter}
                           onChange={(e) => setGenderFilter(e.target.value)}
-                          className="bg-obsidian-canvas border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs text-slate-300 outline-none"
+                          className="bg-obsidian-canvas border border-obsidian-border rounded-md px-2.5 py-1.5 text-xs text-studio-secondary outline-none"
                         >
                           <option value="all">{t('wsAllGenders')}</option>
                           <option value="male">{t('charGenderMale')}</option>
@@ -497,7 +497,7 @@ export const WorkStudioModal: React.FC = () => {
                     </div>
 
                     {unknownGenderCount > 0 && (
-                      <div className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-950/40 border border-amber-700/50 text-amber-200 text-xs">
+                      <div className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-950/40 border border-amber-700/50 text-status-warning text-xs">
                         <AlertTriangle className="w-4 h-4 shrink-0" />
                         <span>{t('wsUnknownGendersBanner', { count: unknownGenderCount })}</span>
                       </div>
@@ -507,13 +507,13 @@ export const WorkStudioModal: React.FC = () => {
                       {filteredChars.map((ch) => (
                         <div
                           key={ch.id}
-                          className="bg-obsidian-canvas border border-obsidian-border rounded-xl p-3.5 flex flex-col gap-2 hover:border-slate-700 transition-colors"
+                          className="bg-obsidian-canvas border border-obsidian-border rounded-xl p-3.5 flex flex-col gap-2 hover:border-studio-border transition-colors"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-bold text-sm text-white font-arabic">{ch.arabic_name}</span>
-                                <span className="text-[11px] text-slate-400 ltr-isolated">({ch.source_name})</span>
+                                <span className="text-[11px] text-studio-secondary ltr-isolated">({ch.source_name})</span>
                                 <span
                                   className={`px-1.5 py-0.2 rounded text-[10px] border ${
                                     ch.gender === 'female'
@@ -533,7 +533,7 @@ export const WorkStudioModal: React.FC = () => {
                                 )}
                               </div>
                               {ch.aliases.length > 0 && (
-                                <p className="text-[10px] text-slate-500 truncate mt-0.5">
+                                <p className="text-[10px] text-studio-muted truncate mt-0.5">
                                   {t('wsAliasesPrefix', { list: ch.aliases.join(locale === 'ar' ? '، ' : ', ') })}
                                 </p>
                               )}
@@ -544,14 +544,14 @@ export const WorkStudioModal: React.FC = () => {
                                 type="button"
                                 onClick={() => saveCharacter(activeWork.id, { ...ch, is_locked: !ch.is_locked }, ch.id).catch((err: any) => addToast('error', err?.message || t('wsLockToggleFailed')))}
                                 title={ch.is_locked ? t('wsLockedTooltip') : t('wsUnlockedTooltip')}
-                                className={`p-1 rounded ${ch.is_locked ? 'text-amber-400 bg-amber-950/40' : 'text-slate-500 hover:text-slate-300'}`}
+                                className={`p-1 rounded ${ch.is_locked ? 'text-amber-400 bg-amber-950/40' : 'text-studio-muted hover:text-studio-secondary'}`}
                               >
                                 {ch.is_locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => { setEditingChar(ch); setCharModalOpen(true); }}
-                                className="p-1 rounded text-slate-400 hover:text-brand-primary hover:bg-obsidian-hover"
+                                className="p-1 rounded text-studio-secondary hover:text-brand-primary hover:bg-obsidian-hover"
                                 title={t('glossaryEditTitle')}
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
@@ -559,7 +559,7 @@ export const WorkStudioModal: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => deleteCharacter(activeWork.id, ch.id).catch((err: any) => addToast('error', err?.message || t('wsDeleteCharFailed')))}
-                                className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-950/40"
+                                className="p-1 rounded text-studio-muted hover:text-rose-400 hover:bg-rose-950/40"
                                 title={t('glossaryDeleteTitle')}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -568,13 +568,13 @@ export const WorkStudioModal: React.FC = () => {
                           </div>
 
                           {ch.speech_style && (
-                            <p className="text-[11px] text-slate-300 leading-relaxed bg-obsidian-card/70 rounded p-2 border border-obsidian-border/50">
+                            <p className="text-[11px] text-studio-secondary leading-relaxed bg-obsidian-card/70 rounded p-2 border border-obsidian-border/50">
                               <strong className="text-brand-primary">{t('wsStylePrefix')}</strong> {ch.speech_style}
                             </p>
                           )}
                           {ch.address_rules && (
-                            <p className="text-[11px] text-slate-400">
-                              <strong className="text-slate-300">{t('wsAddressPrefix')}</strong> {ch.address_rules}
+                            <p className="text-[11px] text-studio-secondary">
+                              <strong className="text-studio-secondary">{t('wsAddressPrefix')}</strong> {ch.address_rules}
                             </p>
                           )}
                           {ch.relationships.length > 0 && (
@@ -582,7 +582,7 @@ export const WorkStudioModal: React.FC = () => {
                               {ch.relationships.slice(0, 4).map((r, i) => (
                                 <span
                                   key={i}
-                                  className="px-2 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-[10px] text-slate-300"
+                                  className="px-2 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-[10px] text-studio-secondary"
                                 >
                                   {r.target_name} ({r.relation})
                                 </span>
@@ -601,7 +601,7 @@ export const WorkStudioModal: React.FC = () => {
                       onSubmit={handleSaveTerm}
                       className="bg-obsidian-canvas border border-obsidian-border rounded-xl p-3.5 flex flex-col gap-2.5"
                     >
-                      <span className="font-semibold text-slate-200">
+                      <span className="font-semibold text-studio-primary">
                         {editingTermId ? t('wsEditTermTitle') : t('wsAddTermTitle')}
                       </span>
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
@@ -610,7 +610,7 @@ export const WorkStudioModal: React.FC = () => {
                           value={tmSource}
                           onChange={(e) => setTmSource(e.target.value)}
                           placeholder={t('wsSingularSrcPlaceholder')}
-                          className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-100 outline-none ltr-isolated"
+                          className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary outline-none ltr-isolated"
                         />
                         <input
                           type="text"
@@ -618,14 +618,14 @@ export const WorkStudioModal: React.FC = () => {
                           value={tmTarget}
                           onChange={(e) => setTmTarget(e.target.value)}
                           placeholder={t('wsSingularArPlaceholder')}
-                          className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-100 outline-none font-arabic"
+                          className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary outline-none font-arabic"
                         />
                         <input
                           type="text"
                           value={tmPluralSource}
                           onChange={(e) => setTmPluralSource(e.target.value)}
                           placeholder={t('wsPluralSrcPlaceholder')}
-                          className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-100 outline-none ltr-isolated"
+                          className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary outline-none ltr-isolated"
                         />
                         <input
                           type="text"
@@ -633,14 +633,14 @@ export const WorkStudioModal: React.FC = () => {
                           value={tmPluralTarget}
                           onChange={(e) => setTmPluralTarget(e.target.value)}
                           placeholder={t('wsPluralArPlaceholder')}
-                          className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-100 outline-none font-arabic"
+                          className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary outline-none font-arabic"
                         />
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                         <select
                           value={tmCategory}
                           onChange={(e) => setTmCategory(e.target.value as TermCategory)}
-                          className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 outline-none"
+                          className="bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary outline-none"
                         >
                           <option value="term">{t('wsTermCatGeneral')}</option>
                           <option value="location">{t('wsTermCatLocation')}</option>
@@ -657,11 +657,11 @@ export const WorkStudioModal: React.FC = () => {
                           value={tmForbidden}
                           onChange={(e) => setTmForbidden(e.target.value)}
                           placeholder={t('wsForbiddenPlaceholder')}
-                          className="md:col-span-2 bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 outline-none font-arabic"
+                          className="md:col-span-2 bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary outline-none font-arabic"
                         />
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <label className="flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer">
+                        <label className="flex items-center gap-1.5 text-[11px] text-studio-secondary cursor-pointer">
                           <input
                             type="checkbox"
                             checked={tmAutoForbidden}
@@ -675,7 +675,7 @@ export const WorkStudioModal: React.FC = () => {
                             <button
                               type="button"
                               onClick={resetTermForm}
-                              className="px-3 py-1 rounded bg-obsidian-hover text-slate-300"
+                              className="px-3 py-1 rounded bg-obsidian-hover text-studio-secondary"
                             >
                               {t('wsCancelEditBtn')}
                             </button>
@@ -699,11 +699,11 @@ export const WorkStudioModal: React.FC = () => {
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-semibold text-slate-100 ltr-isolated">{termItem.term}</span>
-                              <span className="text-slate-500">➔</span>
+                              <span className="font-semibold text-studio-primary ltr-isolated">{termItem.term}</span>
+                              <span className="text-studio-muted">➔</span>
                               <span className="font-arabic font-bold text-emerald-400">{termItem.target}</span>
                               {termItem.plural_term && termItem.plural_target && (
-                                <span className="text-[11px] text-slate-400">
+                                <span className="text-[11px] text-studio-secondary">
                                   ({termItem.plural_term} ➔ <span className="text-emerald-300">{termItem.plural_target}</span>)
                                 </span>
                               )}
@@ -719,14 +719,14 @@ export const WorkStudioModal: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleEditTerm(termItem)}
-                              className="p-1 rounded text-slate-400 hover:text-brand-primary hover:bg-obsidian-hover"
+                              className="p-1 rounded text-studio-secondary hover:text-brand-primary hover:bg-obsidian-hover"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
                             <button
                               type="button"
                               onClick={() => deleteTerm(activeWork.id, termItem.id).catch((err: any) => addToast('error', err?.message || t('wsDeleteTermFailed')))}
-                              className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-950/40"
+                              className="p-1 rounded text-studio-muted hover:text-rose-400 hover:bg-rose-950/40"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -741,33 +741,33 @@ export const WorkStudioModal: React.FC = () => {
                   <div className="flex flex-col gap-3 max-w-3xl">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[11px] text-slate-400 mb-1 block">{t('wsOfficialTitleLabel')}</label>
+                        <label className="text-[11px] text-studio-secondary mb-1 block">{t('wsOfficialTitleLabel')}</label>
                         <input
                           type="text"
                           value={ovTitle}
                           onChange={(e) => setOvTitle(e.target.value)}
-                          className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-3 py-1.5 text-slate-100 outline-none focus:border-brand-primary"
+                          className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-3 py-1.5 text-studio-primary outline-none focus:border-brand-primary"
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] text-slate-400 mb-1 block">{t('wsArabicTitleLabel')}</label>
+                        <label className="text-[11px] text-studio-secondary mb-1 block">{t('wsArabicTitleLabel')}</label>
                         <input
                           type="text"
                           dir="rtl"
                           value={ovArabicTitle}
                           onChange={(e) => setOvArabicTitle(e.target.value)}
-                          className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-3 py-1.5 text-slate-100 outline-none focus:border-brand-primary font-arabic"
+                          className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-3 py-1.5 text-studio-primary outline-none focus:border-brand-primary font-arabic"
                         />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       <div>
-                        <label className="text-[11px] text-slate-400 mb-1 block">{t('researchMediaTypeLabel')}</label>
+                        <label className="text-[11px] text-studio-secondary mb-1 block">{t('researchMediaTypeLabel')}</label>
                         <select
                           value={ovType}
                           onChange={(e) => setOvType(e.target.value as MediaWorkType)}
-                          className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-2.5 py-1.5 text-slate-100 outline-none"
+                          className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-2.5 py-1.5 text-studio-primary outline-none"
                         >
                           <option value="anime">{t('workTypeAnime')}</option>
                           <option value="series">{t('workTypeSeries')}</option>
@@ -779,39 +779,39 @@ export const WorkStudioModal: React.FC = () => {
                         </select>
                       </div>
                       <div className="md:col-span-2">
-                        <label className="text-[11px] text-slate-400 mb-1 block">{t('wsAliasesMatchLabel')}</label>
+                        <label className="text-[11px] text-studio-secondary mb-1 block">{t('wsAliasesMatchLabel')}</label>
                         <input
                           type="text"
                           value={ovAliases}
                           onChange={(e) => setOvAliases(e.target.value)}
-                          className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-3 py-1.5 text-slate-200 outline-none focus:border-brand-primary"
+                          className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-3 py-1.5 text-studio-primary outline-none focus:border-brand-primary"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="text-[11px] text-slate-400 mb-1 block">{t('wsWorldRulesLabel')}</label>
+                      <label className="text-[11px] text-studio-secondary mb-1 block">{t('wsWorldRulesLabel')}</label>
                       <textarea
                         rows={3}
                         value={ovWorldRules}
                         onChange={(e) => setOvWorldRules(e.target.value)}
-                        className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-3 py-2 text-slate-200 outline-none focus:border-brand-primary"
+                        className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-3 py-2 text-studio-primary outline-none focus:border-brand-primary"
                       />
                     </div>
 
                     <div>
-                      <label className="text-[11px] text-slate-400 mb-1 block">{t('wsSynopsisLabel')}</label>
+                      <label className="text-[11px] text-studio-secondary mb-1 block">{t('wsSynopsisLabel')}</label>
                       <textarea
                         rows={3}
                         value={ovSynopsis}
                         onChange={(e) => setOvSynopsis(e.target.value)}
-                        className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-3 py-2 text-slate-200 outline-none focus:border-brand-primary"
+                        className="w-full bg-obsidian-canvas border border-obsidian-border rounded-md px-3 py-2 text-studio-primary outline-none focus:border-brand-primary"
                       />
                     </div>
 
                     {activeWork.sources.length > 0 && (
                       <div className="bg-obsidian-canvas border border-obsidian-border rounded-lg p-3 flex flex-col gap-1.5">
-                        <span className="text-[11px] font-semibold text-slate-300">{t('wsVerifiedSourcesLabel')}</span>
+                        <span className="text-[11px] font-semibold text-studio-secondary">{t('wsVerifiedSourcesLabel')}</span>
                         <div className="flex flex-wrap gap-2">
                           {activeWork.sources.map((s, i) => (
                             <a
@@ -869,8 +869,8 @@ export const WorkStudioModal: React.FC = () => {
                 {tab === 'sync' && (
                   <div className="flex flex-col gap-4 max-w-xl">
                     <div className="bg-obsidian-canvas border border-obsidian-border rounded-xl p-4 flex flex-col gap-3">
-                      <span className="font-bold text-slate-100">{t('wsExportArchiveTitle')}</span>
-                      <p className="text-[11px] text-slate-400">
+                      <span className="font-bold text-studio-primary">{t('wsExportArchiveTitle')}</span>
+                      <p className="text-[11px] text-studio-secondary">
                         {t('wsExportArchiveDesc')}
                       </p>
                       <div className="flex items-center gap-2">
@@ -913,7 +913,7 @@ export const WorkStudioModal: React.FC = () => {
                               addToast('error', err?.message || t('wsExportFailed'));
                             }
                           }}
-                          className="px-3.5 py-2 rounded-md bg-obsidian-hover border border-obsidian-border text-slate-200 text-xs flex items-center gap-1.5"
+                          className="px-3.5 py-2 rounded-md bg-obsidian-hover border border-obsidian-border text-studio-primary text-xs flex items-center gap-1.5"
                         >
                           <FileDown className="w-3.5 h-3.5" />
                           <span>{t('wsExportCsvBtn')}</span>
@@ -925,9 +925,9 @@ export const WorkStudioModal: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-slate-500 gap-3 p-8">
+            <div className="flex-1 flex flex-col items-center justify-center text-studio-muted gap-3 p-8">
               <BookMarked className="w-12 h-12 stroke-1 text-slate-600" />
-              <p className="text-sm font-semibold text-slate-300">{t('wsEmptySelectPrompt')}</p>
+              <p className="text-sm font-semibold text-studio-secondary">{t('wsEmptySelectPrompt')}</p>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -940,7 +940,7 @@ export const WorkStudioModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleCreateBlankManual}
-                  className="px-4 py-2 rounded-lg bg-obsidian-hover border border-obsidian-border text-slate-200 text-xs flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-lg bg-obsidian-hover border border-obsidian-border text-studio-primary text-xs flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{t('worksCreateManualBtn')}</span>

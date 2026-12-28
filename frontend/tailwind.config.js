@@ -26,7 +26,7 @@ export default {
           soft: 'var(--accent-soft)',
           indigo: 'rgb(var(--accent-indigo-rgb) / <alpha-value>)',
           'indigo-soft': 'var(--accent-indigo-soft)',
-          ink: '#06131C',
+          ink: 'var(--accent-ink)',
         },
         status: {
           success: 'rgb(var(--status-success-rgb) / <alpha-value>)',

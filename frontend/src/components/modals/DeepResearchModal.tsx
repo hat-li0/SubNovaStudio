@@ -191,7 +191,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
       onClick={() => { if (!isResearching && !isSaving) onClose(); }}
     >
       <div
-        className="bg-obsidian-card border border-obsidian-border rounded-xl w-full max-w-3xl max-h-[90vh] shadow-2xl overflow-hidden flex flex-col text-xs text-slate-200"
+        className="bg-obsidian-card border border-obsidian-border rounded-xl w-full max-w-3xl max-h-[90vh] shadow-2xl overflow-hidden flex flex-col text-xs text-studio-primary"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-obsidian-border bg-obsidian-hover/50">
@@ -203,7 +203,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
             type="button"
             onClick={onClose}
             disabled={isResearching || isSaving}
-            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-40"
+            className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>
@@ -211,7 +211,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
 
         <div className="p-5 flex flex-col gap-4 overflow-y-auto">
           {errorMsg && (
-            <div className="p-2.5 rounded bg-rose-950/60 border border-rose-700/50 text-rose-200 text-xs">
+            <div className="p-2.5 rounded bg-rose-950/60 border border-rose-700/50 text-status-danger text-xs">
               {errorMsg}
             </div>
           )}
@@ -220,21 +220,21 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
           <form onSubmit={handleRunResearch} className="bg-obsidian-canvas border border-obsidian-border rounded-lg p-3.5 flex flex-col gap-3">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
               <div className="md:col-span-2">
-                <label className="text-[11px] text-slate-400 mb-1 block">{t('researchQueryLabel')}</label>
+                <label className="text-[11px] text-studio-secondary mb-1 block">{t('researchQueryLabel')}</label>
                 <input
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t('researchQueryPlaceholder')}
-                  className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-3 py-1.5 text-slate-100 outline-none focus:border-brand-primary"
+                  className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-3 py-1.5 text-studio-primary outline-none focus:border-brand-primary"
                 />
               </div>
               <div>
-                <label className="text-[11px] text-slate-400 mb-1 block">{t('researchMediaTypeLabel')}</label>
+                <label className="text-[11px] text-studio-secondary mb-1 block">{t('researchMediaTypeLabel')}</label>
                 <select
                   value={mediaType}
                   onChange={(e) => setMediaType(e.target.value as MediaWorkType)}
-                  className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-slate-100 outline-none"
+                  className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1.5 text-studio-primary outline-none"
                 >
                   <option value="anime">{t('workTypeAnime')}</option>
                   <option value="series">{t('researchTypeSeriesLong')}</option>
@@ -247,7 +247,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-300">
+            <div className="flex flex-wrap items-center gap-4 text-[11px] text-studio-secondary">
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -271,18 +271,18 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
             </div>
 
             <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">{t('researchWikiUrlsLabel')}</label>
+              <label className="text-[10px] text-studio-muted mb-1 block">{t('researchWikiUrlsLabel')}</label>
               <input
                 type="text"
                 value={customUrlsText}
                 onChange={(e) => setCustomUrlsText(e.target.value)}
                 placeholder="https://attackontitan.fandom.com"
-                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1 text-[11px] text-slate-300 outline-none ltr-isolated"
+                className="w-full bg-obsidian-hover border border-obsidian-border rounded-md px-2.5 py-1 text-[11px] text-studio-secondary outline-none ltr-isolated"
               />
             </div>
 
             <div className="flex items-center justify-between pt-1">
-              <span className="text-[10px] text-slate-500">
+              <span className="text-[10px] text-studio-muted">
                 {t('researchSourcesNote')}
               </span>
               <button
@@ -297,7 +297,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
           </form>
 
           {isResearching && liveStage && (
-            <div className="flex items-center gap-2.5 p-3 rounded-lg bg-indigo-950/30 border border-indigo-700/40 text-indigo-200 text-xs">
+            <div className="flex items-center gap-2.5 p-3 rounded-lg bg-indigo-950/30 border border-indigo-700/40 text-accent-indigo text-xs">
               <Loader2 className="w-4 h-4 animate-spin text-brand-primary shrink-0" />
               <span>{liveStage}</span>
             </div>
@@ -314,7 +314,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
                       {previewWork.arabic_title || previewWork.canonical_title}
                     </h4>
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-0.5 ltr-isolated">
+                  <p className="text-[11px] text-studio-secondary mt-0.5 ltr-isolated">
                     {previewWork.canonical_title} • {previewWork.aliases.slice(0, 4).join(' • ')}
                   </p>
                 </div>
@@ -324,14 +324,14 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
               </div>
 
               {targetWorkId && (
-                <div className="flex items-center gap-2 p-2 rounded bg-amber-950/30 border border-amber-700/40 text-amber-200 text-[11px]">
+                <div className="flex items-center gap-2 p-2 rounded bg-amber-950/30 border border-amber-700/40 text-status-warning text-[11px]">
                   <ShieldCheck className="w-4 h-4 shrink-0" />
                   <span>{t('researchMergeProtectNote')}</span>
                 </div>
               )}
 
               {unknownGenders > 0 && (
-                <div className="flex items-center gap-2 p-2 rounded bg-amber-950/40 border border-amber-700/50 text-amber-200 text-[11px]">
+                <div className="flex items-center gap-2 p-2 rounded bg-amber-950/40 border border-amber-700/50 text-status-warning text-[11px]">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
                   <span>{t('researchUnknownGendersWarn', { count: unknownGenders })}</span>
                 </div>
@@ -346,21 +346,21 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-slate-100">{ch.arabic_name}</span>
-                        <span className="text-[10px] text-slate-400 ltr-isolated">({ch.source_name})</span>
+                        <span className="font-semibold text-studio-primary">{ch.arabic_name}</span>
+                        <span className="text-[10px] text-studio-secondary ltr-isolated">({ch.source_name})</span>
                         {ch.role === 'main' && (
                           <span className="px-1.5 py-0.2 rounded bg-brand-primary/20 text-brand-primary text-[9px]">{t('researchRoleMainBadge')}</span>
                         )}
                       </div>
                       {ch.speech_style && (
-                        <p className="text-[10px] text-slate-400 truncate mt-0.5">{ch.speech_style}</p>
+                        <p className="text-[10px] text-studio-secondary truncate mt-0.5">{ch.speech_style}</p>
                       )}
                     </div>
                     <select
                       value={ch.gender}
                       onChange={(e) => handlePreviewGenderChange(ch.id, e.target.value as CharacterGender)}
                       className={`bg-obsidian-hover border rounded px-2 py-1 text-[11px] outline-none ${
-                        ch.gender === 'unknown' ? 'border-amber-500 text-amber-300' : 'border-obsidian-border text-slate-200'
+                        ch.gender === 'unknown' ? 'border-amber-500 text-amber-300' : 'border-obsidian-border text-studio-primary'
                       }`}
                     >
                       <option value="male">{t('charGenderMale')}</option>
@@ -378,7 +378,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
                   {previewWork.terms.slice(0, 10).map((term) => (
                     <span
                       key={term.id}
-                      className="px-2 py-1 rounded bg-obsidian-card border border-obsidian-border text-[10px] text-slate-300"
+                      className="px-2 py-1 rounded bg-obsidian-card border border-obsidian-border text-[10px] text-studio-secondary"
                     >
                       {term.term} ➔ <strong className="text-emerald-400">{term.target}</strong>
                       {term.plural_target ? ` / ${term.plural_target}` : ''}
@@ -391,7 +391,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-1.5 rounded-md bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-300"
+                  className="px-4 py-1.5 rounded-md bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-secondary"
                 >
                   {t('researchCloseBtn')}
                 </button>

@@ -313,11 +313,11 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 space-y-0.5">
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-studio-secondary">
                 {isAr ? 'النموذج المدمج النشط' : 'Active Embedded Model'}
               </div>
               <div
-                className="truncate font-bold text-slate-100 ltr-isolated"
+                className="truncate font-bold text-studio-primary ltr-isolated"
                 title={embeddedModelDisplayName ?? undefined}
               >
                 {embeddedModelDisplayName ||
@@ -334,8 +334,8 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
               onClick={() => void handleToggleEmbeddedEngine()}
               className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
                 isEngineRunning
-                  ? 'border-signal-rose/40 bg-signal-rose/10 text-rose-200 hover:bg-signal-rose/20'
-                  : 'border-signal-emerald/40 bg-signal-emerald/15 text-emerald-200 hover:bg-signal-emerald/25'
+                  ? 'border-signal-rose/40 bg-signal-rose/10 text-status-danger hover:bg-signal-rose/20'
+                  : 'border-signal-emerald/40 bg-signal-emerald/15 text-status-success hover:bg-signal-emerald/25'
               }`}
             >
               {isTogglingEngine || isEngineLoading ? (
@@ -359,7 +359,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
             <button
               type="button"
               onClick={handleOpenEmbeddedManager}
-              className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border border-obsidian-subtle bg-obsidian-card px-2.5 text-xs font-semibold text-slate-100 transition-colors hover:border-brand-primary/60 hover:bg-obsidian-hover"
+              className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border border-obsidian-subtle bg-obsidian-card px-2.5 text-xs font-semibold text-studio-primary transition-colors hover:border-brand-primary/60 hover:bg-obsidian-hover"
             >
               <Settings2 className="h-3.5 w-3.5 text-brand-primary shrink-0" aria-hidden="true" />
               <span className="truncate">
@@ -371,7 +371,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
       ) : isLocal ? (
         <div className="flex flex-col gap-2">
           <div>
-            <label className="text-[11px] text-slate-400 mb-1 block">
+            <label className="text-[11px] text-studio-secondary mb-1 block">
               {isAr ? 'عنوان الخادم المحلي' : 'Local Server URL'}
             </label>
             <input
@@ -380,11 +380,11 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
               value={config.endpoint_url || ''}
               onChange={(e) => setEndpointUrl(e.target.value)}
               placeholder={DEFAULT_PROVIDER_ENDPOINTS[config.provider] || 'http://127.0.0.1:1234/v1'}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 font-mono text-[11px] outline-none"
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary font-mono text-[11px] outline-none"
             />
           </div>
           <div>
-            <label className="text-[11px] text-slate-400 mb-1 block">
+            <label className="text-[11px] text-studio-secondary mb-1 block">
               {isAr
                 ? 'رمز المصادقة المحلي (اختياري — LM Studio)'
                 : 'Local Auth Token (Optional — LM Studio)'}
@@ -411,7 +411,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
                     ? 'رمز اختياري عند تفعيل المصادقة...'
                     : 'Optional token if authentication is enabled...'
                 }
-                className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 font-mono text-[11px] outline-none"
+                className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary font-mono text-[11px] outline-none"
               />
               <button
                 type="button"
@@ -441,7 +441,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
       ) : (
         <div className="flex flex-col gap-2">
           <div>
-            <label className="text-[11px] text-slate-400 mb-1 block">
+            <label className="text-[11px] text-studio-secondary mb-1 block">
               {isAr ? 'مفتاح API' : 'API Key'}
             </label>
             <div className="flex items-center gap-1.5">
@@ -462,7 +462,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
                   } catch {}
                 }}
                 placeholder="sk-..."
-                className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 font-mono text-[11px] outline-none"
+                className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary font-mono text-[11px] outline-none"
               />
               <button
                 type="button"
@@ -489,13 +489,13 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
             </div>
           </div>
           <div>
-            <label className="text-[11px] text-slate-400 mb-1 flex items-center justify-between">
+            <label className="text-[11px] text-studio-secondary mb-1 flex items-center justify-between">
               <span>
                 {isAr
                   ? 'عنوان خادم مخصص أو وسيط (اختياري)'
                   : 'Custom Server or Proxy URL (Optional)'}
               </span>
-              <span className="text-[10px] text-slate-500">
+              <span className="text-[10px] text-studio-muted">
                 {isAr ? 'خادم وسيط' : 'Proxy'}
               </span>
             </label>
@@ -505,7 +505,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
               value={config.endpoint_url || ''}
               onChange={(e) => setEndpointUrl(e.target.value)}
               placeholder="https://api.openai.com/v1"
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 font-mono text-[11px] outline-none"
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary font-mono text-[11px] outline-none"
             />
           </div>
         </div>

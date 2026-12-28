@@ -85,7 +85,9 @@ pub fn build_hardware_capabilities(
         None => (available_ram_mb * 60) / 100,
     };
 
-    let recommended_backend = if !is_cpu_only {
+    let recommended_backend = if !is_cpu_only && cuda_available {
+        BackendKind::Cuda
+    } else if !is_cpu_only {
         BackendKind::Vulkan
     } else if has_avx2 {
         BackendKind::CpuAvx2
@@ -284,7 +286,7 @@ mod tests {
         assert!(hw.is_hybrid_laptop);
         assert!(hw.cuda_available);
         assert!(!hw.is_cpu_only);
-        assert_eq!(hw.recommended_backend, BackendKind::Vulkan);
+        assert_eq!(hw.recommended_backend, BackendKind::Cuda);
         assert_eq!(hw.usable_memory_mb, 8188 - 1228);
         assert_eq!(hw.free_disk_mb, 15000);
         assert_eq!(
@@ -344,5 +346,67 @@ mod tests {
         assert_eq!(vendor_from_id(0x1002), GpuVendor::Amd);
         assert_eq!(vendor_from_id(0x8086), GpuVendor::Intel);
         assert_eq!(vendor_from_id(0x1414), GpuVendor::Unknown);
+    }
+
+    #[test]
+    fn nvidia_gpu_recommends_cuda() {
+        let gpus = vec![gpu(
+            "NVIDIA GeForce RTX 4090",
+            GpuVendor::Nvidia,
+            0x10DE,
+            24564,
+            16384,
+            true,
+            false,
+        )];
+
+        let hw = build_hardware_capabilities(gpus, 32768, 24000, 50000, 16, true);
+        assert!(!hw.is_cpu_only);
+        assert!(hw.cuda_available);
+        assert_eq!(hw.recommended_backend, BackendKind::Cuda);
+    }
+
+    #[test]
+    fn amd_and_intel_gpus_recommend_vulkan() {
+        let amd_gpus = vec![gpu(
+            "AMD Radeon RX 7900 XTX",
+            GpuVendor::Amd,
+            0x1002,
+            24576,
+            16384,
+            true,
+            false,
+        )];
+        let hw_amd = build_hardware_capabilities(amd_gpus, 32768, 24000, 50000, 16, true);
+        assert!(!hw_amd.is_cpu_only);
+        assert!(!hw_amd.cuda_available);
+        assert_eq!(hw_amd.recommended_backend, BackendKind::Vulkan);
+
+        let intel_gpus = vec![gpu(
+            "Intel Arc A770",
+            GpuVendor::Intel,
+            0x8086,
+            16384,
+            16384,
+            true,
+            false,
+        )];
+        let hw_intel = build_hardware_capabilities(intel_gpus, 32768, 24000, 50000, 16, true);
+        assert!(!hw_intel.is_cpu_only);
+        assert!(!hw_intel.cuda_available);
+        assert_eq!(hw_intel.recommended_backend, BackendKind::Vulkan);
+    }
+
+    #[test]
+    fn no_gpu_recommends_cpu_backend() {
+        let hw_avx2 = build_hardware_capabilities(Vec::new(), 8192, 5000, 2048, 4, true);
+        assert!(hw_avx2.is_cpu_only);
+        assert!(!hw_avx2.cuda_available);
+        assert_eq!(hw_avx2.recommended_backend, BackendKind::CpuAvx2);
+
+        let hw_no_avx = build_hardware_capabilities(Vec::new(), 8192, 5000, 2048, 4, false);
+        assert!(hw_no_avx.is_cpu_only);
+        assert!(!hw_no_avx.cuda_available);
+        assert_eq!(hw_no_avx.recommended_backend, BackendKind::CpuNoAvx);
     }
 }

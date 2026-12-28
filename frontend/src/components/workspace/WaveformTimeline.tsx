@@ -830,7 +830,7 @@ export const WaveformTimeline: React.FC = () => {
           style={{ width: '100%', height: '100%', display: 'block', cursor: cursorStyle, touchAction: 'none' }}
         />
         {!mediaPath && cuesRef.current.length === 0 && (
-          <div className="absolute inset-0 pointer-events-none flex items-center justify-center text-xs text-slate-500">
+          <div className="absolute inset-0 pointer-events-none flex items-center justify-center text-xs text-studio-muted">
             {t('waveformNoMedia')}
           </div>
         )}

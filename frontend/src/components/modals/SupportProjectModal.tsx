@@ -80,11 +80,11 @@ export const SupportProjectModal: React.FC = () => {
             <div className="min-w-0">
               <h2
                 id="support-project-modal-title"
-                className="text-sm font-semibold text-slate-100 leading-snug"
+                className="text-sm font-semibold text-studio-primary leading-snug"
               >
                 {t('supportModalTitle')}
               </h2>
-              <p className="text-[11px] text-slate-400 mt-0.5">
+              <p className="text-[11px] text-studio-secondary mt-0.5">
                 {t('supportModalBadge')}
               </p>
             </div>
@@ -93,7 +93,7 @@ export const SupportProjectModal: React.FC = () => {
             type="button"
             onClick={handleDismiss}
             aria-label={t('closeBtn')}
-            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-obsidian-hover transition-colors shrink-0"
+            className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-obsidian-hover transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -102,17 +102,17 @@ export const SupportProjectModal: React.FC = () => {
         {/* Body */}
         <div className="p-5 flex flex-col gap-4">
           {milestoneText && (
-            <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-950/35 border border-brand-primary/30 text-xs text-amber-200 leading-relaxed">
+            <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-950/35 border border-brand-primary/30 text-xs text-status-warning leading-relaxed">
               <Sparkles className="w-4 h-4 text-brand-primary shrink-0 mt-0.5" />
               <span>{milestoneText}</span>
             </div>
           )}
 
           <div className="space-y-1.5">
-            <p className="text-xs font-medium text-slate-200 leading-relaxed">
+            <p className="text-xs font-medium text-studio-primary leading-relaxed">
               {t('supportModalSubtitle')}
             </p>
-            <p className="text-xs text-slate-400 leading-relaxed">
+            <p className="text-xs text-studio-secondary leading-relaxed">
               {t('supportModalDescription')}
             </p>
           </div>
@@ -128,15 +128,15 @@ export const SupportProjectModal: React.FC = () => {
                   <Coffee className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-100 group-hover:text-brand-primary transition-colors">
+                  <div className="text-xs font-semibold text-studio-primary group-hover:text-brand-primary transition-colors">
                     {t('supportKofiTitle')}
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate">
+                  <div className="text-[11px] text-studio-secondary truncate">
                     {t('supportKofiDesc')}
                   </div>
                 </div>
               </div>
-              <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-brand-primary transition-colors shrink-0" />
+              <ExternalLink className="w-3.5 h-3.5 text-studio-muted group-hover:text-brand-primary transition-colors shrink-0" />
             </button>
 
             <button
@@ -149,15 +149,15 @@ export const SupportProjectModal: React.FC = () => {
                   <Heart className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-100 group-hover:text-emerald-300 transition-colors">
+                  <div className="text-xs font-semibold text-studio-primary group-hover:text-emerald-300 transition-colors">
                     {t('supportCreatorsSaTitle')}
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate">
+                  <div className="text-[11px] text-studio-secondary truncate">
                     {t('supportCreatorsSaDesc')}
                   </div>
                 </div>
               </div>
-              <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 transition-colors shrink-0" />
+              <ExternalLink className="w-3.5 h-3.5 text-studio-muted group-hover:text-emerald-400 transition-colors shrink-0" />
             </button>
 
             <button
@@ -170,15 +170,15 @@ export const SupportProjectModal: React.FC = () => {
                   <Star className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-100 group-hover:text-signal-cyan transition-colors">
+                  <div className="text-xs font-semibold text-studio-primary group-hover:text-signal-cyan transition-colors">
                     {t('supportGithubStarTitle')}
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate">
+                  <div className="text-[11px] text-studio-secondary truncate">
                     {t('supportGithubStarDesc')}
                   </div>
                 </div>
               </div>
-              <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-signal-cyan transition-colors shrink-0" />
+              <ExternalLink className="w-3.5 h-3.5 text-studio-muted group-hover:text-signal-cyan transition-colors shrink-0" />
             </button>
           </div>
         </div>
@@ -188,14 +188,14 @@ export const SupportProjectModal: React.FC = () => {
           <button
             type="button"
             onClick={dontShowAgain}
-            className="px-2.5 py-1.5 rounded-md text-[11px] text-slate-400 hover:text-slate-200 hover:bg-obsidian-hover transition-colors"
+            className="px-2.5 py-1.5 rounded-md text-[11px] text-studio-secondary hover:text-studio-primary hover:bg-obsidian-hover transition-colors"
           >
             {t('supportDontShowAgain')}
           </button>
           <button
             type="button"
             onClick={remindLater}
-            className="px-3.5 py-1.5 rounded-md bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-xs font-medium text-slate-200 transition-colors"
+            className="px-3.5 py-1.5 rounded-md bg-obsidian-canvas hover:bg-obsidian-hover border border-obsidian-border text-xs font-medium text-studio-primary transition-colors"
           >
             {t('supportRemindLater')}
           </button>

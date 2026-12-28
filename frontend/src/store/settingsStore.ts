@@ -81,6 +81,65 @@ export const DEFAULT_TRANSLATION_PRESETS: TranslationPresetSpec[] = [
   },
 ];
 
+export type AppTheme = 'default' | 'light' | 'dark' | 'oled';
+export type EmbeddedBackendPref = 'auto' | 'cuda' | 'vulkan' | 'cpu';
+
+const THEME_STORAGE_KEY = 'subnova_theme_v1';
+const EMBEDDED_BACKEND_STORAGE_KEY = 'subnova_embedded_backend_v1';
+
+export function isValidAppTheme(value: unknown): value is AppTheme {
+  return value === 'default' || value === 'light' || value === 'dark' || value === 'oled';
+}
+
+export function applyThemeToDocument(theme: AppTheme) {
+  if (typeof document === 'undefined') return;
+  const el = document.documentElement;
+  el.dataset.theme = theme;
+  if (theme === 'light') {
+    el.classList.remove('dark');
+  } else {
+    el.classList.add('dark');
+  }
+}
+
+function getStoredTheme(): AppTheme {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (isValidAppTheme(raw)) return raw;
+    }
+  } catch {}
+  return 'default';
+}
+
+function saveThemeToStorage(theme: AppTheme) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    }
+  } catch {}
+}
+
+function getStoredEmbeddedBackendPref(): EmbeddedBackendPref {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(EMBEDDED_BACKEND_STORAGE_KEY);
+      if (raw === 'auto' || raw === 'cuda' || raw === 'vulkan' || raw === 'cpu') {
+        return raw;
+      }
+    }
+  } catch {}
+  return 'auto';
+}
+
+function saveEmbeddedBackendPref(pref: EmbeddedBackendPref) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(EMBEDDED_BACKEND_STORAGE_KEY, pref);
+    }
+  } catch {}
+}
+
 interface SettingsState {
   config: TranslationConfig;
   presets: TranslationPresetSpec[];
@@ -90,6 +149,10 @@ interface SettingsState {
   availableModelDetails: ProviderModelInfo[];
   isLoadingModels: boolean;
   reducedVisualEffects: boolean;
+  theme: AppTheme;
+  embeddedBackendPref: EmbeddedBackendPref;
+  setTheme: (theme: AppTheme) => void;
+  setEmbeddedBackendPref: (pref: EmbeddedBackendPref) => void;
   setProvider: (provider: TranslationConfig['provider']) => void;
   setModel: (model: string) => void;
   setEndpointUrl: (url: string) => void;
@@ -420,6 +483,9 @@ if (shouldPersistBidiMigration) {
   saveConfigToStorage(initialConfig);
 }
 
+const initialTheme = getStoredTheme();
+applyThemeToDocument(initialTheme);
+
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   config: initialConfig,
   presets: DEFAULT_TRANSLATION_PRESETS,
@@ -435,6 +501,20 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   availableModelDetails: [],
   isLoadingModels: false,
   reducedVisualEffects: getStoredReducedVisualEffects(),
+  theme: initialTheme,
+  embeddedBackendPref: getStoredEmbeddedBackendPref(),
+
+  setTheme: (theme) => {
+    const safeTheme: AppTheme = isValidAppTheme(theme) ? theme : 'default';
+    applyThemeToDocument(safeTheme);
+    saveThemeToStorage(safeTheme);
+    set({ theme: safeTheme });
+  },
+
+  setEmbeddedBackendPref: (embeddedBackendPref) => {
+    saveEmbeddedBackendPref(embeddedBackendPref);
+    set({ embeddedBackendPref });
+  },
 
   setProvider: (provider) => {
     const { config: cur, apiKeys, endpoints } = get();

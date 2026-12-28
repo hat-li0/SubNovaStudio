@@ -482,10 +482,10 @@ export const QAInspector: React.FC = () => {
   ]);
 
   return (
-    <div className="flex flex-col h-full bg-obsidian-card p-4 text-xs text-slate-300 gap-3.5 overflow-y-auto select-none">
+    <div className="flex flex-col h-full bg-obsidian-card p-4 text-xs text-studio-secondary gap-3.5 overflow-y-auto select-none">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-obsidian-border pb-2 gap-2">
-        <div className="flex items-center gap-1.5 font-semibold text-slate-200 min-w-0">
+        <div className="flex items-center gap-1.5 font-semibold text-studio-primary min-w-0">
           <ShieldCheck className="w-4 h-4 text-indigo-400 shrink-0" />
           <span className="truncate">{t('qaPanelHeader')}</span>
         </div>
@@ -500,8 +500,8 @@ export const QAInspector: React.FC = () => {
             disabled={!isReviewMode && filteredWarnings.length === 0}
             className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold border transition-colors disabled:opacity-40 ${
               isReviewMode
-                ? 'bg-amber-600/25 border-amber-500/60 text-amber-200 hover:bg-amber-600/35'
-                : 'bg-obsidian-hover border-obsidian-border text-slate-300 hover:text-white hover:border-indigo-500/50'
+                ? 'bg-amber-600/25 border-amber-500/60 text-status-warning hover:bg-amber-600/35'
+                : 'bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-white hover:border-indigo-500/50'
             }`}
           >
             <Keyboard className="w-3 h-3" />
@@ -510,7 +510,7 @@ export const QAInspector: React.FC = () => {
           <button
             onClick={() => runLint(true)}
             disabled={isLinting}
-            className="text-slate-400 hover:text-slate-200 p-1 rounded hover:bg-obsidian-hover transition-colors"
+            className="text-studio-secondary hover:text-studio-primary p-1 rounded hover:bg-obsidian-hover transition-colors"
             title={t('qaRescanTitle')}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLinting ? 'animate-spin' : ''}`} />
@@ -519,8 +519,8 @@ export const QAInspector: React.FC = () => {
       </div>
 
       {/* Disambiguation Diacritics Opt-In Toggle */}
-      <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-obsidian-canvas border border-obsidian-border cursor-pointer hover:border-slate-700 transition-colors">
-        <span className="text-[11px] text-slate-300 font-medium">{t('qaDiacriticsToggle')}</span>
+      <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-obsidian-canvas border border-obsidian-border cursor-pointer hover:border-studio-border transition-colors">
+        <span className="text-[11px] text-studio-secondary font-medium">{t('qaDiacriticsToggle')}</span>
         <input
           type="checkbox"
           checked={checkDiacritics}
@@ -542,14 +542,14 @@ export const QAInspector: React.FC = () => {
               <span>{t('qaReviewPreRoll')}</span>
             </div>
             {filteredWarnings.length > 0 && (
-              <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-700/50 text-amber-200 text-[10px] font-mono tabular-nums">
+              <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-700/50 text-status-warning text-[10px] font-mono tabular-nums">
                 {reviewIndex + 1} / {filteredWarnings.length}
               </span>
             )}
           </div>
 
           {!activeReviewIssue || !activeReviewCue ? (
-            <p className="text-[11px] text-slate-400 text-center py-3">{t('qaReviewEmpty')}</p>
+            <p className="text-[11px] text-studio-secondary text-center py-3">{t('qaReviewEmpty')}</p>
           ) : (
             <>
               <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -559,7 +559,7 @@ export const QAInspector: React.FC = () => {
                 <span className="text-[10px] text-amber-300 truncate">{activeReviewIssue.message}</span>
               </div>
 
-              <div className="p-2 rounded bg-obsidian-card border border-obsidian-border text-[11px] text-slate-400 ltr-isolated">
+              <div className="p-2 rounded bg-obsidian-card border border-obsidian-border text-[11px] text-studio-secondary ltr-isolated">
                 {activeReviewCue.text}
               </div>
 
@@ -571,13 +571,13 @@ export const QAInspector: React.FC = () => {
                     onChange={(e) => setInlineDraft(e.target.value)}
                     rows={2}
                     dir="rtl"
-                    className="w-full bg-obsidian-hover border border-indigo-500/60 rounded px-2.5 py-1.5 text-xs text-slate-100 font-arabic outline-none resize-none"
+                    className="w-full bg-obsidian-hover border border-indigo-500/60 rounded px-2.5 py-1.5 text-xs text-studio-primary font-arabic outline-none resize-none"
                   />
                   <div className="flex items-center justify-end gap-1.5">
                     <button
                       type="button"
                       onClick={() => setIsEditingInline(false)}
-                      className="px-2 py-1 rounded bg-obsidian-hover border border-obsidian-border text-slate-300 text-[10px]"
+                      className="px-2 py-1 rounded bg-obsidian-hover border border-obsidian-border text-studio-secondary text-[10px]"
                     >
                       {t('confirmCancel')}
                     </button>
@@ -595,7 +595,7 @@ export const QAInspector: React.FC = () => {
                 <div
                   dir="rtl"
                   onDoubleClick={handleOpenInlineEdit}
-                  className="p-2 rounded bg-obsidian-hover/60 border border-obsidian-border text-xs text-slate-100 font-arabic min-h-[2.25rem]"
+                  className="p-2 rounded bg-obsidian-hover/60 border border-obsidian-border text-xs text-studio-primary font-arabic min-h-[2.25rem]"
                 >
                   {activeReviewCue.translated_text || t('clickToTranslate')}
                 </div>
@@ -618,9 +618,9 @@ export const QAInspector: React.FC = () => {
                           key={idx}
                           type="button"
                           onClick={() => handleApplyAlternative(alt.translation)}
-                          className="text-start p-1.5 rounded bg-cyan-950/40 hover:bg-cyan-900/50 border border-cyan-700/40 text-[11px] text-slate-100 transition-colors flex items-start gap-2"
+                          className="text-start p-1.5 rounded bg-cyan-950/40 hover:bg-cyan-900/50 border border-cyan-700/40 text-[11px] text-studio-primary transition-colors flex items-start gap-2"
                         >
-                          <span className="px-1.5 py-0.2 rounded bg-cyan-900/80 text-cyan-200 font-mono text-[9px] shrink-0 mt-0.5">
+                          <span className="px-1.5 py-0.2 rounded bg-cyan-900/80 text-accent-primary font-mono text-[9px] shrink-0 mt-0.5">
                             {idx + 1}
                           </span>
                           <span dir="rtl" className="font-arabic flex-1">
@@ -646,7 +646,7 @@ export const QAInspector: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleOpenInlineEdit}
-                  className="px-2 py-1 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 text-[10px] inline-flex items-center gap-1"
+                  className="px-2 py-1 rounded bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-primary text-[10px] inline-flex items-center gap-1"
                 >
                   <Edit3 className="w-3 h-3" />
                   <span>{t('qaReviewEdit')}</span>
@@ -655,7 +655,7 @@ export const QAInspector: React.FC = () => {
                   type="button"
                   disabled={isLoadingAlts}
                   onClick={handleLoadAlternatives}
-                  className="px-2 py-1 rounded bg-cyan-950/70 hover:bg-cyan-900/70 border border-cyan-700/50 text-cyan-200 text-[10px] inline-flex items-center gap-1 disabled:opacity-50"
+                  className="px-2 py-1 rounded bg-cyan-950/70 hover:bg-cyan-900/70 border border-cyan-700/50 text-accent-primary text-[10px] inline-flex items-center gap-1 disabled:opacity-50"
                 >
                   <Sparkles className="w-3 h-3" />
                   <span>{t('qaReviewAlternatives')}</span>
@@ -663,7 +663,7 @@ export const QAInspector: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleReplayOrTogglePlay}
-                  className="px-2 py-1 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 text-[10px] inline-flex items-center gap-1"
+                  className="px-2 py-1 rounded bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-primary text-[10px] inline-flex items-center gap-1"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>{t('qaReviewReplay')}</span>
@@ -673,7 +673,7 @@ export const QAInspector: React.FC = () => {
                     type="button"
                     onClick={goPrevIssue}
                     title={t('qaReviewPrev')}
-                    className="p-1 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-300"
+                    className="p-1 rounded bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-secondary"
                   >
                     <ChevronRight className="w-3.5 h-3.5 rtl:rotate-0 ltr:rotate-180" />
                   </button>
@@ -681,7 +681,7 @@ export const QAInspector: React.FC = () => {
                     type="button"
                     onClick={goNextIssue}
                     title={t('qaReviewNext')}
-                    className="p-1 rounded bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-300"
+                    className="p-1 rounded bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-secondary"
                   >
                     <ChevronLeft className="w-3.5 h-3.5 rtl:rotate-0 ltr:rotate-180" />
                   </button>
@@ -689,7 +689,7 @@ export const QAInspector: React.FC = () => {
               </div>
 
               {/* Compact RTL-safe Hotkey Legend */}
-              <div className="text-[10px] text-slate-400 border-t border-obsidian-border pt-1.5 leading-relaxed">
+              <div className="text-[10px] text-studio-secondary border-t border-obsidian-border pt-1.5 leading-relaxed">
                 {t('qaReviewShortcuts')}
               </div>
             </>
@@ -706,19 +706,19 @@ export const QAInspector: React.FC = () => {
       )}
       <div className="grid grid-cols-3 gap-2">
         <div className="bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border flex flex-col items-center">
-          <span className="text-[10px] text-slate-400">{t('qaStatErrors')}</span>
-          <span className={`text-base font-mono font-bold ${errorCount > 0 ? 'text-rose-400' : 'text-slate-500'}`}>
+          <span className="text-[10px] text-studio-secondary">{t('qaStatErrors')}</span>
+          <span className={`text-base font-mono font-bold ${errorCount > 0 ? 'text-rose-400' : 'text-studio-muted'}`}>
             {errorCount}
           </span>
         </div>
         <div className="bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border flex flex-col items-center">
-          <span className="text-[10px] text-slate-400">{t('qaStatWarnings')}</span>
-          <span className={`text-base font-mono font-bold ${warningCount > 0 ? 'text-amber-400' : 'text-slate-500'}`}>
+          <span className="text-[10px] text-studio-secondary">{t('qaStatWarnings')}</span>
+          <span className={`text-base font-mono font-bold ${warningCount > 0 ? 'text-amber-400' : 'text-studio-muted'}`}>
             {warningCount}
           </span>
         </div>
         <div className="bg-obsidian-canvas p-2.5 rounded-md border border-obsidian-border flex flex-col items-center">
-          <span className="text-[10px] text-slate-400">{t('qaStatClean')}</span>
+          <span className="text-[10px] text-studio-secondary">{t('qaStatClean')}</span>
           <span className="text-base font-mono font-bold text-emerald-400">
             {Math.max(0, cues.length - new Set(qaWarnings.map((w) => w.cue_id)).size)}
           </span>
@@ -750,7 +750,7 @@ export const QAInspector: React.FC = () => {
                 ✕
               </button>
             </div>
-            <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-300 tabular-nums">
+            <div className="flex flex-wrap gap-1.5 text-[10px] text-studio-secondary tabular-nums">
               {lastFixSummary.bidi_fixes > 0 && (
                 <span className="px-1.5 py-0.5 rounded bg-obsidian-canvas border border-obsidian-border">
                   {t('qcSummaryBidi')}: {lastFixSummary.bidi_fixes}
@@ -779,7 +779,7 @@ export const QAInspector: React.FC = () => {
               <span className="px-1.5 py-0.5 rounded bg-obsidian-canvas border border-obsidian-border text-amber-300">
                 {t('qcSummarySkippedLocked')}: {lastFixSummary.skipped_locked_cues}
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-obsidian-canvas border border-obsidian-border text-slate-400">
+              <span className="px-1.5 py-0.5 rounded bg-obsidian-canvas border border-obsidian-border text-studio-secondary">
                 {t('qcSummaryRemaining')}: {lastFixSummary.remaining_issues}
               </span>
             </div>
@@ -817,8 +817,8 @@ export const QAInspector: React.FC = () => {
             onClick={() => setCategoryFilter('all')}
             className={`px-2 py-0.5 rounded text-[10px] border transition-colors tabular-nums ${
               categoryFilter === 'all'
-                ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200 font-semibold'
-                : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:text-slate-200'
+                ? 'bg-indigo-600/25 border-indigo-500 text-accent-indigo font-semibold'
+                : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:text-studio-primary'
             }`}
           >
             {t('qcCatAll')} ({activeList.length})
@@ -833,8 +833,8 @@ export const QAInspector: React.FC = () => {
                 onClick={() => setCategoryFilter(categoryFilter === key ? 'all' : key)}
                 className={`px-2 py-0.5 rounded text-[10px] border transition-colors tabular-nums ${
                   categoryFilter === key
-                    ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200 font-semibold'
-                    : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:text-slate-200'
+                    ? 'bg-indigo-600/25 border-indigo-500 text-accent-indigo font-semibold'
+                    : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:text-studio-primary'
                 }`}
               >
                 {label} ({count})
@@ -860,7 +860,7 @@ export const QAInspector: React.FC = () => {
               className={`px-2 py-0.5 rounded text-[10px] border transition-colors ${
                 severityFilter === sev
                   ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
-                  : 'bg-obsidian-canvas border-obsidian-border text-slate-400'
+                  : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary'
               }`}
             >
               {lbl}
@@ -874,8 +874,8 @@ export const QAInspector: React.FC = () => {
         {filteredWarnings.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 text-emerald-400 gap-2">
             <CheckCircle className="w-8 h-8 stroke-1" />
-            <p className="font-medium text-slate-200">{t('qaNoViolationsView')}</p>
-            <p className="text-[11px] text-slate-500">{t('qaAllAlignedDesc')}</p>
+            <p className="font-medium text-studio-primary">{t('qaNoViolationsView')}</p>
+            <p className="text-[11px] text-studio-muted">{t('qaAllAlignedDesc')}</p>
           </div>
         ) : (
           <>
@@ -924,7 +924,7 @@ export const QAInspector: React.FC = () => {
                               e.stopPropagation();
                               handleCondenseCues([warning.cue_id], warning.cue_id);
                             }}
-                            className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-cyan-950/80 hover:bg-cyan-900 text-cyan-200 border border-cyan-700/60 disabled:opacity-50 transition-colors"
+                            className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-cyan-950/80 hover:bg-cyan-900 text-accent-primary border border-cyan-700/60 disabled:opacity-50 transition-colors"
                           >
                             <Sparkles className="w-2.5 h-2.5" />
                             <span>{condensingCueId === warning.cue_id ? t('qaCondensingShort') : t('qaCondenseShort')}</span>
@@ -938,7 +938,7 @@ export const QAInspector: React.FC = () => {
                       )}
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-300 leading-normal">{warning.message}</p>
+                  <p className="text-[11px] text-studio-secondary leading-normal">{warning.message}</p>
                 </div>
               </div>
             ))}

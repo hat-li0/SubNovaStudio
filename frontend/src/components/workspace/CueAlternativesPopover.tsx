@@ -131,15 +131,15 @@ export const CueAlternativesPopover: React.FC<Props> = ({
       role="dialog"
       aria-label={t('altAriaLabel', { id: cue.id })}
       style={{ top: pos.top, left: pos.left, width: pos.width }}
-      className="fixed z-50 rounded-lg bg-obsidian-card border border-obsidian-border shadow-2xl shadow-black/60 p-3 text-xs text-slate-200 flex flex-col gap-2.5"
+      className="fixed z-50 rounded-lg bg-obsidian-card border border-obsidian-border shadow-2xl shadow-black/60 p-3 text-xs text-studio-primary flex flex-col gap-2.5"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-obsidian-border pb-2">
-        <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+        <div className="flex items-center gap-1.5 font-semibold text-studio-primary">
           <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
           <span>{t('altHeader')}</span>
-          <span className="font-mono text-[10px] text-slate-400 ltr-isolated">#{cue.id}</span>
+          <span className="font-mono text-[10px] text-studio-secondary ltr-isolated">#{cue.id}</span>
         </div>
         <div className="flex items-center gap-1">
           {!isLocked && (
@@ -149,7 +149,7 @@ export const CueAlternativesPopover: React.FC<Props> = ({
               onClick={fetchAlternatives}
               title={t('altRegenerateTitle')}
               aria-label={t('altRegenerateAria')}
-              className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-cyan-300 disabled:opacity-40 transition-colors"
+              className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-cyan-300 disabled:opacity-40 transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -158,7 +158,7 @@ export const CueAlternativesPopover: React.FC<Props> = ({
             type="button"
             onClick={onClose}
             aria-label={t('altCloseAria')}
-            className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-white transition-colors"
+            className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white transition-colors"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -167,7 +167,7 @@ export const CueAlternativesPopover: React.FC<Props> = ({
 
       {/* 4 Required UI States */}
       {isLocked ? (
-        <div className="flex items-center gap-2 p-3 rounded-md bg-indigo-950/50 border border-indigo-700/50 text-indigo-200 text-[11px]">
+        <div className="flex items-center gap-2 p-3 rounded-md bg-indigo-950/50 border border-indigo-700/50 text-accent-indigo text-[11px]">
           <Lock className="w-4 h-4 shrink-0" />
           <span>{t('altLockedHint')}</span>
         </div>
@@ -177,7 +177,7 @@ export const CueAlternativesPopover: React.FC<Props> = ({
           <span className="text-[11px]">{t('altGenerating')}</span>
         </div>
       ) : error ? (
-        <div className="flex flex-col gap-2 p-2.5 rounded-md bg-rose-950/60 border border-rose-800/50 text-rose-200 text-[11px]">
+        <div className="flex flex-col gap-2 p-2.5 rounded-md bg-rose-950/60 border border-rose-800/50 text-status-danger text-[11px]">
           <div className="flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
             <span className="leading-relaxed">{error}</span>
@@ -191,7 +191,7 @@ export const CueAlternativesPopover: React.FC<Props> = ({
           </button>
         </div>
       ) : alternatives.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 py-5 text-slate-400 text-[11px] text-center">
+        <div className="flex flex-col items-center gap-2 py-5 text-studio-secondary text-[11px] text-center">
           <span>{t('altEmpty')}</span>
           <button
             type="button"
@@ -218,14 +218,14 @@ export const CueAlternativesPopover: React.FC<Props> = ({
                   </span>
                   <span
                     className={`font-mono text-[10px] ltr-isolated ${
-                      highCps ? 'text-amber-300' : 'text-slate-400'
+                      highCps ? 'text-amber-300' : 'text-studio-secondary'
                     }`}
                   >
                     {len}c • {cps.toFixed(1)} CPS
                   </span>
                 </div>
                 <p
-                  className="text-sm leading-relaxed text-emerald-200 select-text"
+                  className="text-sm leading-relaxed text-status-success select-text"
                   style={{ fontFamily: getArabicFontCssFamily(arabicFont) }}
                 >
                   {alt.translation.replace(/\\N/g, '\n')}

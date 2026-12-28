@@ -198,12 +198,12 @@ export const ModelRecommendationCard: React.FC<
             <Sparkles className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h3 className="text-base font-semibold text-slate-100">
+            <h3 className="text-base font-semibold text-studio-primary">
               {isAr
                 ? 'النموذج الموصى به لجهازك'
                 : 'Recommended Model for Your PC'}
             </h3>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-studio-secondary">
               {isAr
                 ? 'اختيار محسوب بناءً على سعة الذاكرة الفعلية لتجنب البطء أو الانهيار'
                 : 'Calculated from available memory to avoid slowdowns or crashes'}
@@ -231,13 +231,13 @@ export const ModelRecommendationCard: React.FC<
           {recommendation.is_hybrid_override && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-lg border border-brand-primary/50 bg-brand-primary/10 px-3.5 py-3 text-sm text-amber-200"
+              className="flex items-start gap-2.5 rounded-lg border border-brand-primary/50 bg-brand-primary/10 px-3.5 py-3 text-sm text-status-warning"
             >
               <AlertTriangle
                 className="mt-0.5 h-4 w-4 shrink-0 text-brand-primary"
                 aria-hidden="true"
               />
-              <p className={`${isAr ? 'arabic-text ' : ''}text-xs leading-relaxed text-amber-100`}>
+              <p className={`${isAr ? 'arabic-text ' : ''}text-xs leading-relaxed text-status-warning`}>
                 {hybridWarningText}
               </p>
             </div>
@@ -249,7 +249,7 @@ export const ModelRecommendationCard: React.FC<
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="ltr-isolated text-base font-bold text-slate-100">
+                    <span className="ltr-isolated text-base font-bold text-studio-primary">
                       {activeModel.display_name}
                     </span>
                     {recommendation.recommended_model?.id ===
@@ -259,58 +259,58 @@ export const ModelRecommendationCard: React.FC<
                       </span>
                     )}
                   </div>
-                  <div className="ltr-isolated mt-1 truncate text-xs text-slate-400">
+                  <div className="ltr-isolated mt-1 truncate text-xs text-studio-secondary">
                     {activeModel.filename}
                   </div>
                 </div>
 
-                <span className="text-xs font-medium text-slate-300">
+                <span className="text-xs font-medium text-studio-secondary">
                   {getTierLabel(activeModel.tier, isAr)}
                 </span>
               </div>
 
               {/* Key specs row */}
-              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-300">
+              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-studio-secondary">
                 <div className="flex items-center gap-1.5">
                   <HardDriveDownload
-                    className="h-3.5 w-3.5 text-slate-400"
+                    className="h-3.5 w-3.5 text-studio-secondary"
                     aria-hidden="true"
                   />
-                  <span className="text-slate-400">
+                  <span className="text-studio-secondary">
                     {isAr ? 'حجم التنزيل:' : 'Download size:'}
                   </span>
-                  <span className="ltr-isolated tabular-nums font-semibold text-slate-100">
+                  <span className="ltr-isolated tabular-nums font-semibold text-studio-primary">
                     {formatSizeGb(activeModel.size_bytes)}
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Gauge
-                    className="h-3.5 w-3.5 text-slate-400"
+                    className="h-3.5 w-3.5 text-studio-secondary"
                     aria-hidden="true"
                   />
                   {hasMeasuredSpeed(activeModel) ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-md border border-signal-emerald/45 bg-signal-emerald/15 px-2 py-0.5 text-xs font-semibold text-emerald-200">
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-signal-emerald/45 bg-signal-emerald/15 px-2 py-0.5 text-xs font-semibold text-status-success">
                       <CheckCircle2 className="h-3.5 w-3.5 text-signal-emerald" aria-hidden="true" />
                       <span>{t('localAiSpeedMeasured')}:</span>
-                      <span className="ltr-isolated tabular-nums font-bold text-emerald-100">
+                      <span className="ltr-isolated tabular-nums font-bold text-status-success">
                         ~{Math.round(activeModel.measured_tok_s)} tok/s
                       </span>
                     </span>
                   ) : (
                     <>
-                      <span className="text-slate-400">
+                      <span className="text-studio-secondary">
                         {isAr ? 'السرعة:' : 'Speed:'}
                       </span>
                       {activeSpeedTier && (
-                        <span className="font-semibold text-slate-100">
+                        <span className="font-semibold text-studio-primary">
                           {activeSpeedTier}
                         </span>
                       )}
-                      <span className="ltr-isolated tabular-nums font-semibold text-slate-100">
+                      <span className="ltr-isolated tabular-nums font-semibold text-studio-primary">
                         {formatSpeedRange(activeModel)}
                       </span>
-                      <span className="rounded border border-obsidian-subtle bg-obsidian-hover px-1.5 py-0.5 text-[11px] font-medium text-slate-300">
+                      <span className="rounded border border-obsidian-subtle bg-obsidian-hover px-1.5 py-0.5 text-[11px] font-medium text-studio-secondary">
                         {t('localAiSpeedEstimated')}
                       </span>
                       {(recommendation.is_hybrid_override || recommendation.suggested_ngl <= 0) && (
@@ -330,13 +330,13 @@ export const ModelRecommendationCard: React.FC<
 
                 <div className="flex items-center gap-1.5">
                   <Cpu
-                    className="h-3.5 w-3.5 text-slate-400"
+                    className="h-3.5 w-3.5 text-studio-secondary"
                     aria-hidden="true"
                   />
-                  <span className="text-slate-400">
+                  <span className="text-studio-secondary">
                     {isAr ? 'طبقات البطاقة:' : 'GPU layers:'}
                   </span>
-                  <span className="ltr-isolated tabular-nums font-semibold text-slate-100">
+                  <span className="ltr-isolated tabular-nums font-semibold text-studio-primary">
                     {recommendation.suggested_ngl === 99
                       ? `GPU (${activeModel.total_layers}/${activeModel.total_layers})`
                       : recommendation.suggested_ngl <= 0
@@ -347,7 +347,7 @@ export const ModelRecommendationCard: React.FC<
               </div>
             </div>
           ) : (
-            <div className="rounded-lg border border-signal-rose/35 bg-signal-rose/10 px-3.5 py-3 text-xs text-rose-100">
+            <div className="rounded-lg border border-signal-rose/35 bg-signal-rose/10 px-3.5 py-3 text-xs text-status-danger">
               {isAr
                 ? 'موارد الجهاز الحالية غير كافية لتشغيل نموذج محلي بجودة مقبولة.'
                 : 'Current hardware resources are insufficient to run a local model at acceptable quality.'}
@@ -358,12 +358,12 @@ export const ModelRecommendationCard: React.FC<
           {(verdictText || upgradeHintText) && (
             <div className="space-y-1.5">
               {verdictText && (
-                <p className={`${isAr ? 'arabic-text ' : ''}text-sm text-slate-200`}>
+                <p className={`${isAr ? 'arabic-text ' : ''}text-sm text-studio-primary`}>
                   {verdictText}
                 </p>
               )}
               {upgradeHintText && (
-                <p className={`${isAr ? 'arabic-text ' : ''}text-xs text-slate-400`}>
+                <p className={`${isAr ? 'arabic-text ' : ''}text-xs text-studio-secondary`}>
                   {upgradeHintText}
                 </p>
               )}
@@ -373,7 +373,7 @@ export const ModelRecommendationCard: React.FC<
           {/* Direct Cloud Fallback CTA when Tier 0 or recommend_cloud_fallback */}
           {showCloudFallback && onSwitchToCloud && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-signal-cyan/40 bg-signal-cyan/10 px-3.5 py-3">
-              <p className={`${isAr ? 'arabic-text ' : ''}text-xs text-cyan-100`}>
+              <p className={`${isAr ? 'arabic-text ' : ''}text-xs text-accent-primary`}>
                 {isAr
                   ? 'للحصول على ترجمة أسرع ودقة أعلى دون الضغط على جهازك، يمكنك العمل مباشرة عبر السحابة.'
                   : 'For faster translation and higher accuracy without straining your PC, switch directly to the cloud.'}
@@ -397,7 +397,7 @@ export const ModelRecommendationCard: React.FC<
                 aria-expanded={drawerOpen}
                 aria-controls={drawerId}
                 onClick={() => setDrawerOpen((prev) => !prev)}
-                className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm font-medium text-slate-200 transition-colors duration-150 hover:bg-obsidian-hover"
+                className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm font-medium text-studio-primary transition-colors duration-150 hover:bg-obsidian-hover"
               >
                 <span className="flex items-center gap-2">
                   <span>
@@ -405,18 +405,18 @@ export const ModelRecommendationCard: React.FC<
                       ? t('localAiHideAllModels')
                       : t('localAiShowAllModels')}
                   </span>
-                  <span className="ltr-isolated tabular-nums text-xs text-slate-400">
+                  <span className="ltr-isolated tabular-nums text-xs text-studio-secondary">
                     ({recommendation.all_models.length})
                   </span>
                 </span>
                 {drawerOpen ? (
                   <ChevronUp
-                    className="h-4 w-4 text-slate-400"
+                    className="h-4 w-4 text-studio-secondary"
                     aria-hidden="true"
                   />
                 ) : (
                   <ChevronDown
-                    className="h-4 w-4 text-slate-400"
+                    className="h-4 w-4 text-studio-secondary"
                     aria-hidden="true"
                   />
                 )}
@@ -476,7 +476,7 @@ export const ModelRecommendationCard: React.FC<
 
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="ltr-isolated text-sm font-semibold text-slate-100">
+                              <span className="ltr-isolated text-sm font-semibold text-studio-primary">
                                 {model.display_name}
                               </span>
                               {isRecommended && (
@@ -486,13 +486,13 @@ export const ModelRecommendationCard: React.FC<
                               )}
                             </div>
 
-                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-studio-secondary">
                               <span>{getTierLabel(model.tier, isAr)}</span>
-                              <span className="ltr-isolated tabular-nums text-slate-300">
+                              <span className="ltr-isolated tabular-nums text-studio-secondary">
                                 {formatSizeGb(model.size_bytes)}
                               </span>
                               {hasMeasuredSpeed(model) ? (
-                                <span className="inline-flex items-center gap-1 rounded border border-signal-emerald/40 bg-signal-emerald/15 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                                <span className="inline-flex items-center gap-1 rounded border border-signal-emerald/40 bg-signal-emerald/15 px-1.5 py-0.5 text-[11px] font-semibold text-status-success">
                                   <CheckCircle2 className="h-3 w-3 text-signal-emerald" aria-hidden="true" />
                                   <span>{t('localAiSpeedMeasured')}:</span>
                                   <span className="ltr-isolated tabular-nums font-bold">
@@ -502,14 +502,14 @@ export const ModelRecommendationCard: React.FC<
                               ) : (
                                 <span className="inline-flex flex-wrap items-center gap-1.5">
                                   {modelSpeedTier && (
-                                    <span className="font-medium text-slate-200">
+                                    <span className="font-medium text-studio-primary">
                                       {modelSpeedTier}
                                     </span>
                                   )}
-                                  <span className="ltr-isolated tabular-nums text-slate-300">
+                                  <span className="ltr-isolated tabular-nums text-studio-secondary">
                                     {formatSpeedRange(model)}
                                   </span>
-                                  <span className="text-[11px] text-slate-400">
+                                  <span className="text-[11px] text-studio-secondary">
                                     {t('localAiSpeedEstimated')}
                                   </span>
                                 </span>
@@ -532,7 +532,7 @@ export const ModelRecommendationCard: React.FC<
           )}
         </div>
       ) : (
-        <p className={`${isAr ? 'arabic-text ' : ''}mt-4 text-sm text-slate-400`}>
+        <p className={`${isAr ? 'arabic-text ' : ''}mt-4 text-sm text-studio-secondary`}>
           {isAr
             ? 'لا تتوفر توصية نموذج حالياً.'
             : 'No model recommendation available right now.'}

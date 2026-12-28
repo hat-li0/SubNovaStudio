@@ -72,7 +72,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
   const getStatusBadge = () => {
     if (!episodeStatus) {
       return (
-        <span className="px-2 py-0.5 rounded text-[11px] bg-obsidian-hover text-slate-400 font-mono">
+        <span className="px-2 py-0.5 rounded text-[11px] bg-obsidian-hover text-studio-secondary font-mono">
           {t('epStatusReady')}
         </span>
       );
@@ -131,7 +131,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
         );
       default:
         return (
-          <span className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-obsidian-hover text-slate-400">
+          <span className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-obsidian-hover text-studio-secondary">
             <Clock className="w-3 h-3" />
             {t('epStatusPending')}
           </span>
@@ -149,7 +149,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
       }`}
     >
       <div className="flex items-center gap-2.5 min-w-0">
-        <span className="w-5 text-center font-mono text-[10px] text-slate-500 ltr-isolated">
+        <span className="w-5 text-center font-mono text-[10px] text-studio-muted ltr-isolated">
           {index + 1}
         </span>
         <input
@@ -169,18 +169,18 @@ export const BatchEpisodeRow: React.FC<Props> = ({
           <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
         )}
         <div className="flex flex-col min-w-0">
-          <span className="font-medium text-slate-200 truncate ltr-isolated text-start">
+          <span className="font-medium text-studio-primary truncate ltr-isolated text-start">
             {item.filename}
           </span>
           {item.size_bytes > 0 && (
-            <span className="text-[10px] text-slate-500 font-mono ltr-isolated">
+            <span className="text-[10px] text-studio-muted font-mono ltr-isolated">
               {(item.size_bytes / (1024 * 1024)).toFixed(1)} MB
             </span>
           )}
           {(episodeStatus?.status === 'failed' || episodeStatus?.status === 'skipped') && (
             <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-amber-300/95">
               {episodeStatus.total_cues > 0 && (
-                <span className="font-mono ltr-isolated text-slate-300">
+                <span className="font-mono ltr-isolated text-studio-secondary">
                   {t('epProgressTranslated', {
                     done: episodeStatus.completed_cues,
                     total: episodeStatus.total_cues,
@@ -203,7 +203,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
                     e.stopPropagation();
                     onRetryRemaining();
                   }}
-                  className="px-1.5 py-0.5 rounded bg-amber-950/80 hover:bg-amber-900 border border-amber-700/60 text-amber-200 font-semibold"
+                  className="px-1.5 py-0.5 rounded bg-amber-950/80 hover:bg-amber-900 border border-amber-700/60 text-status-warning font-semibold"
                 >
                   {t('epRetryRemaining')}
                 </button>
@@ -220,7 +220,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
             onChange={(e) => onTrackChange(Number(e.target.value))}
             disabled={disabled}
             aria-label="Subtitle track"
-            className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-slate-300 outline-none cursor-pointer max-w-[200px]"
+            className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-studio-secondary outline-none cursor-pointer max-w-[200px]"
           >
             {item.tracks.map((t) => {
               const isBm = isBitmapTrack(t);
@@ -240,7 +240,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
               onClick={onMoveUp}
               disabled={index === 0}
               aria-label="Move up"
-              className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-white disabled:opacity-25"
+              className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white disabled:opacity-25"
             >
               <ArrowUp className="w-3.5 h-3.5" />
             </button>
@@ -249,7 +249,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
               onClick={onMoveDown}
               disabled={index === total - 1}
               aria-label="Move down"
-              className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-white disabled:opacity-25"
+              className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white disabled:opacity-25"
             >
               <ArrowDown className="w-3.5 h-3.5" />
             </button>
@@ -257,7 +257,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
               type="button"
               onClick={onRemove}
               aria-label="Remove from queue"
-              className="p-1 rounded hover:bg-rose-950/60 text-slate-500 hover:text-rose-400"
+              className="p-1 rounded hover:bg-rose-950/60 text-studio-muted hover:text-rose-400"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -302,7 +302,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
             type="button"
             onClick={onOpenInEditor}
             title={t('epOpenEditorTitle')}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-700/60 text-indigo-200 text-[10px] font-semibold whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-700/60 text-accent-indigo text-[10px] font-semibold whitespace-nowrap"
           >
             <ExternalLink className="w-3 h-3" />
             <span>{t('epOpenEditorLabel')}</span>

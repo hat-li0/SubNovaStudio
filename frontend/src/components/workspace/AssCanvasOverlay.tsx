@@ -578,7 +578,7 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
         <div className="absolute inset-0 pointer-events-none flex items-end justify-center pb-5">
           <div
             dir={uiDir}
-            className="px-3.5 py-1.5 rounded-full bg-obsidian-card/90 border border-obsidian-border text-slate-200 text-xs shadow-lg backdrop-blur-sm"
+            className="px-3.5 py-1.5 rounded-full bg-obsidian-card/90 border border-obsidian-border text-studio-primary text-xs shadow-lg backdrop-blur-sm"
           >
             {t('visualAssNoActiveCue')}
           </div>
@@ -615,7 +615,7 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
                   Math.min(1.8, currentScale / 100)
                 )})`,
               }}
-              className="pointer-events-none px-3 py-1 rounded border border-dashed border-amber-400/80 bg-amber-500/10 text-amber-100/90 text-xs font-medium whitespace-nowrap shadow-sm"
+              className="pointer-events-none px-3 py-1 rounded border border-dashed border-amber-400/80 bg-amber-500/10 text-status-warning/90 text-xs font-medium whitespace-nowrap shadow-sm"
             >
               <span dir="auto">{ghostPreviewText}</span>
             </div>
@@ -662,7 +662,7 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
             {isInteracting && (
               <div
                 style={{ transform: 'translate(-50%, 18px)' }}
-                className="absolute left-0 top-0 pointer-events-none px-2 py-0.5 rounded bg-obsidian-canvas/95 border border-amber-400/60 text-[10px] font-mono text-amber-200 whitespace-nowrap tabular-nums shadow-md"
+                className="absolute left-0 top-0 pointer-events-none px-2 py-0.5 rounded bg-obsidian-canvas/95 border border-amber-400/60 text-[10px] font-mono text-status-warning whitespace-nowrap tabular-nums shadow-md"
               >
                 {draftFrz !== null
                   ? `${currentFrz}°`
@@ -675,12 +675,12 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
           <div
             dir={uiDir}
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-2.5 left-1/2 -translate-x-1/2 max-w-[96%] flex flex-wrap items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg bg-obsidian-card/92 border border-obsidian-border shadow-xl backdrop-blur-md text-[11px] text-slate-200"
+            className="absolute top-2.5 left-1/2 -translate-x-1/2 max-w-[96%] flex flex-wrap items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg bg-obsidian-card/92 border border-obsidian-border shadow-xl backdrop-blur-md text-[11px] text-studio-primary"
           >
             {/* Coordinates & Rotation Telemetry */}
             <div
               dir="ltr"
-              className="flex items-center gap-2 font-mono text-[10px] text-slate-300 tabular-nums px-1.5 py-0.5 rounded bg-obsidian-canvas/70 border border-obsidian-border/70"
+              className="flex items-center gap-2 font-mono text-[10px] text-studio-secondary tabular-nums px-1.5 py-0.5 rounded bg-obsidian-canvas/70 border border-obsidian-border/70"
               title={t('visualAssDragHint')}
             >
               <span>
@@ -699,13 +699,13 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
                 type="button"
                 onClick={() => handleScaleStep(-10)}
                 aria-label={`${t('visualAssScaleLabel')} -10%`}
-                className="p-0.5 rounded hover:bg-slate-700/70 text-slate-300 hover:text-white transition-colors"
+                className="p-0.5 rounded hover:bg-studio-hover/70 text-studio-secondary hover:text-white transition-colors"
               >
                 <Minus className="w-3 h-3" />
               </button>
               <span
                 dir="ltr"
-                className="font-mono text-[10px] text-slate-200 tabular-nums min-w-[34px] text-center"
+                className="font-mono text-[10px] text-studio-primary tabular-nums min-w-[34px] text-center"
               >
                 {currentScale}%
               </span>
@@ -713,7 +713,7 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
                 type="button"
                 onClick={() => handleScaleStep(10)}
                 aria-label={`${t('visualAssScaleLabel')} +10%`}
-                className="p-0.5 rounded hover:bg-slate-700/70 text-slate-300 hover:text-white transition-colors"
+                className="p-0.5 rounded hover:bg-studio-hover/70 text-studio-secondary hover:text-white transition-colors"
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -739,7 +739,7 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
                     className={`w-3.5 h-3.5 rounded-[2px] flex items-center justify-center transition-colors ${
                       isSelected
                         ? 'bg-amber-500 text-obsidian-canvas'
-                        : 'bg-obsidian-canvas/70 hover:bg-slate-700 text-slate-400'
+                        : 'bg-obsidian-canvas/70 hover:bg-studio-hover text-studio-secondary'
                     }`}
                   >
                     <span className="w-1 h-1 rounded-full bg-current" />
@@ -757,21 +757,21 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
               <button
                 type="button"
                 onClick={() => handleTemplateApply('sign_top')}
-                className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-slate-700/80 border border-obsidian-border text-[10px] text-slate-200 transition-colors"
+                className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-studio-hover/80 border border-obsidian-border text-[10px] text-studio-primary transition-colors"
               >
                 {t('visualAssTemplateSignTop')}
               </button>
               <button
                 type="button"
                 onClick={() => handleTemplateApply('sign_center')}
-                className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-slate-700/80 border border-obsidian-border text-[10px] text-slate-200 transition-colors"
+                className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-studio-hover/80 border border-obsidian-border text-[10px] text-studio-primary transition-colors"
               >
                 {t('visualAssTemplateSignCenter')}
               </button>
               <button
                 type="button"
                 onClick={() => handleTemplateApply('song_fade')}
-                className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-slate-700/80 border border-obsidian-border text-[10px] text-slate-200 transition-colors"
+                className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-studio-hover/80 border border-obsidian-border text-[10px] text-studio-primary transition-colors"
               >
                 {t('visualAssTemplateSongFade')}
               </button>
@@ -779,7 +779,7 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
                 type="button"
                 onClick={() => handleTemplateApply('reset')}
                 title={t('visualAssTemplateCleanReset')}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/40 text-[10px] text-rose-200 transition-colors"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/40 text-[10px] text-status-danger transition-colors"
               >
                 <RotateCcw className="w-2.5 h-2.5 shrink-0" />
                 <span className="hidden md:inline">{t('visualAssTemplateCleanReset')}</span>

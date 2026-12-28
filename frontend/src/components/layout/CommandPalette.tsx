@@ -198,7 +198,7 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
       >
         {/* Input bar */}
         <div className="flex items-center gap-3 px-4 py-3 border-b border-obsidian-border">
-          <Search className="w-4 h-4 text-slate-400" />
+          <Search className="w-4 h-4 text-studio-secondary" />
           <input
             ref={inputRef}
             type="text"
@@ -209,9 +209,9 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
             }}
             onKeyDown={handleInputKeyDown}
             placeholder={t('cmdPalettePlaceholder')}
-            className="flex-1 bg-transparent text-sm text-slate-100 placeholder-slate-500 outline-none"
+            className="flex-1 bg-transparent text-sm text-studio-primary placeholder-studio-muted outline-none"
           />
-          <kbd className="ltr-isolated px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-[10px] font-mono text-slate-400">
+          <kbd className="ltr-isolated px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-[10px] font-mono text-studio-secondary">
             ESC
           </kbd>
         </div>
@@ -219,7 +219,7 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
         {/* Results List */}
         <div className="max-h-80 overflow-y-auto p-2 flex flex-col gap-1">
           {filtered.length === 0 ? (
-            <div className="text-center py-6 text-slate-500 text-xs">{t('cmdPaletteNoMatches')}</div>
+            <div className="text-center py-6 text-studio-muted text-xs">{t('cmdPaletteNoMatches')}</div>
           ) : (
             filtered.map((cmd, idx) => {
               const Icon = cmd.icon;
@@ -232,7 +232,7 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
                   className={`flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer text-xs transition-colors ${
                     isSelected
                       ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-300 hover:bg-obsidian-hover'
+                      : 'text-studio-secondary hover:bg-obsidian-hover'
                   }`}
                 >
                   <div className="flex items-center gap-2.5">
@@ -242,7 +242,7 @@ export const CommandPalette: React.FC<Props> = ({ isOpen, onClose, onOpenExportM
                   {cmd.shortcut && (
                     <kbd
                       className={`ltr-isolated px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                        isSelected ? 'bg-indigo-700 text-white' : 'bg-obsidian-hover text-slate-400'
+                        isSelected ? 'bg-indigo-700 text-white' : 'bg-obsidian-hover text-studio-secondary'
                       }`}
                     >
                       {cmd.shortcut}

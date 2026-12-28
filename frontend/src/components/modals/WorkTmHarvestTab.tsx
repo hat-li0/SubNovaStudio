@@ -158,7 +158,7 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
           className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
             subTab === 'tm'
               ? 'bg-brand-primary/15 border-brand-primary text-brand-primary'
-              : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:text-slate-200'
+              : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:text-studio-primary'
           }`}
         >
           <Search className="w-3.5 h-3.5" />
@@ -170,7 +170,7 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
           className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
             subTab === 'harvest'
               ? 'bg-indigo-600/20 border-indigo-500 text-indigo-300'
-              : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:text-slate-200'
+              : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:text-studio-primary'
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
@@ -182,16 +182,16 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
         <div className="flex flex-col gap-2.5 flex-1 min-h-0">
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <div className="flex-1 min-w-[200px] flex items-center gap-2 bg-obsidian-canvas border border-obsidian-border focus-within:border-brand-primary rounded-md px-2.5 py-1.5">
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <Search className="w-3.5 h-3.5 text-studio-secondary shrink-0" />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t('tmSearchPlaceholder')}
-                className="flex-1 bg-transparent text-xs outline-none text-slate-200"
+                className="flex-1 bg-transparent text-xs outline-none text-studio-primary"
               />
             </div>
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-studio-secondary cursor-pointer">
               <input
                 type="checkbox"
                 checked={approvedOnly}
@@ -200,11 +200,11 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
               />
               <span>{t('tmApprovedLockedOnly')}</span>
             </label>
-            <span className="text-[10px] font-mono text-slate-500 ltr-isolated">{hits.length}</span>
+            <span className="text-[10px] font-mono text-studio-muted ltr-isolated">{hits.length}</span>
           </div>
 
           {tmError && (
-            <div className="p-2 rounded bg-rose-950/60 border border-rose-800/50 text-rose-200 text-[11px] flex items-center gap-2">
+            <div className="p-2 rounded bg-rose-950/60 border border-rose-800/50 text-status-danger text-[11px] flex items-center gap-2">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               <span>{tmError}</span>
             </div>
@@ -212,12 +212,12 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
 
           <div className="flex-1 overflow-y-auto flex flex-col gap-1.5 pe-1">
             {tmLoading ? (
-              <div className="flex items-center justify-center py-12 text-slate-400 gap-2">
+              <div className="flex items-center justify-center py-12 text-studio-secondary gap-2">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span>{t('tmSearchingEpisodes')}</span>
               </div>
             ) : hits.length === 0 ? (
-              <div className="py-12 text-center text-slate-500 text-xs">
+              <div className="py-12 text-center text-studio-muted text-xs">
                 {t('tmNoMatches')}
               </div>
             ) : (
@@ -228,7 +228,7 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
                     ? { Icon: Lock, label: t('tmStatusLocked'), cls: 'bg-indigo-950/80 text-indigo-300 border-indigo-700/50' }
                     : hit.review_status === 'reviewed'
                     ? { Icon: CheckCircle2, label: t('tmStatusReviewed'), cls: 'bg-emerald-950/80 text-emerald-300 border-emerald-700/50' }
-                    : { Icon: Circle, label: t('tmStatusDraft'), cls: 'bg-slate-800 text-slate-300 border-slate-600/50' };
+                    : { Icon: Circle, label: t('tmStatusDraft'), cls: 'bg-studio-elevated text-studio-secondary border-studio-border-strong/50' };
                 const StatusIcon = statusBadge.Icon;
                 return (
                   <div
@@ -237,7 +237,7 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
                   >
                     <div className="flex items-center justify-between gap-2 text-[10px]">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="px-1.5 py-0.5 rounded bg-obsidian-hover text-slate-300 truncate max-w-[180px]">
+                        <span className="px-1.5 py-0.5 rounded bg-obsidian-hover text-studio-secondary truncate max-w-[180px]">
                           {hit.project_name}
                         </span>
                         <span className="font-mono text-indigo-400 ltr-isolated">#{hit.cue_id}</span>
@@ -249,14 +249,14 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
                       <button
                         type="button"
                         onClick={() => handleCopy(rowKey, hit.translated_text)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-obsidian-hover hover:bg-brand-primary/20 border border-obsidian-border text-slate-200 text-[10px] shrink-0"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-obsidian-hover hover:bg-brand-primary/20 border border-obsidian-border text-studio-primary text-[10px] shrink-0"
                       >
                         {copiedKey === rowKey ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                         <span>{copiedKey === rowKey ? t('tmCopiedBtn') : t('tmCopyBtn')}</span>
                       </button>
                     </div>
-                    <p className="text-[11px] text-slate-400 ltr-isolated">{hit.source_text}</p>
-                    <p className="text-sm text-emerald-200 leading-relaxed select-text">{hit.translated_text}</p>
+                    <p className="text-[11px] text-studio-secondary ltr-isolated">{hit.source_text}</p>
+                    <p className="text-sm text-status-success leading-relaxed select-text">{hit.translated_text}</p>
                   </div>
                 );
               })
@@ -276,7 +276,7 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
                 {harvestLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                 <span>{t('tmScanExtractBtn')}</span>
               </button>
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-studio-secondary cursor-pointer">
                 <input
                   type="checkbox"
                   checked={harvestApprovedOnly}
@@ -300,13 +300,13 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
           </div>
 
           {harvestMeta && (
-            <p className="text-[10px] text-slate-400 shrink-0">
+            <p className="text-[10px] text-studio-secondary shrink-0">
               {t('tmHarvestMeta', { episodes: harvestMeta.episodes, cues: harvestMeta.cues })}
             </p>
           )}
 
           {harvestError && (
-            <div className="p-2 rounded bg-rose-950/60 border border-rose-800/50 text-rose-200 text-[11px] flex items-center gap-2">
+            <div className="p-2 rounded bg-rose-950/60 border border-rose-800/50 text-status-danger text-[11px] flex items-center gap-2">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               <span>{harvestError}</span>
             </div>
@@ -314,12 +314,12 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
 
           <div className="flex-1 overflow-y-auto flex flex-col gap-1.5 pe-1">
             {harvestLoading ? (
-              <div className="flex items-center justify-center py-12 text-slate-400 gap-2">
+              <div className="flex items-center justify-center py-12 text-studio-secondary gap-2">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span>{t('tmAnalyzingTerms')}</span>
               </div>
             ) : candidates.length === 0 ? (
-              <div className="py-12 text-center text-slate-500 text-xs">
+              <div className="py-12 text-center text-studio-muted text-xs">
                 {harvestMeta ? t('tmNoNewCandidates') : t('tmScanPrompt')}
               </div>
             ) : (
@@ -356,7 +356,7 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
                         prev.map((c) => (c.key === cand.key ? { ...c, target: e.target.value } : c))
                       )
                     }
-                    className="flex-1 min-w-[140px] bg-obsidian-card border border-obsidian-border rounded px-2 py-1 text-[11px] text-emerald-200 outline-none focus:border-brand-primary"
+                    className="flex-1 min-w-[140px] bg-obsidian-card border border-obsidian-border rounded px-2 py-1 text-[11px] text-status-success outline-none focus:border-brand-primary"
                   />
                   <select
                     value={cand.category}
@@ -380,7 +380,7 @@ export const WorkTmHarvestTab: React.FC<Props> = ({ workId, onWorkUpdated }) => 
                     type="button"
                     onClick={() => setCandidates((prev) => prev.filter((c) => c.key !== cand.key))}
                     title={t('tmDismissCandidateTitle')}
-                    className="p-1 rounded text-slate-500 hover:text-rose-400"
+                    className="p-1 rounded text-studio-muted hover:text-rose-400"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>

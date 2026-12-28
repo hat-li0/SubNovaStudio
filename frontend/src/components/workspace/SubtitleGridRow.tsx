@@ -468,7 +468,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
 
       {/* Source Text with Speaker Selector, Tags/Style Badges & Double-Click Edit */}
       <div
-        className="min-w-0 md:pe-3 overflow-hidden text-studio-primary/90 flex items-center gap-1.5 flex-wrap md:flex-nowrap"
+        className="min-w-0 md:pe-3 overflow-hidden text-studio-primary/90 flex items-center gap-1.5 flex-wrap"
         onDoubleClick={(e) => {
           e.stopPropagation();
           setIsEditingSource(true);
@@ -569,7 +569,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
         ) : (
           <span
             dir="ltr"
-            className="font-sans block whitespace-pre-wrap break-words leading-snug ltr-isolated min-w-0"
+            className="font-sans block whitespace-pre-wrap break-words leading-snug ltr-isolated flex-1 min-w-[140px]"
             title={t('rowEditSourceTitle')}
           >
             {cue.text}

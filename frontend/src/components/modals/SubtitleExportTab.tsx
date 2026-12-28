@@ -289,7 +289,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
     <div className="flex flex-col gap-4">
       {/* Format Selection */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">{t('exportSubFormatLabel')}</label>
+        <label className="text-[11px] text-studio-secondary mb-1 block">{t('exportSubFormatLabel')}</label>
         <div className="grid grid-cols-4 gap-2">
           {['srt', 'ass', 'vtt', 'sub'].map((fmt) => (
             <button
@@ -301,7 +301,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
               className={`py-2 rounded border uppercase font-mono font-semibold transition-all ${
                 activeFormat === fmt
                   ? 'bg-indigo-950 border-indigo-500 text-indigo-300'
-                  : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:border-slate-700'
+                  : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:border-studio-border'
               }`}
             >
               .{fmt}
@@ -312,7 +312,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
 
       {/* Dialogue Content Mode */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">{t('exportDialogueModeLabel')}</label>
+        <label className="text-[11px] text-studio-secondary mb-1 block">{t('exportDialogueModeLabel')}</label>
         <div className="grid grid-cols-3 gap-2">
           {[
             { id: 'translated', label: t('exportModeTranslated') },
@@ -325,7 +325,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
               className={`py-2 px-1 rounded border text-center font-medium transition-all ${
                 exportMode === m.id
                   ? 'bg-indigo-950 border-indigo-500 text-indigo-300'
-                  : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:border-slate-700'
+                  : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:border-studio-border'
               }`}
             >
               {m.label}
@@ -345,11 +345,11 @@ export const SubtitleExportTab: React.FC<Props> = ({
               className="accent-indigo-500 w-3.5 h-3.5 rounded"
             />
             <div className="flex flex-col">
-              <span className="font-semibold text-slate-200 text-xs flex items-center gap-1.5">
+              <span className="font-semibold text-studio-primary text-xs flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
                 <span>{t('exportKeepSourceStyles')}</span>
               </span>
-              <span className="text-[10px] text-slate-500">
+              <span className="text-[10px] text-studio-muted">
                 {t('exportKeepSourceStylesDesc')}
               </span>
             </div>
@@ -358,12 +358,12 @@ export const SubtitleExportTab: React.FC<Props> = ({
           <div className="flex flex-col gap-2 pt-2 border-t border-obsidian-border/60">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div className={preserveSourceStyle ? 'sm:col-span-2' : ''}>
-                <label className="text-[10px] text-slate-400 mb-1 block">{t('exportArabicFontLabel')}</label>
+                <label className="text-[10px] text-studio-secondary mb-1 block">{t('exportArabicFontLabel')}</label>
                 <div className="flex items-center gap-1.5">
                   <select
                     value={fontName}
                     onChange={(e) => applyFontSelection(e.target.value)}
-                    className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-slate-200 outline-none text-[11px]"
+                    className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-studio-primary outline-none text-[11px]"
                   >
                     <option value={SOURCE_DEFAULT_FONT}>
                       {t('exportUseSourceDefaultShort')}
@@ -377,7 +377,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => setIsFontBrowserOpen(true)}
-                    className="px-2.5 py-1.5 rounded bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-500/40 text-indigo-200 text-[10px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
+                    className="px-2.5 py-1.5 rounded bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-500/40 text-accent-indigo text-[10px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
                     title={t('exportPreviewFontsTitle')}
                   >
                     <Type className="w-3.5 h-3.5" />
@@ -387,7 +387,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
               </div>
               {!preserveSourceStyle && (
                 <div>
-                  <label className="text-[10px] text-slate-400 mb-1 block">{t('exportFontSizeLabel')}</label>
+                  <label className="text-[10px] text-studio-secondary mb-1 block">{t('exportFontSizeLabel')}</label>
                   <input
                     type="number"
                     min={24}
@@ -399,7 +399,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
                           parseInt(e.target.value, 10) || DEFAULT_SUBTITLE_EXPORT_FONT_SIZE,
                       })
                     }
-                    className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-slate-200 font-mono outline-none text-[11px]"
+                    className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-studio-primary font-mono outline-none text-[11px]"
                   />
                 </div>
               )}
@@ -409,20 +409,20 @@ export const SubtitleExportTab: React.FC<Props> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 rounded bg-indigo-950/35 border border-indigo-500/25 text-[10px]">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold text-indigo-300">{t('exportSyncedWithPlayer')}</span>
-                <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-slate-300">
+                <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-studio-secondary">
                   {t('exportBadgeSize')} {sandboxStyle.exportFontSize}
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-slate-300">
+                <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-studio-secondary">
                   {t('exportBadgeOutline')} {sandboxStyle.outlineWidth}
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-slate-300">
+                <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-studio-secondary">
                   {t('exportBadgeShadow')} {sandboxStyle.shadowDepth}
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-slate-300">
+                <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-studio-secondary">
                   {t('exportBadgeMarginV')} {sandboxStyle.marginV}
                 </span>
                 {sandboxStyle.opaqueBox && (
-                  <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-slate-300">
+                  <span className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border font-mono text-studio-secondary">
                     {t('exportBadgeBox')}
                   </span>
                 )}
@@ -441,7 +441,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={resetSandboxStyle}
-                    className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-slate-700 border border-obsidian-border text-slate-300 transition-colors"
+                    className="px-2 py-0.5 rounded bg-obsidian-hover hover:bg-studio-hover border border-obsidian-border text-studio-secondary transition-colors"
                   >
                     {t('exportResetBtn')}
                   </button>
@@ -552,7 +552,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
         <button
           onClick={handleSaveAs}
           disabled={isSavingSub}
-          className="px-3 py-2.5 rounded-md bg-obsidian-hover hover:bg-slate-800 disabled:opacity-50 border border-obsidian-border text-slate-300 text-xs font-medium"
+          className="px-3 py-2.5 rounded-md bg-obsidian-hover hover:bg-studio-elevated disabled:opacity-50 border border-obsidian-border text-studio-secondary text-xs font-medium"
           title={t('exportSaveAsTitle')}
         >
           <Download className="w-4 h-4" />
@@ -562,18 +562,18 @@ export const SubtitleExportTab: React.FC<Props> = ({
       {/* Wave 3: Shorts / Reels Dynamic Karaoke (.ass) Export Card */}
       <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-slate-200 text-xs flex items-center gap-1.5">
+          <span className="font-semibold text-studio-primary text-xs flex items-center gap-1.5">
             <Clapperboard className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
             <span>{t('shortsExportTitle')}</span>
           </span>
-          <span className="text-[10px] font-mono text-slate-400 ltr-isolated">9:16 .ass</span>
+          <span className="text-[10px] font-mono text-studio-secondary ltr-isolated">9:16 .ass</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex-1 min-w-[160px]">
             <label
               htmlFor="shorts-karaoke-preset"
-              className="text-[10px] text-slate-400 mb-1 block"
+              className="text-[10px] text-studio-secondary mb-1 block"
             >
               {t('shortsExportPresetLabel')}
             </label>
@@ -582,7 +582,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
               value={shortsPreset}
               disabled={isExportingShorts}
               onChange={(e) => setShortsPreset(e.target.value as 'highlight' | 'pop' | 'karaoke')}
-              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-slate-200 outline-none focus:border-cyan-500 text-xs disabled:opacity-50"
+              className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2 py-1.5 text-studio-primary outline-none focus:border-cyan-500 text-xs disabled:opacity-50"
             >
               <option value="highlight">{t('shortsPresetHighlight')}</option>
               <option value="pop">{t('shortsPresetPop')}</option>

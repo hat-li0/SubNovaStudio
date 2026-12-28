@@ -13,7 +13,7 @@ interface Props {
 }
 
 const TRIGGER_LABELS: Record<string, { labelKey: TranslationKey; cls: string }> = {
-  manual: { labelKey: 'snapTriggerManual', cls: 'bg-slate-800 text-slate-200 border-slate-600/50' },
+  manual: { labelKey: 'snapTriggerManual', cls: 'bg-studio-elevated text-studio-primary border-studio-border-strong/50' },
   auto_translate: { labelKey: 'snapTriggerTranslate', cls: 'bg-cyan-950/80 text-cyan-300 border-cyan-700/60' },
   auto_condense: { labelKey: 'snapTriggerCondense', cls: 'bg-indigo-950/80 text-indigo-300 border-indigo-700/60' },
   auto_qa_fix: { labelKey: 'snapTriggerQaFix', cls: 'bg-amber-950/80 text-amber-300 border-amber-700/60' },
@@ -216,15 +216,15 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
       <div
         role="dialog"
         aria-label={t('snapModalAria')}
-        className="w-full max-w-5xl h-[82vh] bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl flex flex-col overflow-hidden text-xs text-slate-200"
+        className="w-full max-w-5xl h-[82vh] bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl flex flex-col overflow-hidden text-xs text-studio-primary"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-obsidian-border bg-obsidian-canvas">
-          <div className="flex items-center gap-2 font-bold text-sm text-slate-100">
+          <div className="flex items-center gap-2 font-bold text-sm text-studio-primary">
             <History className="w-4 h-4 text-brand-primary" />
             <span>{t('snapModalTitle')}</span>
-            <span className="text-[10px] font-mono text-slate-400 ltr-isolated">
+            <span className="text-[10px] font-mono text-studio-secondary ltr-isolated">
               ({snapshots.length}/10)
             </span>
           </div>
@@ -232,14 +232,14 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
             type="button"
             onClick={onClose}
             aria-label={t('snapCloseAria')}
-            className="p-1.5 rounded hover:bg-obsidian-hover text-slate-400 hover:text-white"
+            className="p-1.5 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {error && (
-          <div className="mx-4 mt-2.5 p-2 rounded bg-rose-950/70 border border-rose-800/50 text-rose-200 flex items-center justify-between text-[11px]">
+          <div className="mx-4 mt-2.5 p-2 rounded bg-rose-950/70 border border-rose-800/50 text-status-danger flex items-center justify-between text-[11px]">
             <span className="flex items-center gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
               {error}
@@ -273,19 +273,19 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   <span>{t('snapSaveBtn')}</span>
                 </button>
               </div>
-              <p className="text-[10px] text-slate-500">
+              <p className="text-[10px] text-studio-muted">
                 {t('snapRetentionHint')}
               </p>
             </div>
 
             <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-1.5">
               {loadingList ? (
-                <div className="flex items-center justify-center py-8 text-slate-400 gap-2">
+                <div className="flex items-center justify-center py-8 text-studio-secondary gap-2">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>{t('snapLoading')}</span>
                 </div>
               ) : snapshots.length === 0 ? (
-                <div className="py-10 px-3 text-center text-slate-500 text-[11px]">
+                <div className="py-10 px-3 text-center text-studio-muted text-[11px]">
                   {t('snapEmpty')}
                 </div>
               ) : (
@@ -299,11 +299,11 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       className={`p-2.5 rounded-lg border cursor-pointer transition-colors flex flex-col gap-1 ${
                         isActive
                           ? 'bg-brand-primary/15 border-brand-primary/60'
-                          : 'bg-obsidian-card border-obsidian-border hover:border-slate-600'
+                          : 'bg-obsidian-card border-obsidian-border hover:border-studio-border-strong'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className="font-semibold text-slate-100 leading-snug line-clamp-2">
+                        <span className="font-semibold text-studio-primary leading-snug line-clamp-2">
                           {snap.label}
                         </span>
                         <button
@@ -314,17 +314,17 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
                             handleDelete(snap.id);
                           }}
                           title={t('snapDeleteTitle')}
-                          className="p-0.5 rounded text-slate-500 hover:text-rose-400 shrink-0"
+                          className="p-0.5 rounded text-studio-muted hover:text-rose-400 shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                       <div className="flex items-center justify-between gap-1 text-[10px]">
                         <span className={`px-1.5 py-0.5 rounded border ${meta.cls}`}>{t(meta.labelKey)}</span>
-                        <span className="text-slate-400">{formatSnapshotTime(snap.created_at, locale)}</span>
+                        <span className="text-studio-secondary">{formatSnapshotTime(snap.created_at, locale)}</span>
                       </div>
                       {snap.model_info && (
-                        <span className="text-[10px] font-mono text-slate-500 truncate ltr-isolated">
+                        <span className="text-[10px] font-mono text-studio-muted truncate ltr-isolated">
                           {snap.model_info}
                         </span>
                       )}
@@ -339,7 +339,7 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
           <section className="flex-1 flex flex-col overflow-hidden min-w-0">
             <div className="px-4 py-2.5 border-b border-obsidian-border bg-obsidian-card flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-3">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-300">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] text-studio-secondary">
                   <input
                     type="checkbox"
                     checked={changedOnly}
@@ -349,7 +349,7 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   <span>{t('snapChangedOnly')}</span>
                 </label>
                 {activeSnapshot && (
-                  <span className="text-[11px] text-slate-400 font-mono ltr-isolated">
+                  <span className="text-[11px] text-studio-secondary font-mono ltr-isolated">
                     {changedRows.length} / {diffRows.length}
                   </span>
                 )}
@@ -378,18 +378,18 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
             <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
               {loadingDetail ? (
-                <div className="flex items-center justify-center py-16 text-slate-400 gap-2">
+                <div className="flex items-center justify-center py-16 text-studio-secondary gap-2">
                   <Loader2 className="w-5 h-5 animate-spin" />
                   <span>{t('snapDiffing')}</span>
                 </div>
               ) : !activeSnapshot ? (
-                <div className="flex items-center justify-center py-16 text-slate-500">
+                <div className="flex items-center justify-center py-16 text-studio-muted">
                   {t('snapSelectPrompt')}
                 </div>
               ) : displayedRows.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-16 text-emerald-400 gap-1.5">
                   <Check className="w-7 h-7" />
-                  <span className="text-slate-200 font-medium">{t('snapNoDiff')}</span>
+                  <span className="text-studio-primary font-medium">{t('snapNoDiff')}</span>
                 </div>
               ) : (
                 <>
@@ -409,7 +409,7 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           <span className="font-mono text-[10px] text-indigo-400 font-semibold shrink-0 ltr-isolated">
                             #{row.cueId}
                           </span>
-                          <span className="text-[11px] text-slate-400 truncate ltr-isolated">
+                          <span className="text-[11px] text-studio-secondary truncate ltr-isolated">
                             {row.sourceText}
                           </span>
                         </div>
@@ -433,14 +433,14 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[12px]">
                         <div className="p-2 rounded bg-emerald-950/25 border border-emerald-800/40">
                           <div className="text-[9px] text-emerald-400 mb-0.5">{t('snapInSnapshot')}</div>
-                          <div className="leading-relaxed text-emerald-100 whitespace-pre-wrap">
-                            {row.snapshotText || <span className="text-slate-500 italic">{t('snapEmptyVal')}</span>}
+                          <div className="leading-relaxed text-status-success whitespace-pre-wrap">
+                            {row.snapshotText || <span className="text-studio-muted italic">{t('snapEmptyVal')}</span>}
                           </div>
                         </div>
                         <div className="p-2 rounded bg-obsidian-card border border-obsidian-border">
-                          <div className="text-[9px] text-slate-400 mb-0.5">{t('snapCurrent')}</div>
-                          <div className="leading-relaxed text-slate-200 whitespace-pre-wrap">
-                            {row.currentText || <span className="text-slate-500 italic">{t('snapEmptyVal')}</span>}
+                          <div className="text-[9px] text-studio-secondary mb-0.5">{t('snapCurrent')}</div>
+                          <div className="leading-relaxed text-studio-primary whitespace-pre-wrap">
+                            {row.currentText || <span className="text-studio-muted italic">{t('snapEmptyVal')}</span>}
                           </div>
                         </div>
                       </div>

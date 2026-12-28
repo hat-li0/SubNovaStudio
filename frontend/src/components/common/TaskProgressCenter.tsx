@@ -197,12 +197,12 @@ export const TaskProgressCenter: React.FC = () => {
                       <span
                         className={
                           st.status === 'done'
-                            ? 'text-slate-400'
+                            ? 'text-studio-secondary'
                             : st.status === 'running'
-                            ? 'text-slate-100 font-semibold'
+                            ? 'text-studio-primary font-semibold'
                             : st.status === 'error'
                             ? 'text-rose-300'
-                            : 'text-slate-500'
+                            : 'text-studio-muted'
                         }
                       >
                         {st.label}
@@ -214,7 +214,7 @@ export const TaskProgressCenter: React.FC = () => {
 
               {/* Error banner */}
               {modalTask.status === 'failed' && modalTask.error && (
-                <div className="p-2.5 rounded-lg bg-rose-950/70 border border-rose-800/60 text-rose-200 text-[11px] flex items-start gap-2">
+                <div className="p-2.5 rounded-lg bg-rose-950/70 border border-rose-800/60 text-status-danger text-[11px] flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                   <span className="break-words">{modalTask.error}</span>
                 </div>
@@ -228,7 +228,7 @@ export const TaskProgressCenter: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => minimizeTask(modalTask.id)}
-                    className="px-3 py-1.5 rounded-lg bg-obsidian-hover hover:bg-slate-800 border border-obsidian-border text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 rounded-lg bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-studio-primary text-xs font-medium flex items-center gap-1.5 transition-colors"
                   >
                     <Minimize2 className="w-3.5 h-3.5 text-signal-cyan" />
                     <span>{t('runInBackground')}</span>
@@ -238,7 +238,7 @@ export const TaskProgressCenter: React.FC = () => {
                       type="button"
                       onClick={() => cancelTask(modalTask.id)}
                       disabled={modalTask.isCancelling}
-                      className="px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/80 disabled:opacity-50 border border-rose-800/50 text-rose-200 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                      className="px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/80 disabled:opacity-50 border border-rose-800/50 text-status-danger text-xs font-medium flex items-center gap-1.5 transition-colors"
                     >
                       <XCircle className="w-3.5 h-3.5" />
                       <span>{modalTask.isCancelling ? t('cancellingTask') : t('cancelTask')}</span>
@@ -281,9 +281,9 @@ export const TaskProgressCenter: React.FC = () => {
                     ) : task.status === 'failed' ? (
                       <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                     ) : (
-                      <Icon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <Icon className="w-3.5 h-3.5 text-studio-secondary shrink-0" />
                     )}
-                    <span className="font-semibold text-slate-100 truncate">{task.title}</span>
+                    <span className="font-semibold text-studio-primary truncate">{task.title}</span>
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -291,7 +291,7 @@ export const TaskProgressCenter: React.FC = () => {
                       type="button"
                       onClick={() => expandTask(task.id)}
                       title={t('expandTask')}
-                      className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-white transition-colors"
+                      className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white transition-colors"
                     >
                       <Maximize2 className="w-3 h-3" />
                     </button>
@@ -301,7 +301,7 @@ export const TaskProgressCenter: React.FC = () => {
                         onClick={() => cancelTask(task.id)}
                         disabled={task.isCancelling}
                         title={t('cancelTask')}
-                        className="p-1 rounded hover:bg-rose-950/60 text-slate-400 hover:text-rose-300 transition-colors"
+                        className="p-1 rounded hover:bg-rose-950/60 text-studio-secondary hover:text-rose-300 transition-colors"
                       >
                         <XCircle className="w-3 h-3" />
                       </button>
@@ -310,7 +310,7 @@ export const TaskProgressCenter: React.FC = () => {
                         type="button"
                         onClick={() => dismissTask(task.id)}
                         title={t('closeBtn')}
-                        className="p-1 rounded hover:bg-obsidian-hover text-slate-400 hover:text-white transition-colors"
+                        className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white transition-colors"
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -318,7 +318,7 @@ export const TaskProgressCenter: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-studio-secondary">
                   <span className="truncate">{task.error || task.stage}</span>
                   {task.percent !== null && (
                     <span className="font-mono text-[10px] text-brand-primary shrink-0 ltr-isolated">

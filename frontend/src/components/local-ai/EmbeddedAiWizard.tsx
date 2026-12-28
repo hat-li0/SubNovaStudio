@@ -31,6 +31,26 @@ import {
 } from './EngineSetupProgress';
 import { ModelManagerPanel } from './ModelManagerPanel';
 import { useI18nStore } from '../../store/i18nStore';
+import { useSettingsStore, type EmbeddedBackendPref } from '../../store/settingsStore';
+import type { BackendKind } from '../../core/localAiTypes';
+
+function resolveBackendParams(
+  pref: EmbeddedBackendPref,
+  hw: HardwareCapabilities | null
+): { preferCuda: boolean; backend?: BackendKind } {
+  if (pref === 'cuda') {
+    return { preferCuda: true, backend: 'cuda' };
+  }
+  if (pref === 'vulkan') {
+    return { preferCuda: false, backend: 'vulkan' };
+  }
+  if (pref === 'cpu') {
+    const cpuBackend: BackendKind = hw?.has_avx2 ? 'cpu_avx2' : 'cpu_no_avx';
+    return { preferCuda: false, backend: cpuBackend };
+  }
+  // Auto: let Rust choose CUDA for NVIDIA, Vulkan for AMD/Intel, CPU otherwise
+  return { preferCuda: Boolean(hw?.cuda_available), backend: undefined };
+}
 
 export interface EmbeddedAiWizardProps {
   onSwitchToCloud?: () => void;
@@ -49,7 +69,17 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
   const [recommendation, setRecommendation] =
     useState<ModelRecommendation | null>(null);
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
-  const [preferCuda, setPreferCuda] = useState(false);
+  const embeddedBackendPref = useSettingsStore((s) => s.embeddedBackendPref);
+  const setEmbeddedBackendPref = useSettingsStore((s) => s.setEmbeddedBackendPref);
+  const preferCuda =
+    embeddedBackendPref === 'cuda' ||
+    (embeddedBackendPref === 'auto' && Boolean(hardware?.cuda_available));
+  const setPreferCuda = useCallback(
+    (enabled: boolean) => {
+      setEmbeddedBackendPref(enabled ? 'cuda' : 'vulkan');
+    },
+    [setEmbeddedBackendPref]
+  );
   const [progress, setProgress] = useState<DownloadProgressEvent | null>(null);
   const [engineStatus, setEngineStatus] = useState<EngineStatusEvent | null>(
     null
@@ -201,14 +231,12 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
     setIsBusy(true);
     setErrorMessage(null);
     try {
-      const activeBackend =
-        hardware && preferCuda && hardware.cuda_available
-          ? 'cuda'
-          : hardware?.recommended_backend;
+      const { preferCuda: resolvedPreferCuda, backend: activeBackend } =
+        resolveBackendParams(embeddedBackendPref, hardware);
 
       const status = await setupEngineAndModel({
         modelId: selectedModelId,
-        preferCuda,
+        preferCuda: resolvedPreferCuda,
         backend: activeBackend,
         ngl: recommendation?.suggested_ngl,
       });
@@ -220,7 +248,7 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
     } finally {
       setIsBusy(false);
     }
-  }, [hardware, preferCuda, recommendation?.suggested_ngl, selectedModelId]);
+  }, [embeddedBackendPref, hardware, recommendation?.suggested_ngl, selectedModelId]);
 
   const handlePause = useCallback(async () => {
     try {
@@ -252,9 +280,12 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
     setIsBusy(true);
     setErrorMessage(null);
     try {
+      const { preferCuda: resolvedPreferCuda, backend: activeBackend } =
+        resolveBackendParams(embeddedBackendPref, hardware);
       const status = await startEngine({
         modelId: selectedModelId ?? undefined,
-        preferCuda,
+        preferCuda: resolvedPreferCuda,
+        backend: activeBackend,
         ngl: recommendation?.suggested_ngl,
       });
       setEngineStatus(status);
@@ -263,7 +294,7 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
     } finally {
       setIsBusy(false);
     }
-  }, [preferCuda, recommendation?.suggested_ngl, selectedModelId]);
+  }, [embeddedBackendPref, hardware, recommendation?.suggested_ngl, selectedModelId]);
 
   const handleStopEngine = useCallback(async () => {
     setIsBusy(true);
@@ -298,19 +329,19 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
 
   return (
     <div
-      className={`w-full text-slate-100 ${compact ? 'space-y-3' : 'space-y-5'}`}
+      className={`w-full text-studio-primary ${compact ? 'space-y-3' : 'space-y-5'}`}
     >
       {/* Workspace Header */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2
-            className={`font-bold text-slate-100 ${
+            className={`font-bold text-studio-primary ${
               compact ? 'text-base' : 'text-xl'
             }`}
           >
             {t('localAiTitle')}
           </h2>
-          <p className={`${isAr ? 'arabic-text ' : ''}mt-0.5 text-xs text-slate-400`}>
+          <p className={`${isAr ? 'arabic-text ' : ''}mt-0.5 text-xs text-studio-secondary`}>
             {t('localAiSubtitle')}
           </p>
         </div>
@@ -321,7 +352,7 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
             <button
               type="button"
               onClick={onSwitchToCloud}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-obsidian-border bg-obsidian-hover px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-150 hover:border-signal-cyan/50 hover:text-signal-cyan"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-obsidian-border bg-obsidian-hover px-3 py-1.5 text-xs font-medium text-studio-primary transition-colors duration-150 hover:border-signal-cyan/50 hover:text-signal-cyan"
             >
               <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t('localAiCloudModeBtn')}</span>
@@ -334,7 +365,7 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
       {previewUnavailable && (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-signal-cyan/35 bg-signal-cyan/10 px-4 py-3 text-xs text-cyan-100"
+          className="flex items-start gap-2.5 rounded-xl border border-signal-cyan/35 bg-signal-cyan/10 px-4 py-3 text-xs text-accent-primary"
         >
           <Info
             className="mt-0.5 h-4 w-4 shrink-0 text-signal-cyan"
@@ -362,7 +393,7 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
           className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
             activeTab === 'setup'
               ? 'bg-obsidian-hover text-brand-primary shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
+              : 'text-studio-secondary hover:text-studio-primary'
           }`}
         >
           {t('localAiTabSetup')}
@@ -375,7 +406,7 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
           className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
             activeTab === 'models'
               ? 'bg-obsidian-hover text-brand-primary shadow-sm'
-              : 'text-slate-400 hover:text-slate-200'
+              : 'text-studio-secondary hover:text-studio-primary'
           }`}
         >
           {t('localAiTabModels')}

@@ -82,11 +82,11 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
       <div className="bg-obsidian-card border border-obsidian-border rounded-xl w-full max-w-xl shadow-lg overflow-hidden flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-obsidian-border bg-obsidian-hover/50">
-          <div className="flex items-center gap-2 text-slate-100 font-semibold">
+          <div className="flex items-center gap-2 text-studio-primary font-semibold">
             <Layers className="w-5 h-5 text-indigo-400" />
             <span>{t('trackInspectorTitle')}</span>
           </div>
-          <button onClick={onClose} className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800">
+          <button onClick={onClose} className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -104,12 +104,12 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
 
         {/* Content */}
         <div className="p-5 flex flex-col gap-4">
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <Film className="w-4 h-4 text-slate-500" />
+          <div className="flex items-center gap-2 text-xs text-studio-secondary">
+            <Film className="w-4 h-4 text-studio-muted" />
             <span className="font-mono truncate">{mediaPath}</span>
           </div>
 
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-studio-secondary">
             {locale === 'ar'
               ? 'اختر مسار ترجمة مدمجاً اكتشفه ffprobe لاستيراده مباشرة إلى SubNova AST خلال أجزاء من الثانية.'
               : 'Select an embedded subtitle stream detected by ffprobe to import directly into SubNova AST in milliseconds.'}
@@ -118,7 +118,7 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
           {/* Subtitle Tracks List */}
           <div className="flex flex-col gap-2 max-h-60 overflow-y-auto">
             {subtitleTracks.length === 0 ? (
-              <div className="text-center py-6 text-slate-500 text-xs">
+              <div className="text-center py-6 text-studio-muted text-xs">
                 {locale === 'ar'
                   ? 'لم يتم العثور على مسارات ترجمة نصية مدمجة داخل هذا الملف.'
                   : 'No embedded text subtitle tracks found in this container.'}
@@ -137,27 +137,27 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
                     }}
                     className={`flex items-center justify-between p-3 rounded-lg border transition-all ${
                       isBitmap
-                        ? 'bg-obsidian-canvas/60 border-obsidian-border opacity-50 cursor-not-allowed text-slate-500'
+                        ? 'bg-obsidian-canvas/60 border-obsidian-border opacity-50 cursor-not-allowed text-studio-muted'
                         : isSelected
                         ? 'bg-indigo-950/40 border-indigo-500 text-white cursor-pointer'
-                        : 'bg-obsidian-canvas border-obsidian-border text-slate-300 hover:border-slate-700 cursor-pointer'
+                        : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:border-studio-border cursor-pointer'
                     }`}
                   >
                     <div className="flex items-center gap-3">
                       <div
                         className={`w-4 h-4 rounded-full border flex items-center justify-center ${
                           isBitmap
-                            ? 'border-slate-700 bg-slate-800'
+                            ? 'border-studio-border bg-studio-elevated'
                             : isSelected
                             ? 'border-indigo-400 bg-indigo-500'
-                            : 'border-slate-600'
+                            : 'border-studio-border-strong'
                         }`}
                       >
                         {isSelected && !isBitmap && <Check className="w-2.5 h-2.5 text-white" />}
                       </div>
                       <div className="flex flex-col">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-xs text-slate-200">
+                          <span className="font-semibold text-xs text-studio-primary">
                             {locale === 'ar'
                               ? `المسار #${track.index}: ${track.title || 'مسار ترجمة'}`
                               : `Track #${track.index}: ${track.title || 'Subtitle Stream'}`}
@@ -173,7 +173,7 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
                             </span>
                           )}
                         </div>
-                        <span className="text-[11px] text-slate-500 font-mono">
+                        <span className="text-[11px] text-studio-muted font-mono">
                           {locale === 'ar' ? 'الترميز:' : 'Codec:'} {track.codec_name}{' '}
                           {track.is_default && (locale === 'ar' ? '• افتراضي' : '• Default')}{' '}
                           {track.is_forced && (locale === 'ar' ? '• إجباري' : '• Forced')}
@@ -187,7 +187,7 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
           </div>
 
           {/* Waveform Checkbox */}
-          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+          <label className="flex items-center gap-2 text-xs text-studio-secondary cursor-pointer select-none">
             <input
               type="checkbox"
               checked={extractAudio}
@@ -207,7 +207,7 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
         <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-obsidian-border bg-obsidian-hover/30">
           <button
             onClick={onClose}
-            className="px-3 py-1.5 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-xs transition-colors"
+            className="px-3 py-1.5 rounded-md hover:bg-studio-elevated text-studio-secondary hover:text-studio-primary text-xs transition-colors"
           >
             {t('confirmCancel')}
           </button>

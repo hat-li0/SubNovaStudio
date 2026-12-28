@@ -291,7 +291,7 @@ const SubtitleOverlayLayer = React.memo<SubtitleOverlayLayerProps>(
             : getArabicFontCssFamily(arabicFont);
 
           const boxClasses = primaryLayout.isSignOrTitle
-            ? 'bg-black/70 border border-amber-400/50 text-amber-200 shadow-md px-3.5 py-1.5 rounded-md'
+            ? 'bg-black/70 border border-amber-400/50 text-status-warning shadow-md px-3.5 py-1.5 rounded-md'
             : sandboxStyle.opaqueBox
               ? 'bg-black/75 px-3.5 py-1.5 rounded-md'
               : 'bg-transparent px-2 py-0.5';
@@ -1276,8 +1276,8 @@ export const VideoPlayer: React.FC = () => {
           />
         ) : !showMpvMissingCard ? (
           <div className="flex flex-col items-center justify-center text-slate-600 text-sm gap-2">
-            <div className="w-16 h-12 border-2 border-dashed border-slate-700 rounded-lg flex items-center justify-center">
-              <Play className="w-6 h-6 stroke-1 text-slate-500" />
+            <div className="w-16 h-12 border-2 border-dashed border-studio-border rounded-lg flex items-center justify-center">
+              <Play className="w-6 h-6 stroke-1 text-studio-muted" />
             </div>
             <span>{t('playerNoVideoTitle')}</span>
             <span className="text-xs text-slate-700">{t('playerNoVideoDesc')}</span>
@@ -1364,17 +1364,17 @@ export const VideoPlayer: React.FC = () => {
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/75 p-4 pointer-events-auto">
             <div className="flex flex-col items-center text-center gap-2.5 max-w-md px-5 py-4 rounded-xl bg-obsidian-card/95 border border-amber-500/40 shadow-2xl">
               <AlertTriangle className="w-7 h-7 text-amber-400 shrink-0" />
-              <div className="text-sm font-semibold text-slate-100">
+              <div className="text-sm font-semibold text-studio-primary">
                 {t('playerMediaErrorTitle')}
               </div>
-              <p className="text-xs text-slate-400 leading-relaxed break-words">
+              <p className="text-xs text-studio-secondary leading-relaxed break-words">
                 {mpvError || t('playerMediaErrorCodecHint')}
               </p>
               <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={handleReloadVideo}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-xs font-medium text-amber-200 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-xs font-medium text-status-warning transition-colors cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   <span>{t('playerReloadVideoBtn')}</span>
@@ -1387,7 +1387,7 @@ export const VideoPlayer: React.FC = () => {
                       setMediaError(false);
                       setUseHtml5Fallback(true);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-obsidian-hover hover:bg-slate-700/70 border border-obsidian-border text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-obsidian-hover hover:bg-studio-hover/70 border border-obsidian-border text-xs font-medium text-studio-primary transition-colors cursor-pointer"
                   >
                     <span>{t('mpvUseHtml5Btn')}</span>
                   </button>

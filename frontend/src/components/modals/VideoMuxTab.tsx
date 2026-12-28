@@ -298,18 +298,18 @@ export const VideoMuxTab: React.FC<Props> = ({
 
       {/* FFmpeg Output Method */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">{t('muxOutputMethodLabel')}</label>
+        <label className="text-[11px] text-studio-secondary mb-1 block">{t('muxOutputMethodLabel')}</label>
         <div className="grid grid-cols-2 gap-2">
           <button
             onClick={() => setMuxType('soft')}
             className={`p-3 rounded border text-start flex flex-col gap-1 transition-all ${
               muxType === 'soft'
                 ? 'bg-indigo-950/40 border-indigo-500 text-white'
-                : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:border-slate-700'
+                : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:border-studio-border'
             }`}
           >
-            <span className="font-semibold text-xs text-slate-200">{t('muxSoftTitle')}</span>
-            <span className="text-[10px] text-slate-500">
+            <span className="font-semibold text-xs text-studio-primary">{t('muxSoftTitle')}</span>
+            <span className="text-[10px] text-studio-muted">
               {t('muxSoftDesc')}
             </span>
           </button>
@@ -319,11 +319,11 @@ export const VideoMuxTab: React.FC<Props> = ({
             className={`p-3 rounded border text-start flex flex-col gap-1 transition-all ${
               muxType === 'hard'
                 ? 'bg-indigo-950/40 border-indigo-500 text-white'
-                : 'bg-obsidian-canvas border-obsidian-border text-slate-400 hover:border-slate-700'
+                : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:border-studio-border'
             }`}
           >
-            <span className="font-semibold text-xs text-slate-200">{t('muxHardTitle')}</span>
-            <span className="text-[10px] text-slate-500">
+            <span className="font-semibold text-xs text-studio-primary">{t('muxHardTitle')}</span>
+            <span className="text-[10px] text-studio-muted">
               {t('muxHardDesc')}
             </span>
           </button>
@@ -332,14 +332,14 @@ export const VideoMuxTab: React.FC<Props> = ({
 
       {/* Container Format */}
       <div>
-        <label className="text-[11px] text-slate-400 mb-1 block">{t('muxContainerFormatLabel')}</label>
+        <label className="text-[11px] text-studio-secondary mb-1 block">{t('muxContainerFormatLabel')}</label>
         <select
           value={activeContainer}
           onChange={(e) => {
             setLocalContainer(e.target.value);
             onContainerChange?.(e.target.value);
           }}
-          className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 outline-none"
+          className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary outline-none"
         >
           <option value="mkv">{t('muxContainerMkvOption')}</option>
           <option value="mp4">{t('muxContainerMp4Option')}</option>
@@ -350,11 +350,11 @@ export const VideoMuxTab: React.FC<Props> = ({
       {muxType === 'hard' && (
         <div className="bg-obsidian-canvas p-3 rounded-md border border-obsidian-border flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor="mux-gpu-encoder" className="text-[11px] font-medium text-slate-300 flex items-center gap-1.5">
+            <label htmlFor="mux-gpu-encoder" className="text-[11px] font-medium text-studio-secondary flex items-center gap-1.5">
               <Cpu className="w-3.5 h-3.5 text-indigo-400" />
               <span>{t('muxGpuEncoderLabel')}</span>
             </label>
-            <span className="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-500/40 text-indigo-200 text-[10px] font-mono ltr-isolated">
+            <span className="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-500/40 text-accent-indigo text-[10px] font-mono ltr-isolated">
               {gpuCaps.recommended}
             </span>
           </div>
@@ -363,7 +363,7 @@ export const VideoMuxTab: React.FC<Props> = ({
             value={gpuEncoder}
             onChange={(e) => setGpuEncoder(e.target.value)}
             disabled={isMuxing}
-            className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-slate-200 text-xs outline-none ltr-isolated"
+            className="w-full bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary text-xs outline-none ltr-isolated"
           >
             <option value="auto">
               {t('muxEncoderAuto')} — {gpuCaps.recommended}
@@ -375,7 +375,7 @@ export const VideoMuxTab: React.FC<Props> = ({
               </option>
             ))}
           </select>
-          <p className="text-[10px] text-slate-500">{t('muxEncoderCpuFallback')}</p>
+          <p className="text-[10px] text-studio-muted">{t('muxEncoderCpuFallback')}</p>
         </div>
       )}
 
@@ -390,8 +390,8 @@ export const VideoMuxTab: React.FC<Props> = ({
             className="mt-0.5 rounded border-obsidian-border bg-obsidian-hover accent-indigo-500 cursor-pointer"
           />
           <div className="flex flex-col gap-0.5 min-w-0">
-            <span className="text-xs font-medium text-slate-200">{t('muxEmbedFontsLabel')}</span>
-            <span className="text-[10px] text-slate-500">{t('muxEmbedFontsHint')}</span>
+            <span className="text-xs font-medium text-studio-primary">{t('muxEmbedFontsLabel')}</span>
+            <span className="text-[10px] text-studio-muted">{t('muxEmbedFontsHint')}</span>
           </div>
         </label>
       )}
@@ -399,15 +399,15 @@ export const VideoMuxTab: React.FC<Props> = ({
       {/* Subtitle Font for Video Mux/Burn */}
       <div className="flex items-center justify-between gap-2 bg-obsidian-canvas px-3 py-2 rounded-md border border-obsidian-border">
         <div className="flex flex-col min-w-0">
-          <span className="text-[10px] text-slate-400">{t('muxFontLabel')}</span>
-          <span className="text-xs font-semibold text-slate-100 truncate">
+          <span className="text-[10px] text-studio-secondary">{t('muxFontLabel')}</span>
+          <span className="text-xs font-semibold text-studio-primary truncate">
             {getArabicFontLabel(arabicFont)}
           </span>
         </div>
         <button
           type="button"
           onClick={() => setIsFontBrowserOpen(true)}
-          className="px-2.5 py-1.5 rounded bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-500/40 text-indigo-200 text-[10px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
+          className="px-2.5 py-1.5 rounded bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-500/40 text-accent-indigo text-[10px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
         >
           <Type className="w-3.5 h-3.5" />
           <span>{t('muxFontBrowserBtn')}</span>
@@ -425,7 +425,7 @@ export const VideoMuxTab: React.FC<Props> = ({
               </span>
             </span>
             {embeddedFontsCount !== null && embeddedFontsCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-emerald-900/70 border border-emerald-700/50 text-emerald-200 text-[10px] shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-emerald-900/70 border border-emerald-700/50 text-status-success text-[10px] shrink-0">
                 {t('muxFontsEmbeddedBadge', { count: embeddedFontsCount })}
               </span>
             )}
@@ -443,7 +443,7 @@ export const VideoMuxTab: React.FC<Props> = ({
       {isMuxing && (
         <div className="p-3 rounded-lg bg-obsidian-canvas border border-indigo-500/40 flex flex-col gap-2">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-slate-200 font-medium truncate">
+            <span className="text-studio-primary font-medium truncate">
               {muxProgress?.message || t('muxProcessingDefault')}
             </span>
             <span className="font-mono text-indigo-300 shrink-0">
@@ -460,7 +460,7 @@ export const VideoMuxTab: React.FC<Props> = ({
             type="button"
             onClick={handleCancelMux}
             disabled={isCancelling}
-            className="self-end px-3 py-1 rounded bg-rose-950/70 hover:bg-rose-900/80 disabled:opacity-50 text-rose-200 border border-rose-800/50 text-[11px] flex items-center gap-1.5 transition-colors"
+            className="self-end px-3 py-1 rounded bg-rose-950/70 hover:bg-rose-900/80 disabled:opacity-50 text-status-danger border border-rose-800/50 text-[11px] flex items-center gap-1.5 transition-colors"
           >
             <XCircle className="w-3.5 h-3.5" />
             <span>{isCancelling ? t('muxCancelling') : t('muxCancelBtn')}</span>

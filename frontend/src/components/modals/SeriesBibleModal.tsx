@@ -419,7 +419,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-5xl max-h-[88vh] bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl flex flex-col overflow-hidden text-slate-200">
+      <div className="w-full max-w-5xl max-h-[88vh] bg-obsidian-card border border-obsidian-border rounded-xl shadow-2xl flex flex-col overflow-hidden text-studio-primary">
         {/* Header */}
         <div className="px-4 py-3 border-b border-obsidian-border bg-obsidian-elevated flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -427,10 +427,10 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
               <BookOpen className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-slate-100 truncate">
+              <h2 className="text-sm font-semibold text-studio-primary truncate">
                 {t('seriesBibleTitle')}
               </h2>
-              <p className="text-[11px] text-slate-400 truncate">
+              <p className="text-[11px] text-studio-secondary truncate">
                 {t('seriesBibleSubtitle')}
               </p>
             </div>
@@ -455,7 +455,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-obsidian-hover transition-colors"
+              className="p-1.5 rounded-md text-studio-secondary hover:text-white hover:bg-obsidian-hover transition-colors"
               aria-label={t('closeBtn')}
             >
               <X className="w-4 h-4" />
@@ -471,13 +471,13 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 {t('importFromWorkTitle')}
               </span>
               {archiveWorks.length === 0 ? (
-                <span className="text-slate-400">{t('importFromWorkNoWorks')}</span>
+                <span className="text-studio-secondary">{t('importFromWorkNoWorks')}</span>
               ) : (
                 <select
                   aria-label={t('importFromWorkSelectLabel')}
                   value={importWorkId}
                   onChange={(e) => setImportWorkId(e.target.value)}
-                  className="min-w-[200px] px-2.5 py-1 rounded bg-obsidian-canvas border border-obsidian-border text-slate-100 text-xs"
+                  className="min-w-[200px] px-2.5 py-1 rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary text-xs"
                 >
                   {archiveWorks.map((w) => (
                     <option key={w.id} value={w.id}>
@@ -487,7 +487,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 </select>
               )}
               {currentProject && (
-                <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                <label className="inline-flex items-center gap-1.5 text-studio-secondary cursor-pointer">
                   <input
                     type="checkbox"
                     checked={bindOnImport}
@@ -502,7 +502,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
               <button
                 type="button"
                 onClick={() => setShowImportWork(false)}
-                className="px-2.5 py-1 rounded bg-obsidian-hover text-slate-300 text-xs"
+                className="px-2.5 py-1 rounded bg-obsidian-hover text-studio-secondary text-xs"
               >
                 {t('confirmCancel')}
               </button>
@@ -537,19 +537,19 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                   placeholder={t('seriesBibleTitleLabel')}
-                  className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary focus:outline-none focus:border-indigo-500"
                 />
                 <input
                   type="text"
                   value={newArabicTitle}
                   onChange={(e) => setNewArabicTitle(e.target.value)}
                   placeholder={t('seriesBibleArabicTitleLabel')}
-                  className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary focus:outline-none focus:border-indigo-500"
                 />
                 <select
                   value={newFormality}
                   onChange={(e) => setNewFormality(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100"
+                  className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                 >
                   <option value="formal">Formal</option>
                   <option value="casual">Casual</option>
@@ -562,13 +562,13 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   value={newWorldNotes}
                   onChange={(e) => setNewWorldNotes(e.target.value)}
                   placeholder={t('seriesBibleWorldNotesLabel')}
-                  className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100 focus:outline-none focus:border-indigo-500 resize-none"
+                  className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary focus:outline-none focus:border-indigo-500 resize-none"
                 />
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setIsCreating(false)}
-                    className="px-2.5 py-1 text-xs rounded bg-obsidian-hover text-slate-300"
+                    className="px-2.5 py-1 text-xs rounded bg-obsidian-hover text-studio-secondary"
                   >
                     {t('confirmCancel')}
                   </button>
@@ -584,11 +584,11 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
             )}
 
             {isLoading ? (
-              <div className="flex items-center justify-center py-8 text-slate-400">
+              <div className="flex items-center justify-center py-8 text-studio-secondary">
                 <Loader2 className="w-4 h-4 animate-spin" />
               </div>
             ) : bibles.length === 0 ? (
-              <div className="p-4 text-center text-xs text-slate-400 border border-dashed border-obsidian-border rounded-lg">
+              <div className="p-4 text-center text-xs text-studio-secondary border border-dashed border-obsidian-border rounded-lg">
                 {t('seriesBibleEmpty')}
               </div>
             ) : (
@@ -602,8 +602,8 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     onClick={() => setSelectedId(bible.id)}
                     className={`w-full text-start p-2.5 rounded-lg border transition-colors ${
                       isSelected
-                        ? 'bg-indigo-600/15 border-indigo-500/50 text-slate-100'
-                        : 'bg-obsidian-card border-obsidian-border hover:border-slate-600 text-slate-300'
+                        ? 'bg-indigo-600/15 border-indigo-500/50 text-studio-primary'
+                        : 'bg-obsidian-card border-obsidian-border hover:border-studio-border-strong text-studio-secondary'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -615,11 +615,11 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       )}
                     </div>
                     {bible.arabic_title && (
-                      <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                      <div className="text-[11px] text-studio-secondary truncate mt-0.5">
                         {bible.arabic_title}
                       </div>
                     )}
-                    <div className="text-[10px] text-slate-500 mt-1 tabular-nums">
+                    <div className="text-[10px] text-studio-muted mt-1 tabular-nums">
                       {bible.characters.length} • {bible.default_formality}
                     </div>
                   </button>
@@ -631,7 +631,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
           {/* Main Editor */}
           <div className="md:col-span-8 overflow-y-auto p-4 space-y-4">
             {!activeBible ? (
-              <div className="h-full flex items-center justify-center text-xs text-slate-500">
+              <div className="h-full flex items-center justify-center text-xs text-studio-muted">
                 {t('seriesBibleEmpty')}
               </div>
             ) : (
@@ -695,35 +695,35 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">
+                      <label className="block text-[11px] text-studio-secondary mb-1">
                         {t('seriesBibleTitleLabel')}
                       </label>
                       <input
                         type="text"
                         value={editTitle}
                         onChange={(e) => setEditTitle(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-elevated border border-obsidian-border text-slate-100"
+                        className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-elevated border border-obsidian-border text-studio-primary"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">
+                      <label className="block text-[11px] text-studio-secondary mb-1">
                         {t('seriesBibleArabicTitleLabel')}
                       </label>
                       <input
                         type="text"
                         value={editArabicTitle}
                         onChange={(e) => setEditArabicTitle(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-elevated border border-obsidian-border text-slate-100"
+                        className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-elevated border border-obsidian-border text-studio-primary"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">
+                      <label className="block text-[11px] text-studio-secondary mb-1">
                         {t('seriesBibleFormalityLabel')}
                       </label>
                       <select
                         value={editFormality}
                         onChange={(e) => setEditFormality(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-elevated border border-obsidian-border text-slate-100"
+                        className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-elevated border border-obsidian-border text-studio-primary"
                       >
                         <option value="formal">Formal</option>
                         <option value="casual">Casual</option>
@@ -735,14 +735,14 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
+                    <label className="block text-[11px] text-studio-secondary mb-1">
                       {t('seriesBibleWorldNotesLabel')}
                     </label>
                     <textarea
                       rows={2}
                       value={editWorldNotes}
                       onChange={(e) => setEditWorldNotes(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-elevated border border-obsidian-border text-slate-100 resize-none"
+                      className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-elevated border border-obsidian-border text-studio-primary resize-none"
                     />
                   </div>
                 </div>
@@ -750,7 +750,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 {/* Character Cards Section */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-slate-200">
+                    <h3 className="text-xs font-semibold text-studio-primary">
                       {t('seriesBibleCharactersTitle')} ({activeBible.characters.length})
                     </h3>
                     <button
@@ -778,7 +778,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           value={charDraft.name}
                           onChange={(e) => setCharDraft((d) => ({ ...d, name: e.target.value }))}
                           placeholder={t('seriesBibleCharName')}
-                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100"
+                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                         />
                         <input
                           type="text"
@@ -787,14 +787,14 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                             setCharDraft((d) => ({ ...d, arabic_name: e.target.value }))
                           }
                           placeholder={t('seriesBibleCharArabic')}
-                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100"
+                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                         />
                         <input
                           type="text"
                           value={charDraft.aliases}
                           onChange={(e) => setCharDraft((d) => ({ ...d, aliases: e.target.value }))}
                           placeholder={t('seriesBibleCharAliases')}
-                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100"
+                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                         />
                       </div>
 
@@ -802,7 +802,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         <select
                           value={charDraft.gender}
                           onChange={(e) => setCharDraft((d) => ({ ...d, gender: e.target.value }))}
-                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100"
+                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                         >
                           <option value="male">{t('genderMale')}</option>
                           <option value="female">{t('genderFemale')}</option>
@@ -816,14 +816,14 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                             setCharDraft((d) => ({ ...d, pronoun_lock: e.target.value }))
                           }
                           placeholder={t('seriesBibleCharPronounLock')}
-                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100"
+                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                         />
                         <select
                           value={charDraft.speech_register}
                           onChange={(e) =>
                             setCharDraft((d) => ({ ...d, speech_register: e.target.value }))
                           }
-                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100"
+                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                         >
                           <option value="formal">Formal</option>
                           <option value="casual">Casual</option>
@@ -842,7 +842,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                             setCharDraft((d) => ({ ...d, addressing_notes: e.target.value }))
                           }
                           placeholder={t('seriesBibleCharAddressing')}
-                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100"
+                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                         />
                         <input
                           type="text"
@@ -851,19 +851,19 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                             setCharDraft((d) => ({ ...d, relationship_notes: e.target.value }))
                           }
                           placeholder={t('seriesBibleCharRelations')}
-                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100"
+                          className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                         />
                       </div>
 
                       <div className="flex items-center justify-between pt-1">
-                        <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                        <label className="flex items-center gap-2 text-xs text-studio-secondary cursor-pointer">
                           <input
                             type="checkbox"
                             checked={charDraft.is_locked}
                             onChange={(e) =>
                               setCharDraft((d) => ({ ...d, is_locked: e.target.checked }))
                             }
-                            className="rounded border-slate-600 bg-obsidian-canvas"
+                            className="rounded border-studio-border-strong bg-obsidian-canvas"
                           />
                           <span>{t('seriesBibleCharLocked')}</span>
                         </label>
@@ -874,7 +874,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                               setShowCharForm(false);
                               setCharDraft(EMPTY_CHAR_DRAFT);
                             }}
-                            className="px-2.5 py-1 rounded text-xs bg-obsidian-hover text-slate-300"
+                            className="px-2.5 py-1 rounded text-xs bg-obsidian-hover text-studio-secondary"
                           >
                             {t('confirmCancel')}
                           </button>
@@ -891,7 +891,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   )}
 
                   {activeBible.characters.length === 0 ? (
-                    <div className="p-4 text-center text-xs text-slate-500 border border-dashed border-obsidian-border rounded-lg">
+                    <div className="p-4 text-center text-xs text-studio-muted border border-dashed border-obsidian-border rounded-lg">
                       {t('seriesBibleNoCharacters')}
                     </div>
                   ) : (
@@ -899,12 +899,12 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       {activeBible.characters.map((card) => (
                         <div
                           key={card.id}
-                          className="p-3 rounded-lg bg-obsidian-canvas border border-obsidian-border hover:border-slate-600 transition-colors flex flex-col gap-1.5"
+                          className="p-3 rounded-lg bg-obsidian-canvas border border-obsidian-border hover:border-studio-border-strong transition-colors flex flex-col gap-1.5"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
-                                <span className="text-xs font-semibold text-slate-100 truncate">
+                                <span className="text-xs font-semibold text-studio-primary truncate">
                                   {card.name}
                                 </span>
                                 {card.arabic_name && (
@@ -914,7 +914,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                                 )}
                               </div>
                               {card.aliases.length > 0 && (
-                                <div className="text-[10px] text-slate-500 truncate">
+                                <div className="text-[10px] text-studio-muted truncate">
                                   {card.aliases.join(', ')}
                                 </div>
                               )}
@@ -922,7 +922,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                             <div className="flex items-center gap-1 shrink-0">
                               <span
                                 className={`p-1 rounded ${
-                                  card.is_locked ? 'text-amber-400' : 'text-slate-500'
+                                  card.is_locked ? 'text-amber-400' : 'text-studio-muted'
                                 }`}
                                 title={t('seriesBibleCharLocked')}
                               >
@@ -935,14 +935,14 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                               <button
                                 type="button"
                                 onClick={() => handleEditCharacter(card)}
-                                className="px-1.5 py-0.5 rounded text-[10px] bg-obsidian-hover text-slate-300 hover:text-white"
+                                className="px-1.5 py-0.5 rounded text-[10px] bg-obsidian-hover text-studio-secondary hover:text-white"
                               >
                                 {t('glossaryEditTitle')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteCharacter(card.id)}
-                                className="p-1 rounded text-slate-500 hover:text-rose-400"
+                                className="p-1 rounded text-studio-muted hover:text-rose-400"
                               >
                                 <Trash2 className="w-3 h-3" />
                               </button>
@@ -950,10 +950,10 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           </div>
 
                           <div className="flex flex-wrap gap-1.5 text-[10px]">
-                            <span className="px-1.5 py-0.5 rounded bg-obsidian-elevated border border-obsidian-border text-slate-300">
+                            <span className="px-1.5 py-0.5 rounded bg-obsidian-elevated border border-obsidian-border text-studio-secondary">
                               {genderLabel(card.gender)}
                             </span>
-                            <span className="px-1.5 py-0.5 rounded bg-obsidian-elevated border border-obsidian-border text-slate-300">
+                            <span className="px-1.5 py-0.5 rounded bg-obsidian-elevated border border-obsidian-border text-studio-secondary">
                               {card.speech_register}
                             </span>
                             {card.pronoun_lock && (
@@ -964,7 +964,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           </div>
 
                           {(card.addressing_notes || card.relationship_notes) && (
-                            <div className="text-[11px] text-slate-400 line-clamp-2">
+                            <div className="text-[11px] text-studio-secondary line-clamp-2">
                               {[card.addressing_notes, card.relationship_notes]
                                 .filter(Boolean)
                                 .join(' — ')}
@@ -983,10 +983,10 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       <div className="flex items-center gap-2 min-w-0">
                         <Users className="w-4 h-4 text-cyan-400 shrink-0" />
                         <div className="min-w-0">
-                          <h3 className="text-xs font-semibold text-slate-100 truncate">
+                          <h3 className="text-xs font-semibold text-studio-primary truncate">
                             {t('speakerMapTitle')}
                           </h3>
-                          <p className="text-[11px] text-slate-400 truncate">
+                          <p className="text-[11px] text-studio-secondary truncate">
                             {t('speakerMapAutoHint')}
                           </p>
                         </div>
@@ -1027,7 +1027,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     )}
 
                     {detectedSpeakers.length === 0 ? (
-                      <div className="p-3 text-center text-xs text-slate-500 border border-dashed border-obsidian-border rounded-lg">
+                      <div className="p-3 text-center text-xs text-studio-muted border border-dashed border-obsidian-border rounded-lg">
                         {t('speakerMapEmpty')}
                       </div>
                     ) : (
@@ -1042,7 +1042,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                                 <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 font-mono text-[11px] ltr-isolated">
                                   {tag}
                                 </span>
-                                <span className="text-[11px] text-slate-400 tabular-nums">
+                                <span className="text-[11px] text-studio-secondary tabular-nums">
                                   {count} {t('cuesUnit')}
                                 </span>
                               </div>
@@ -1055,7 +1055,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                                     [tag]: e.target.value,
                                   }))
                                 }
-                                className="min-w-[180px] px-2.5 py-1 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-slate-100 outline-none focus:border-cyan-500"
+                                className="min-w-[180px] px-2.5 py-1 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary outline-none focus:border-cyan-500"
                               >
                                 <option value="">{t('speakerMapUnassigned')}</option>
                                 {activeBible.characters.map((card) => (

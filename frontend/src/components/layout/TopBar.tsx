@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useProjectStore } from '../../store/projectStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useBatchStore } from '../../store/batchStore';
@@ -6,6 +6,7 @@ import { useI18nStore } from '../../store/i18nStore';
 import { useToastStore } from '../../store/toastStore';
 import { useTaskStore, createTaskId } from '../../store/taskStore';
 import { useSettingsStore } from '../../store/settingsStore';
+import { APP_THEMES } from '../../core/themes';
 import { api } from '../../services/api';
 import { SystemHealth } from '../../core/types';
 import {
@@ -28,6 +29,8 @@ import {
   BookOpen,
   Mic,
   Heart,
+  Palette,
+  Check,
 } from 'lucide-react';
 import { formatUserError } from '../../core/errorFormatter';
 
@@ -77,9 +80,48 @@ export const TopBar: React.FC<Props> = ({
   const addToast = useToastStore((s) => s.addToast);
   const runningTasks = useTaskStore((s) => s.tasks.filter((tk) => tk.status === 'running'));
   const provider = useSettingsStore((s) => s.config.provider);
+  const theme = useSettingsStore((s) => s.theme);
+  const setTheme = useSettingsStore((s) => s.setTheme);
 
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [isClearingCache, setIsClearingCache] = useState(false);
+  const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
+  const [themeMenuPos, setThemeMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
+  const themeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const toggleThemeMenu = () => {
+    setIsThemeMenuOpen((prev) => {
+      const next = !prev;
+      if (next && themeButtonRef.current) {
+        const rect = themeButtonRef.current.getBoundingClientRect();
+        const menuWidth = 224; // w-56
+        const clampedLeft = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth));
+        setThemeMenuPos({ top: rect.bottom + 6, left: clampedLeft });
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!isThemeMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setIsThemeMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsThemeMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isThemeMenuOpen]);
 
   useEffect(() => {
     const fetchHealth = () => {
@@ -472,6 +514,82 @@ export const TopBar: React.FC<Props> = ({
         >
           {focusMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
         </button>
+
+        {/* Theme Switcher */}
+        <div className="relative" ref={themeMenuRef}>
+          <button
+            ref={themeButtonRef}
+            type="button"
+            onClick={toggleThemeMenu}
+            aria-label={locale === 'ar' ? 'تغيير المظهر' : 'Switch theme'}
+            aria-haspopup="menu"
+            aria-expanded={isThemeMenuOpen}
+            title={locale === 'ar' ? 'تغيير المظهر' : 'Switch theme'}
+            className={`flex items-center justify-center p-1.5 min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 rounded-control border transition-colors ${
+              isThemeMenuOpen
+                ? 'bg-accent-soft border-accent-primary/50 text-accent-primary'
+                : 'bg-studio-elevated hover:bg-studio-hover border-studio-border text-accent-primary'
+            }`}
+          >
+            <Palette className="w-4 h-4" />
+          </button>
+
+          {isThemeMenuOpen && (
+            <div
+              role="menu"
+              aria-label={locale === 'ar' ? 'اختيار المظهر' : 'Select theme'}
+              style={
+                themeMenuPos
+                  ? { top: `${themeMenuPos.top}px`, left: `${themeMenuPos.left}px` }
+                  : undefined
+              }
+              className="fixed z-50 w-56 rounded-panel bg-studio-elevated border border-studio-border shadow-2xl p-1.5"
+            >
+              <div className="px-2 py-1 text-[10px] font-semibold text-studio-muted uppercase tracking-wide">
+                {locale === 'ar' ? 'المظهر' : 'Theme'}
+              </div>
+              {APP_THEMES.map((item) => {
+                const active = theme === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    onClick={() => {
+                      setTheme(item.id);
+                      setIsThemeMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-control text-xs transition-colors ${
+                      active
+                        ? 'bg-accent-soft text-accent-primary font-semibold'
+                        : 'text-studio-primary hover:bg-studio-hover'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center -space-x-1 rtl:space-x-reverse shrink-0">
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-studio-border-strong"
+                          style={{ backgroundColor: item.canvasSwatch }}
+                          aria-hidden="true"
+                        />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-studio-surface"
+                          style={{ backgroundColor: item.accentSwatch }}
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <span className="truncate">
+                        {locale === 'ar' ? item.labelAr : item.labelEn}
+                      </span>
+                    </span>
+                    {active && <Check className="w-3.5 h-3.5 text-accent-primary shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {/* Language Toggle (AR <-> EN) */}
         <button
