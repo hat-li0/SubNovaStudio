@@ -15,7 +15,10 @@ use crate::translategemma_profile::{
     should_use_translategemma_fast_profile,
 };
 use crate::translation_queue::WsBroadcastFn;
-use crate::verifier::{detect_untranslated_reason, postprocess_translation};
+use crate::glossary_normalizer::normalize_glossary_terms;
+use crate::verifier::{
+    detect_untranslated_reason_with_dialect, is_dialect_selected, postprocess_translation,
+};
 use crate::{AiError, AiResult};
 use std::collections::HashMap;
 use std::fs;
@@ -24,8 +27,8 @@ use std::sync::Arc;
 use subnova_core::{
     compile_work_context, get_clean_stem, now_unix_secs, resolve_unique_output_path,
     sanitize_upload_filename, AppConfig, BatchEpisodeStatus, BatchFileType, BatchJob,
-    BatchJobStatus, BatchOutputMode, BatchSubFormat, GlossaryEntry, ProviderId, SeasonQueueStatus,
-    SecretVault, SeriesBible, SeriesTmEntry, SubtitleCue, TranslationConfig,
+    BatchJobStatus, BatchOutputMode, BatchSubFormat, CueReviewStatus, GlossaryEntry, ProviderId,
+    SeasonQueueStatus, SecretVault, SeriesBible, SeriesTmEntry, SubtitleCue, TranslationConfig,
 };
 use subnova_db::Database;
 use subnova_media::extractor::extract_subtitle_track;
@@ -1083,6 +1086,13 @@ impl BatchRunnerManager {
                             );
                         restored = guarded;
                     }
+                    if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&cue_orig.text) {
+                        restored = normalize_glossary_terms(
+                            &restored,
+                            effective_glossary,
+                            loaded_bible.as_ref(),
+                        );
+                    }
                     if let Some(c) = cues.iter_mut().find(|x| x.id == cue_orig.id) {
                         c.translated_text = restored.clone();
                     }
@@ -1113,15 +1123,31 @@ impl BatchRunnerManager {
         // Final untranslated verification pass
         let mut isolated_cfg = cfg.clone();
         isolated_cfg.isolated_retry = true;
+        let allow_dialect = is_dialect_selected(
+            &cfg.target_lang,
+            Some(&cfg.style_preset),
+            cfg.custom_system_prompt.as_deref(),
+            cfg.custom_instruction.as_deref(),
+        );
+        let prev_retry_count = cfg.context_prev_count.max(2);
+        let next_retry_count = cfg.context_next_count.max(1);
         let mut retry_updates = Vec::new();
-        for cue in &mut cues {
-            if is_non_translatable_cue(cue, cfg.skip_songs, cfg.skip_signs)
+        for idx in 0..cues.len() {
+            let cue = cues[idx].clone();
+            if cue.review_status.is_locked()
+                || is_non_translatable_cue(&cue, cfg.skip_songs, cfg.skip_signs)
                 || subnova_subtitles::tag_guardian::is_vector_drawing_cue(&cue.text)
             {
                 continue;
             }
-            if detect_untranslated_reason(&cue.text, &cue.translated_text, &cfg.target_lang, glossary)
-                .is_none()
+            if detect_untranslated_reason_with_dialect(
+                &cue.text,
+                &cue.translated_text,
+                &cfg.target_lang,
+                effective_glossary,
+                allow_dialect,
+            )
+            .is_none()
             {
                 continue;
             }
@@ -1129,15 +1155,20 @@ impl BatchRunnerManager {
             if clean.is_empty() {
                 continue;
             }
+            let prev_start = idx.saturating_sub(prev_retry_count);
+            let prev_ctx = cues[prev_start..idx].to_vec();
+            let next_end = (idx + 1 + next_retry_count).min(cues.len());
+            let next_ctx = cues[(idx + 1)..next_end].to_vec();
             let single = vec![(cue.clone(), clean, meta.clone())];
+            let mut recovered = false;
             if let Ok(m) = self
                 .translate_batch_chunk(
                     &isolated_cfg,
                     local_adapter.as_ref(),
                     effective_glossary,
                     &single,
-                    &[],
-                    &[],
+                    &prev_ctx,
+                    &next_ctx,
                     loaded_bible.as_ref(),
                 )
                 .await
@@ -1155,9 +1186,28 @@ impl BatchRunnerManager {
                             );
                         restored = guarded;
                     }
-                    cue.translated_text = restored.clone();
-                    retry_updates.push((cue.id, restored));
+                    restored = normalize_glossary_terms(
+                        &restored,
+                        effective_glossary,
+                        loaded_bible.as_ref(),
+                    );
+                    if detect_untranslated_reason_with_dialect(
+                        &cue.text,
+                        &restored,
+                        &cfg.target_lang,
+                        effective_glossary,
+                        allow_dialect,
+                    )
+                    .is_none()
+                    {
+                        cues[idx].translated_text = restored.clone();
+                        retry_updates.push((cue.id, restored));
+                        recovered = true;
+                    }
                 }
+            }
+            if !recovered {
+                cues[idx].review_status = CueReviewStatus::Flagged;
             }
         }
         if !retry_updates.is_empty() {

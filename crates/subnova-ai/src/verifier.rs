@@ -1,7 +1,7 @@
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use subnova_core::{static_regex, GlossaryEntry};
+use subnova_core::{static_regex, GlossaryEntry, StylePreset};
 use subnova_subtitles::formatting::{
     anchor_arabic_bidi, extract_clean_dialogue, restore_formatting, FormatMetadata,
 };
@@ -13,6 +13,8 @@ pub enum UntranslatedReason {
     NoArabicText,
     UntranslatedRemnant,
     ForbiddenGlossaryTerm,
+    ColloquialDialect,
+    MalformedArabicSpacing,
 }
 
 impl UntranslatedReason {
@@ -23,8 +25,59 @@ impl UntranslatedReason {
             Self::NoArabicText => "no_arabic_text",
             Self::UntranslatedRemnant => "untranslated_remnant",
             Self::ForbiddenGlossaryTerm => "forbidden_glossary_term",
+            Self::ColloquialDialect => "colloquial_dialect",
+            Self::MalformedArabicSpacing => "malformed_arabic_spacing",
         }
     }
+}
+
+const COLLOQUIAL_DIALECT_TOKENS: [&str; 8] = [
+    "ليش", "شو", "إيش", "ايش", "عشان", "علشان", "هيك", "وش",
+];
+
+const DIALECT_KEYWORDS: [&str; 20] = [
+    "عامية",
+    "عامي",
+    "لهجة",
+    "مصري",
+    "مصرية",
+    "خليجي",
+    "خليجية",
+    "شامي",
+    "شامية",
+    "سعودي",
+    "عراقي",
+    "مغربي",
+    "dialect",
+    "colloquial",
+    "egyptian",
+    "gulf",
+    "levantine",
+    "khaleeji",
+    "shami",
+    "slang",
+];
+
+/// Returns `true` when the active target language or custom instructions explicitly request
+/// a colloquial Arabic dialect rather than Modern Standard Arabic.
+pub fn is_dialect_selected(
+    target_lang: &str,
+    _style_preset: Option<&StylePreset>,
+    custom_system_prompt: Option<&str>,
+    custom_instruction: Option<&str>,
+) -> bool {
+    let mut combined = String::new();
+    combined.push_str(target_lang);
+    combined.push(' ');
+    if let Some(sys) = custom_system_prompt {
+        combined.push_str(sys);
+        combined.push(' ');
+    }
+    if let Some(inst) = custom_instruction {
+        combined.push_str(inst);
+    }
+    let lowered = combined.to_lowercase();
+    DIALECT_KEYWORDS.iter().any(|kw| lowered.contains(kw))
 }
 
 fn latin_word_re() -> Option<&'static Regex> {
@@ -113,11 +166,110 @@ fn contains_forbidden_arabic_term(haystack: &str, forbidden_term: &str) -> bool 
     matched
 }
 
+fn malformed_ba_tatweel_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    // Matches `بـ` (ب + one or more tatweel) at a word start followed by whitespace and a
+    // letter or digit, naturally skipping quotations (`«`, `"`, `'`, `“`, `”`).
+    static_regex(&RE, r"(?:^|[^\p{L}\p{N}\u{0640}])ب\u{0640}+\s+[\p{L}\p{N}]")
+}
+
+fn is_arabic_letter_or_mark(c: char) -> bool {
+    ('\u{0600}'..='\u{06FF}').contains(&c)
+        && (c.is_alphabetic() || matches!(c, '\u{0640}' | '\u{064B}'..='\u{065F}' | '\u{0670}'))
+}
+
+fn is_stutter_excluded_letter(c: char) -> bool {
+    matches!(c, 'و' | 'ا' | 'أ' | 'إ' | 'آ' | 'ى' | 'ة' | 'ء')
+}
+
+fn contains_colloquial_dialect_token(text: &str) -> bool {
+    let mut start: Option<usize> = None;
+    for (idx, ch) in text.char_indices() {
+        if is_arabic_letter_or_mark(ch) {
+            if start.is_none() {
+                start = Some(idx);
+            }
+        } else if let Some(st) = start.take() {
+            let norm = normalize_arabic_for_forbidden(&text[st..idx]);
+            if COLLOQUIAL_DIALECT_TOKENS.contains(&norm.as_str()) {
+                return true;
+            }
+        }
+    }
+    if let Some(st) = start {
+        let norm = normalize_arabic_for_forbidden(&text[st..]);
+        if COLLOQUIAL_DIALECT_TOKENS.contains(&norm.as_str()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_malformed_arabic_spacing(text: &str) -> bool {
+    if malformed_ba_tatweel_re().is_some_and(|re| re.is_match(text)) {
+        return true;
+    }
+
+    // Check orphaned single-letter Arabic consonant stutter followed by whitespace
+    // and an Arabic word (len >= 2) starting with the same consonant.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut start: Option<usize> = None;
+    for (idx, ch) in text.char_indices() {
+        if is_arabic_letter_or_mark(ch) {
+            if start.is_none() {
+                start = Some(idx);
+            }
+        } else if let Some(st) = start.take() {
+            spans.push((st, idx));
+        }
+    }
+    if let Some(st) = start {
+        spans.push((st, text.len()));
+    }
+
+    for pair in spans.windows(2) {
+        let (s1, e1) = pair[0];
+        let (s2, e2) = pair[1];
+        let between = &text[e1..s2];
+        if between.is_empty() || !between.chars().all(char::is_whitespace) {
+            continue;
+        }
+        let w1 = normalize_arabic_for_forbidden(&text[s1..e1]);
+        let mut w1_chars = w1.chars();
+        let Some(first_c) = w1_chars.next() else {
+            continue;
+        };
+        if w1_chars.next().is_some() || is_stutter_excluded_letter(first_c) {
+            continue;
+        }
+        let w2 = normalize_arabic_for_forbidden(&text[s2..e2]);
+        let mut w2_chars = w2.chars();
+        let Some(w2_first) = w2_chars.next() else {
+            continue;
+        };
+        if w2_chars.next().is_some() && w2_first == first_c {
+            return true;
+        }
+    }
+
+    false
+}
+
 pub fn detect_untranslated_reason(
     source_text: &str,
     translated_text: &str,
     target_lang: &str,
     glossary: &[GlossaryEntry],
+) -> Option<UntranslatedReason> {
+    detect_untranslated_reason_with_dialect(source_text, translated_text, target_lang, glossary, false)
+}
+
+pub fn detect_untranslated_reason_with_dialect(
+    source_text: &str,
+    translated_text: &str,
+    target_lang: &str,
+    glossary: &[GlossaryEntry],
+    allow_colloquial_dialect: bool,
 ) -> Option<UntranslatedReason> {
     let (clean_src, _) = extract_clean_dialogue(source_text);
     if !clean_src.chars().any(|c| c.is_alphabetic()) {
@@ -129,6 +281,8 @@ pub fn detect_untranslated_reason(
         .unwrap_or_else(|| translated_text.to_string());
     let clean_tgt = stripped
         .replace("\\N", " ")
+        .replace("\\n", " ")
+        .replace("\\h", " ")
         .replace('\u{200F}', "")
         .trim()
         .to_string();
@@ -141,10 +295,16 @@ pub fn detect_untranslated_reason(
     }
 
     if clean_src.trim().eq_ignore_ascii_case(&clean_tgt) {
-        let whitelisted = glossary
+        let trimmed_src = clean_src.trim();
+        let exact_whitelisted = glossary
             .iter()
-            .any(|g| g.keep_original && g.term.trim().eq_ignore_ascii_case(clean_src.trim()));
-        if !whitelisted {
+            .any(|g| g.keep_original && g.term.trim().eq_ignore_ascii_case(trimmed_src));
+        let words_whitelisted = latin_word_re().is_some_and(|re| {
+            let mut words = re.find_iter(trimmed_src).peekable();
+            words.peek().is_some()
+                && words.all(|m| is_whitelisted_latin_word(m.as_str(), glossary, false))
+        });
+        if !exact_whitelisted && !words_whitelisted {
             return Some(UntranslatedReason::IdenticalToSource);
         }
     }
@@ -154,12 +314,8 @@ pub fn detect_untranslated_reason(
 
     if is_arabic_target && !has_arabic(&clean_tgt) {
         let all_whitelisted = latin_word_re().is_some_and(|re| {
-            re.find_iter(&clean_tgt).all(|m| {
-                let w = m.as_str();
-                glossary.iter().any(|g| {
-                    g.keep_original && g.term.trim().eq_ignore_ascii_case(w)
-                })
-            })
+            re.find_iter(&clean_tgt)
+                .all(|m| is_whitelisted_latin_word(m.as_str(), glossary, false))
         });
         if !all_whitelisted {
             return Some(UntranslatedReason::NoArabicText);
@@ -183,13 +339,29 @@ pub fn detect_untranslated_reason(
                 .filter(|w| !is_whitelisted_latin_word(w, glossary, has_ar_tgt))
                 .collect();
 
-            if leaked_words.len() >= 2
+            let latin_alpha_count: usize = leaked_words.iter().map(|w| w.len()).sum();
+            let arabic_alpha_count = clean_tgt
+                .chars()
+                .filter(|&c| ('\u{0600}'..='\u{06FF}').contains(&c) && c.is_alphabetic())
+                .count();
+
+            if (latin_alpha_count > arabic_alpha_count && latin_alpha_count >= 3)
+                || leaked_words.len() >= 2
                 || leaked_words.iter().any(|w| {
                     w.len() >= 4
                         || src_words.iter().any(|sw| sw.eq_ignore_ascii_case(w))
                 })
             {
                 return Some(UntranslatedReason::UntranslatedRemnant);
+            }
+        }
+
+        if has_ar_tgt {
+            if !allow_colloquial_dialect && contains_colloquial_dialect_token(&clean_tgt) {
+                return Some(UntranslatedReason::ColloquialDialect);
+            }
+            if has_malformed_arabic_spacing(&clean_tgt) {
+                return Some(UntranslatedReason::MalformedArabicSpacing);
             }
         }
     }
@@ -282,5 +454,150 @@ mod tests {
         assert!(latin_word_re().is_some());
         assert!(numeric_unit_re().is_some());
         assert!(ass_tag_re().is_some());
+        assert!(malformed_ba_tatweel_re().is_some());
+    }
+
+    #[test]
+    fn detects_colloquial_dialect_only_when_disallowed() {
+        let samples = [
+            "ليش فعلت ذلك؟",
+            "شو تريد؟",
+            "إيش هذا؟",
+            "ايش السالفة؟",
+            "فعلت ذلك عشان صديقي",
+            "علشان نصل باكرا",
+            "هيك صار الوضع",
+            "وش تبي؟",
+            "لَيْشَ تأخرت؟",
+        ];
+        for s in samples {
+            assert_eq!(
+                detect_untranslated_reason_with_dialect("Why?", s, "Arabic", &[], false),
+                Some(UntranslatedReason::ColloquialDialect),
+                "expected ColloquialDialect for: {s}"
+            );
+            assert_eq!(
+                detect_untranslated_reason_with_dialect("Why?", s, "Arabic", &[], true),
+                None,
+                "expected None when dialect allowed for: {s}"
+            );
+        }
+        // Backward-compatible 4-arg version rejects colloquial dialect by default
+        assert_eq!(
+            detect_untranslated_reason("Why?", "ليش؟", "Arabic", &[]),
+            Some(UntranslatedReason::ColloquialDialect)
+        );
+    }
+
+    #[test]
+    fn dialect_check_does_not_false_positive_on_msa_substrings() {
+        let valid_msa = [
+            "على وشك الوصول",
+            "هذا هيكل قديم",
+            "أشعر بالشوق إليك",
+            "تلك مليشيا خطيرة",
+            "لماذا فعلت ذلك؟",
+        ];
+        for s in valid_msa {
+            assert_eq!(
+                detect_untranslated_reason_with_dialect("Hello", s, "Arabic", &[], false),
+                None,
+                "unexpected rejection for valid MSA: {s}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_malformed_ba_tatweel_spacing_but_allows_quotes() {
+        assert_eq!(
+            detect_untranslated_reason("Intruders", "قام بـ المتطفلين", "Arabic", &[]),
+            Some(UntranslatedReason::MalformedArabicSpacing)
+        );
+        assert_eq!(
+            detect_untranslated_reason("His job", "قام بـ وظيفته", "Arabic", &[]),
+            Some(UntranslatedReason::MalformedArabicSpacing)
+        );
+
+        let allowed_quotes = [
+            "سمي بـ «الصقر»",
+            "سمي بـ \"الصقر\"",
+            "سمي بـ 'الصقر'",
+            "سمي بـ \u{201C}الصقر\u{201D}",
+            "سمي بـ \u{201D}الصقر\u{201C}",
+            "{\\i1}قام بـ«الصقر»{\\i0}",
+        ];
+        for s in allowed_quotes {
+            assert_eq!(
+                detect_untranslated_reason("The Falcon", s, "Arabic", &[]),
+                None,
+                "expected quote after بـ to pass: {s}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_orphaned_single_letter_consonant_stutter() {
+        assert_eq!(
+            detect_untranslated_reason("Of them", "م منهم", "Arabic", &[]),
+            Some(UntranslatedReason::MalformedArabicSpacing)
+        );
+        assert_eq!(
+            detect_untranslated_reason("Stop", "ت توقف", "Arabic", &[]),
+            Some(UntranslatedReason::MalformedArabicSpacing)
+        );
+        assert_eq!(
+            detect_untranslated_reason("Why", "ل لماذا", "Arabic", &[]),
+            Some(UntranslatedReason::MalformedArabicSpacing)
+        );
+        // Valid conjunction `و` and vowel-like excluded single letters must pass
+        assert_eq!(
+            detect_untranslated_reason("And then", "و وصلنا", "Arabic", &[]),
+            None
+        );
+        // Separated by punctuation must pass
+        assert_eq!(
+            detect_untranslated_reason("Letter M", "م، منهم", "Arabic", &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn rejects_predominantly_latin_and_allows_whitelisted_terms() {
+        assert_eq!(
+            detect_untranslated_reason("Go home now", "Go home now", "Arabic", &[]),
+            Some(UntranslatedReason::IdenticalToSource)
+        );
+        assert_eq!(
+            detect_untranslated_reason("Go home now", "يا Go home", "Arabic", &[]),
+            Some(UntranslatedReason::UntranslatedRemnant)
+        );
+        let glossary = vec![GlossaryEntry {
+            term: "NERV".to_string(),
+            target: "NERV".to_string(),
+            keep_original: true,
+            ..Default::default()
+        }];
+        assert_eq!(
+            detect_untranslated_reason("NERV!", "{\\i1}NERV!{\\i0}", "Arabic", &glossary),
+            None
+        );
+        assert_eq!(
+            detect_untranslated_reason("Attack NERV", "الهجوم على NERV", "Arabic", &glossary),
+            None
+        );
+    }
+
+    #[test]
+    fn is_dialect_selected_detects_arabic_and_english_keywords() {
+        assert!(is_dialect_selected("Arabic Egyptian", None, None, None));
+        assert!(is_dialect_selected("Arabic", None, Some("استخدم لهجة عامية"), None));
+        assert!(is_dialect_selected("Arabic", None, None, Some("Translate in gulf dialect")));
+        assert!(is_dialect_selected("Arabic", None, Some("Use khaleeji slang"), None));
+        assert!(!is_dialect_selected(
+            "Arabic",
+            Some(&StylePreset::ModernStandardArabic),
+            Some("Use clear MSA"),
+            None
+        ));
     }
 }

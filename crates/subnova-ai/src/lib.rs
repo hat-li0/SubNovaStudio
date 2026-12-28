@@ -4,6 +4,7 @@ pub mod batch_runner;
 pub mod cloud;
 pub mod continuity;
 pub mod gemma4_profile;
+pub mod glossary_normalizer;
 pub mod json_repairer;
 pub mod local;
 pub mod prompt_builder;

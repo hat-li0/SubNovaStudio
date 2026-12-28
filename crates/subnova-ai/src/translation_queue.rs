@@ -19,7 +19,11 @@ use crate::translategemma_profile::{
     build_translategemma_user_prompt, parse_translategemma_response,
     should_use_translategemma_fast_profile, TRANSLATEGEMMA_OPTIMAL_CHUNK_SIZE,
 };
-use crate::verifier::{detect_untranslated_reason, postprocess_translation, UntranslatedReason};
+use crate::glossary_normalizer::normalize_glossary_terms;
+use crate::verifier::{
+    detect_untranslated_reason, detect_untranslated_reason_with_dialect, is_dialect_selected,
+    postprocess_translation, UntranslatedReason,
+};
 use crate::{AiError, AiResult};
 use futures_util::future::join_all;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -27,8 +31,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use subnova_core::{
     build_subtitle_filename, compile_work_context, is_dir_writable, is_internal_project_dir,
-    resolve_unique_output_path, AppConfig, GlossaryEntry, JobStatus, Project, ProviderId,
-    SecretVault, SubtitleCue, TranslationConfig, TranslationJob,
+    resolve_unique_output_path, AppConfig, CueReviewStatus, GlossaryEntry, JobStatus, Project,
+    ProviderId, SecretVault, SubtitleCue, TranslationConfig, TranslationJob,
 };
 use subnova_db::Database;
 use subnova_subtitles::formatting::{
@@ -71,12 +75,14 @@ struct BatchOutcome {
     completed: usize,
 }
 
-/// Restores formatting and ASS tags consistently for every translation path.
+/// Restores formatting, ASS tags, and approved glossary/name normalization consistently.
 fn finalize_translated_cue(
     raw_tr: &str,
     source_text: &str,
     meta: &FormatMetadata,
     bidi_rlm_anchor: bool,
+    glossary: &[GlossaryEntry],
+    series_bible: Option<&subnova_core::SeriesBible>,
 ) -> String {
     let mut restored = postprocess_translation(raw_tr, source_text, meta, bidi_rlm_anchor);
     let protected_src = subnova_subtitles::tag_guardian::protect_ass_tags(source_text);
@@ -84,6 +90,9 @@ fn finalize_translated_cue(
         let (guarded, _report) =
             subnova_subtitles::tag_guardian::restore_and_repair_ass_tags(&protected_src, &restored);
         restored = guarded;
+    }
+    if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(source_text) {
+        restored = normalize_glossary_terms(&restored, glossary, series_bible);
     }
     restored
 }
@@ -513,12 +522,15 @@ impl TranslationQueueManager {
                     failed_ids.push(inp.cue.id);
                     continue;
                 }
-                let restored = postprocess_translation(
+                let mut restored = postprocess_translation(
                     raw_tr,
                     restore_anchor,
                     restore_meta,
                     cfg.bidi_rlm_anchor,
                 );
+                if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&inp.cue.text) {
+                    restored = normalize_glossary_terms(&restored, &project.glossary, None);
+                }
                 updated.push((inp.cue.id, restored));
             }
         }
@@ -700,14 +712,20 @@ impl TranslationQueueManager {
                 )
                 .is_none()
             })
-            .map(|alt| CueAlternative {
-                style: alt.style,
-                translation: postprocess_translation(
+            .map(|alt| {
+                let mut translation = postprocess_translation(
                     &alt.translation,
                     &restore_anchor,
                     &restore_meta,
                     cfg.bidi_rlm_anchor,
-                ),
+                );
+                if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&cue.text) {
+                    translation = normalize_glossary_terms(&translation, &project.glossary, None);
+                }
+                CueAlternative {
+                    style: alt.style,
+                    translation,
+                }
             })
             .collect();
 
@@ -1291,11 +1309,20 @@ impl TranslationQueueManager {
             }
         }
 
-        // Isolated single-cue retry sweep for any untranslated/leaked/forbidden cues
+        // Isolated single-cue retry sweep for any untranslated/leaked/forbidden/dialect/spacing cues
         let mut isolated_cfg = cfg.clone();
         isolated_cfg.isolated_retry = true;
+        let allow_dialect = is_dialect_selected(
+            &cfg.target_lang,
+            Some(&cfg.style_preset),
+            cfg.custom_system_prompt.as_deref(),
+            cfg.custom_instruction.as_deref(),
+        );
+        let prev_retry_count = cfg.context_prev_count.max(2);
+        let next_retry_count = cfg.context_next_count.max(1);
         let mut still_untranslated_ids = Vec::new();
         let mut ids_to_clear: Vec<i64> = Vec::new();
+        let mut ids_to_flag: Vec<i64> = Vec::new();
         let mut retry_updates = Vec::new();
 
         let mut cancelled_during_retry = false;
@@ -1314,11 +1341,12 @@ impl TranslationQueueManager {
                 .get(&cue.id)
                 .map(|c| c.translated_text.clone())
                 .unwrap_or_default();
-            let Some(initial_reason) = detect_untranslated_reason(
+            let Some(initial_reason) = detect_untranslated_reason_with_dialect(
                 &cue.text,
                 &current_tr,
                 &cfg.target_lang,
                 &project.glossary,
+                allow_dialect,
             ) else {
                 continue;
             };
@@ -1328,6 +1356,13 @@ impl TranslationQueueManager {
                 continue;
             }
             let item = vec![(cue.clone(), clean, meta.clone())];
+            let (prev_ctx, next_ctx) = collect_isolated_retry_context(
+                &project.cues,
+                &all_cues_map,
+                cue.id,
+                prev_retry_count,
+                next_retry_count,
+            );
             let mut recovered = false;
             let mut final_reason = initial_reason;
             if let Ok(map) = self
@@ -1336,8 +1371,8 @@ impl TranslationQueueManager {
                     local_adapter.as_ref(),
                     &project.glossary,
                     &item,
-                    &[],
-                    &[],
+                    &prev_ctx,
+                    &next_ctx,
                     loaded_series_bible.as_ref(),
                     &project.speaker_map,
                     project_media_path.as_deref(),
@@ -1345,13 +1380,20 @@ impl TranslationQueueManager {
                 .await
             {
                 if let Some(raw_tr) = map.get(&cue.id) {
-                    let restored =
-                        finalize_translated_cue(raw_tr, &cue.text, &meta, cfg.bidi_rlm_anchor);
-                    match detect_untranslated_reason(
+                    let restored = finalize_translated_cue(
+                        raw_tr,
+                        &cue.text,
+                        &meta,
+                        cfg.bidi_rlm_anchor,
+                        &project.glossary,
+                        loaded_series_bible.as_ref(),
+                    );
+                    match detect_untranslated_reason_with_dialect(
                         &cue.text,
                         &restored,
                         &cfg.target_lang,
                         &project.glossary,
+                        allow_dialect,
                     ) {
                         None => {
                             if let Some(c) = all_cues_map.get_mut(&cue.id) {
@@ -1366,8 +1408,16 @@ impl TranslationQueueManager {
             }
             if !recovered {
                 still_untranslated_ids.push(cue.id);
-                let keep_existing = final_reason == UntranslatedReason::UntranslatedRemnant
-                    && has_arabic_letters(&current_tr);
+                ids_to_flag.push(cue.id);
+                if let Some(c) = all_cues_map.get_mut(&cue.id) {
+                    c.review_status = CueReviewStatus::Flagged;
+                }
+                let keep_existing = matches!(
+                    final_reason,
+                    UntranslatedReason::UntranslatedRemnant
+                        | UntranslatedReason::ColloquialDialect
+                        | UntranslatedReason::MalformedArabicSpacing
+                ) && has_arabic_letters(&current_tr);
                 if !keep_existing {
                     ids_to_clear.push(cue.id);
                     if let Some(c) = all_cues_map.get_mut(&cue.id) {
@@ -1384,6 +1434,26 @@ impl TranslationQueueManager {
                 let _ = self
                     .db
                     .run_blocking(move |db| db.update_cues_translations(&pid, &updates_for_db))
+                    .await;
+            }
+            if !ids_to_flag.is_empty() {
+                let pid = project.id.clone();
+                let flag_for_db = ids_to_flag.clone();
+                let _ = self
+                    .db
+                    .run_blocking(move |db| {
+                        for cid in flag_for_db {
+                            let _ = db.update_cue(
+                                &pid,
+                                cid,
+                                subnova_db::projects_db::CueUpdate {
+                                    review_status: Some(CueReviewStatus::Flagged),
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                        Ok::<(), subnova_db::DbError>(())
+                    })
                     .await;
             }
             let pid = project.id.clone();
@@ -1418,6 +1488,26 @@ impl TranslationQueueManager {
             let _ = self
                 .db
                 .run_blocking(move |db| db.clear_cues_translations(&pid, &ids_for_db))
+                .await;
+        }
+        if !ids_to_flag.is_empty() {
+            let pid = project.id.clone();
+            let flag_for_db = ids_to_flag;
+            let _ = self
+                .db
+                .run_blocking(move |db| {
+                    for cid in flag_for_db {
+                        let _ = db.update_cue(
+                            &pid,
+                            cid,
+                            subnova_db::projects_db::CueUpdate {
+                                review_status: Some(CueReviewStatus::Flagged),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    Ok::<(), subnova_db::DbError>(())
+                })
                 .await;
         }
 
@@ -1967,8 +2057,14 @@ impl TranslationQueueManager {
             if !claims_held {
                 to_translate.push((cue, clean, meta));
             } else if let Some(cached) = cached_by_key.get(&key) {
-                let restored =
-                    finalize_translated_cue(cached, &cue.text, &meta, cfg.bidi_rlm_anchor);
+                let restored = finalize_translated_cue(
+                    cached,
+                    &cue.text,
+                    &meta,
+                    cfg.bidi_rlm_anchor,
+                    &project.glossary,
+                    env.series_bible,
+                );
                 out.updates.push((cue.id, restored));
                 out.translated += 1;
                 out.completed += 1;
@@ -2070,8 +2166,14 @@ impl TranslationQueueManager {
                 for (cue, clean, meta) in &to_translate {
                     let dedup_key = dedup_key_for(clean, cue);
                     if let Some(raw_tr) = translated_map.get(&cue.id) {
-                        let restored =
-                            finalize_translated_cue(raw_tr, &cue.text, meta, cfg.bidi_rlm_anchor);
+                        let restored = finalize_translated_cue(
+                            raw_tr,
+                            &cue.text,
+                            meta,
+                            cfg.bidi_rlm_anchor,
+                            &project.glossary,
+                            env.series_bible,
+                        );
                         if cfg.use_translation_cache && !raw_tr.trim().is_empty() {
                             cache_entries_to_put.push((
                                 dedup_key.clone(),
@@ -2089,6 +2191,8 @@ impl TranslationQueueManager {
                                     &dup_cue.text,
                                     &dup_meta,
                                     cfg.bidi_rlm_anchor,
+                                    &project.glossary,
+                                    env.series_bible,
                                 );
                                 out.updates.push((dup_cue.id, dup_restored));
                                 out.translated += 1;
@@ -2315,6 +2419,18 @@ fn collect_next_context(cues: &[SubtitleCue], last_id: i64, count: usize) -> Vec
     let start = pos + 1;
     let end = (start + count).min(cues.len());
     cues[start..end].to_vec()
+}
+
+pub(crate) fn collect_isolated_retry_context(
+    cues: &[SubtitleCue],
+    all_cues_map: &HashMap<i64, SubtitleCue>,
+    cue_id: i64,
+    prev_count: usize,
+    next_count: usize,
+) -> (Vec<SubtitleCue>, Vec<SubtitleCue>) {
+    let prev = collect_prev_context(cues, all_cues_map, cue_id, prev_count);
+    let next = collect_next_context(cues, cue_id, next_count);
+    (prev, next)
 }
 
 #[cfg(test)]
@@ -3236,5 +3352,122 @@ mod parallel_wave_tests {
         assert_eq!(saved.current_batch, 1);
         assert_eq!(saved.untranslated_cues, 2);
         assert_eq!(saved.untranslated_cue_ids, vec![3, 4]);
+    }
+
+    #[tokio::test]
+    async fn isolated_retry_sends_surrounding_context_and_flags_persistent_failure() {
+        let dir = TempDir::new().expect("tempdir");
+        let mgr = make_test_mgr(&dir);
+
+        let mut c1 = cue(1, "We must move quickly.");
+        c1.speaker = Some("Alice".to_string());
+        let mut c2 = cue(2, "Wait for me!");
+        c2.speaker = Some("Bob".to_string());
+        let mut c3 = cue(3, "Hurry up!");
+        c3.speaker = Some("Alice".to_string());
+
+        let project = make_test_project("iso-retry-ctx", vec![c1.clone(), c2.clone(), c3.clone()]);
+        mgr.db.create_project(&project).expect("create project");
+
+        // Verify collect_isolated_retry_context directly returns non-empty prev and next cues
+        let mut cues_map = HashMap::new();
+        let mut c1_tr = c1.clone();
+        c1_tr.translated_text = "يجب أن نتحرك بسرعة.".to_string();
+        cues_map.insert(1, c1_tr);
+        cues_map.insert(2, c2.clone());
+        cues_map.insert(3, c3.clone());
+        let (prev_ctx, next_ctx) =
+            collect_isolated_retry_context(&project.cues, &cues_map, 2, 2, 1);
+        assert_eq!(prev_ctx.len(), 1);
+        assert_eq!(prev_ctx[0].id, 1);
+        assert_eq!(prev_ctx[0].speaker.as_deref(), Some("Alice"));
+        assert_eq!(prev_ctx[0].translated_text, "يجب أن نتحرك بسرعة.");
+        assert_eq!(next_ctx.len(), 1);
+        assert_eq!(next_ctx[0].id, 3);
+        assert_eq!(next_ctx[0].speaker.as_deref(), Some("Alice"));
+
+        // End-to-end job test: cue 2 returns colloquial dialect in both initial batch and isolated retry.
+        // It must be persisted with review_status == CueReviewStatus::Flagged in SQLite,
+        // and the captured retry request must contain the cue text and surrounding context if rendered.
+        let server = MockServer::start().await;
+        let captured = Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+        let captured_clone = captured.clone();
+        let call_idx = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let call_idx_clone = call_idx.clone();
+
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(move |req: &wiremock::Request| {
+                let body = String::from_utf8_lossy(&req.body).into_owned();
+                if let Ok(mut g) = captured_clone.try_lock() {
+                    g.push(body);
+                }
+                let n = call_idx_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let content = if n == 0 {
+                    r#"[{"id":1,"translation":"يجب أن نتحرك بسرعة."},{"id":2,"translation":"ليش تتأخر؟"},{"id":3,"translation":"أسرع!"}]"#
+                } else {
+                    r#"[{"id":2,"translation":"ليش تتأخر؟"}]"#
+                };
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "choices": [{"message": {"content": content}}]
+                }))
+            })
+            .mount(&server)
+            .await;
+
+        let cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+            "provider": "lmstudio",
+            "endpoint_url": format!("{}/v1", server.uri()),
+            "model": "test-model",
+            "target_lang": "Arabic",
+            "batch_size": 3,
+            "batch_size_explicit": true,
+            "translation_preset": "custom",
+            "context_prev_count": 2,
+            "context_next_count": 1,
+            "use_translation_cache": false,
+            "bidi_rlm_anchor": false
+        }))
+        .expect("config");
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while mgr.is_session_running("iso-retry-ctx").await {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        assert!(finished.is_ok(), "job did not finish in time");
+
+        let saved = mgr.jobs.read().await.get(&job.id).cloned().expect("job");
+        assert_eq!(saved.status, JobStatus::Completed);
+        assert_eq!(saved.untranslated_cue_ids, vec![2]);
+
+        let reqs = captured.lock().await;
+        assert!(reqs.len() >= 2, "expected initial batch + isolated retry call");
+        let retry_body = &reqs[1];
+        assert!(
+            retry_body.contains("We must move quickly."),
+            "isolated retry prompt must include prev_ctx text: {retry_body}"
+        );
+        assert!(
+            retry_body.contains("Hurry up!"),
+            "isolated retry prompt must include next_ctx text: {retry_body}"
+        );
+
+        let reloaded = mgr
+            .db
+            .get_project("iso-retry-ctx")
+            .expect("get project")
+            .expect("project exists");
+        let r1 = reloaded.cues.iter().find(|c| c.id == 1).expect("cue 1");
+        let r2 = reloaded.cues.iter().find(|c| c.id == 2).expect("cue 2");
+        let r3 = reloaded.cues.iter().find(|c| c.id == 3).expect("cue 3");
+        assert_eq!(r1.review_status, CueReviewStatus::Draft);
+        assert_eq!(r2.review_status, CueReviewStatus::Flagged);
+        // Existing Arabic draft with colloquial dialect is preserved while flagged
+        assert_eq!(r2.translated_text, "ليش تتأخر؟");
+        assert_eq!(r3.review_status, CueReviewStatus::Draft);
     }
 }
