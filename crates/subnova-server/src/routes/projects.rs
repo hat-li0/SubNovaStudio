@@ -883,4 +883,124 @@ mod tests {
             "expected RLM anchor in serialized ASS: {dialogue}"
         );
     }
+
+    #[tokio::test]
+    async fn save_and_export_routes_preserve_rlm_anchor_and_clean_tatweel_by_default() {
+        use super::{export_subtitle_download, save_subtitle_to_disk, ExportQuery, SaveSubtitleDiskRequest};
+        use crate::state::AppState;
+        use axum::extract::{Path, Query, State};
+        use axum::Json;
+        use http_body_util::BodyExt;
+        use subnova_core::{AppConfig, Project, SubtitleCue};
+        use subnova_db::Database;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let config = AppConfig::for_test(tmp.path(), None);
+        std::fs::create_dir_all(&config.data_dir).unwrap();
+        let out_dir = tmp.path().join("exports");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let db = Database::open(&config.db_path()).unwrap();
+        let project = Project {
+            id: "proj-rlm-test".to_string(),
+            name: "RLM Test".to_string(),
+            work_id: None,
+            series_bible_id: None,
+            media_path: None,
+            media_filename: None,
+            media_duration_sec: None,
+            source_dir: Some(out_dir.to_string_lossy().to_string()),
+            original_filename: Some("episode.ass".to_string()),
+            raw_ass_header: None,
+            source_lang: "English".to_string(),
+            target_lang: "Arabic".to_string(),
+            style_preset: "modern_standard_arabic".to_string(),
+            created_at: 0.0,
+            updated_at: 0.0,
+            cues: vec![
+                SubtitleCue {
+                    id: 1,
+                    start_ms: 0,
+                    end_ms: 2000,
+                    text: "Hello Mikasa!".to_string(),
+                    translated_text: r"{\an8}مرحبا ميـكاسا!\Nكيف حالك؟".to_string(),
+                    style: Some("Default".to_string()),
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 2,
+                    start_ms: 2000,
+                    end_ms: 4000,
+                    text: "Opening lyric".to_string(),
+                    translated_text: "Opening lyric".to_string(),
+                    style: Some("OP_Rom".to_string()),
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 3,
+                    start_ms: 4000,
+                    end_ms: 6000,
+                    text: r"{\p1}m 0 0 l 100 0 100 100{\p0}".to_string(),
+                    translated_text: r"{\p1}m 0 0 l 100 0 100 100{\p0}".to_string(),
+                    style: Some("Default".to_string()),
+                    ..Default::default()
+                },
+            ],
+            glossary: Vec::new(),
+            speaker_map: Default::default(),
+        };
+        let pid = project.id.clone();
+        db.run_blocking(move |d| d.create_project(&project))
+            .await
+            .unwrap();
+
+        let state = AppState::new(config, db, None, false);
+
+        let disk_req: SaveSubtitleDiskRequest =
+            serde_json::from_value(serde_json::json!({
+                "destination_dir": out_dir.to_string_lossy(),
+                "custom_filename": "saved_out.ass"
+            }))
+            .unwrap();
+        let disk_resp = save_subtitle_to_disk(State(state.clone()), Path(pid.clone()), Json(disk_req))
+            .await
+            .unwrap()
+            .0;
+        let saved_path = disk_resp["saved_path"].as_str().unwrap();
+        let saved_ass = std::fs::read_to_string(saved_path).unwrap();
+
+        let query: ExportQuery = serde_json::from_str("{}").unwrap();
+        let dl_resp = export_subtitle_download(State(state), Path(pid), Query(query))
+            .await
+            .unwrap();
+        let dl_bytes = dl_resp.into_body().collect().await.unwrap().to_bytes();
+        let dl_ass = String::from_utf8(dl_bytes.to_vec()).unwrap();
+
+        assert_eq!(saved_ass, dl_ass);
+
+        let dialogues: Vec<&str> = saved_ass
+            .lines()
+            .filter(|l| l.starts_with("Dialogue:"))
+            .collect();
+        assert_eq!(dialogues.len(), 3);
+
+        // Dialogue cue has RLM anchors on both lines and tatweel stripped from ميـكاسا -> ميكاسا
+        assert!(
+            dialogues[0].contains("{\\an8}\u{200F}مرحبا ميكاسا!\u{200F}\\N\u{200F}كيف حالك؟\u{200F}"),
+            "expected RLM-anchored multiline dialogue with cleaned tatweel, got: {}",
+            dialogues[0]
+        );
+        // OP_Rom cue must not gain RLM
+        assert!(
+            !dialogues[1].contains('\u{200F}'),
+            "expected OP_Rom cue not to contain RLM: {}",
+            dialogues[1]
+        );
+        // Vector drawing cue must not gain RLM
+        assert!(
+            !dialogues[2].contains('\u{200F}'),
+            "expected vector drawing cue not to contain RLM: {}",
+            dialogues[2]
+        );
+    }
 }

@@ -73,7 +73,7 @@ fn stutter_re() -> Option<&'static Regex> {
 
 fn karaoke_tag_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    subnova_core::static_regex(&RE, r"(?i)\{[^}]*\\(?:k|kf|ko|K)\d*[^}]*\}")
+    subnova_core::static_regex(&RE, r"(?i)\{[^}]*\\(?:kf|ko|kt|k)(?:\d+|[\\}\s]|$)[^}]*\}")
 }
 
 const BRACKET_PAIRS: [(&str, &str); 6] = [
@@ -646,11 +646,65 @@ fn space_before_punct_re() -> Option<&'static Regex> {
     subnova_core::static_regex(&RE, r" ([،؛؟!.,])")
 }
 
+fn is_arabic_base_letter(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0621}'..='\u{063A}'
+            | '\u{0641}'..='\u{064A}'
+            | '\u{066E}'..='\u{066F}'
+            | '\u{0671}'..='\u{06D3}'
+    )
+}
+
+fn is_arabic_diacritic(c: char) -> bool {
+    matches!(c, '\u{064B}'..='\u{065F}' | '\u{0670}')
+}
+
+pub fn strip_intraword_tatweel(seg: &str) -> String {
+    if !seg.contains('\u{0640}') {
+        return seg.to_string();
+    }
+    let chars: Vec<char> = seg.chars().collect();
+    let mut out = String::with_capacity(seg.len());
+    for (idx, &ch) in chars.iter().enumerate() {
+        if ch == '\u{0640}' {
+            let mut left_is_letter = false;
+            let mut l = idx;
+            while l > 0 {
+                l -= 1;
+                let lc = chars[l];
+                if lc == '\u{0640}' || is_arabic_diacritic(lc) {
+                    continue;
+                }
+                left_is_letter = is_arabic_base_letter(lc);
+                break;
+            }
+            let mut right_is_letter = false;
+            let mut r = idx + 1;
+            while r < chars.len() {
+                let rc = chars[r];
+                if rc == '\u{0640}' || is_arabic_diacritic(rc) {
+                    r += 1;
+                    continue;
+                }
+                right_is_letter = is_arabic_base_letter(rc);
+                break;
+            }
+            if left_is_letter && right_is_letter {
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
 fn fix_arabic_orthography_segment(seg: &str) -> String {
     if !seg.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) {
         return seg.to_string();
     }
     let mut s = seg.to_string();
+    s = strip_intraword_tatweel(&s);
     if let Some(re) = taa_marbuta_pronoun_re() {
         s = re.replace_all(&s, "${1}ت${2}${3}").into_owned();
         s = re.replace_all(&s, "${1}ت${2}${3}").into_owned();
@@ -914,6 +968,55 @@ fn is_cjk_or_kana(c: char) -> bool {
     ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)
 }
 
+fn is_song_style_name(style_lower: &str) -> bool {
+    for tok in style_lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if tok.is_empty() {
+            continue;
+        }
+        let base = tok.trim_end_matches(|c: char| c.is_ascii_digit());
+        if matches!(
+            tok,
+            "op" | "ed"
+                | "opep"
+                | "opening"
+                | "ending"
+                | "karaoke"
+                | "romaji"
+                | "kanji"
+                | "lyric"
+                | "lyrics"
+                | "song"
+                | "songs"
+                | "kfx"
+                | "chorus"
+        ) || matches!(
+            base,
+            "op" | "ed"
+                | "opep"
+                | "opening"
+                | "ending"
+                | "karaoke"
+                | "romaji"
+                | "kanji"
+                | "lyric"
+                | "lyrics"
+                | "song"
+                | "songs"
+                | "kfx"
+                | "chorus"
+        ) {
+            return true;
+        }
+    }
+    style_lower.contains("karaoke")
+        || style_lower.contains("romaji")
+        || style_lower.contains("kanji")
+        || style_lower.contains("lyric")
+        || style_lower.contains("song")
+        || style_lower.contains("opening")
+        || style_lower.contains("ending")
+}
+
 pub fn is_non_translatable_cue(cue: &SubtitleCue, skip_songs: bool, skip_signs: bool) -> bool {
     if symbol_font_re().is_some_and(|re| re.is_match(&cue.text)) {
         return true;
@@ -957,21 +1060,10 @@ pub fn is_non_translatable_cue(cue: &SubtitleCue, skip_songs: bool, skip_signs: 
         if karaoke_tag_re().is_some_and(|re| re.is_match(&cue.text)) {
             return true;
         }
-        if matches!(
-            style_lower.as_str(),
-            "op" | "ed" | "opening" | "ending" | "karaoke" | "opep" | "song" | "songs" | "lyrics"
-        ) || style_lower.starts_with("op_")
-            || style_lower.starts_with("op ")
-            || style_lower.starts_with("op-")
-            || style_lower.starts_with("ed_")
-            || style_lower.starts_with("ed ")
-            || style_lower.starts_with("ed-")
-            || style_lower.contains("karaoke")
-            || style_lower.contains("romaji")
-            || style_lower.contains("kanji")
-            || style_lower.contains("lyrics")
-            || style_lower.contains("song")
-        {
+        if cue.effect.to_ascii_lowercase().contains("karaoke") {
+            return true;
+        }
+        if is_song_style_name(&style_lower) {
             return true;
         }
         let has_latin = clean.chars().any(|c| c.is_ascii_alphabetic());
@@ -1174,5 +1266,87 @@ mod tests {
         let (c5, f5) = canonicalize_arabic_bidi(english);
         assert_eq!(f5, 0);
         assert_eq!(c5, english);
+    }
+
+    #[test]
+    fn fix_arabic_orthography_strips_intraword_tatweel_and_preserves_intentional() {
+        assert_eq!(fix_arabic_orthography("ميـكاسا"), "ميكاسا");
+        assert_eq!(fix_arabic_orthography("ميــكاسا"), "ميكاسا");
+        assert_eq!(fix_arabic_orthography("يـيـغر"), "ييغر");
+        assert_eq!(
+            fix_arabic_orthography(r"{\i1}ميـكاسا{\i0}"),
+            r"{\i1}ميكاسا{\i0}"
+        );
+        assert_eq!(fix_arabic_orthography("بـ \"كلمة\""), "بـ \"كلمة\"");
+        assert_eq!(fix_arabic_orthography("بـ 50%"), "بـ 50%");
+        assert_eq!(fix_arabic_orthography("بـ«النص»"), "بـ«النص»");
+        let vec_drawing = r"{\p1}m 0 0 l 100 0 100 100{\p0} ميـكاسا";
+        assert_eq!(fix_arabic_orthography(vec_drawing), vec_drawing);
+    }
+
+    #[test]
+    fn is_non_translatable_cue_skips_op_ed_and_karaoke_styles() {
+        let skipped_styles = [
+            "OP_Rom",
+            "OP_Eng",
+            "ED_Rom",
+            "ED_Eng",
+            "ED_Eng2",
+            "OP1",
+            "ED2",
+            "Opening_Eng",
+            "Ending_Rom",
+            "Lyric",
+        ];
+        for style in skipped_styles {
+            let cue = SubtitleCue {
+                id: 1,
+                start_ms: 0,
+                end_ms: 3000,
+                text: "Some sung lyric".to_string(),
+                style: Some(style.to_string()),
+                ..Default::default()
+            };
+            assert!(
+                is_non_translatable_cue(&cue, true, false),
+                "expected style '{style}' to be skipped when skip_songs=true"
+            );
+        }
+
+        let k_cue = SubtitleCue {
+            id: 2,
+            start_ms: 0,
+            end_ms: 3000,
+            text: r"{\k40}Shine on".to_string(),
+            style: Some("Default".to_string()),
+            ..Default::default()
+        };
+        assert!(is_non_translatable_cue(&k_cue, true, false));
+
+        let cap_k_cue = SubtitleCue {
+            id: 3,
+            start_ms: 0,
+            end_ms: 3000,
+            text: r"{\K40}Shine on".to_string(),
+            style: Some("Default".to_string()),
+            ..Default::default()
+        };
+        assert!(is_non_translatable_cue(&cap_k_cue, true, false));
+
+        let kept_styles = ["Default", "Dialogue", "Default_Open", "Main_Edited"];
+        for style in kept_styles {
+            let cue = SubtitleCue {
+                id: 4,
+                start_ms: 0,
+                end_ms: 3000,
+                text: "Normal spoken dialogue".to_string(),
+                style: Some(style.to_string()),
+                ..Default::default()
+            };
+            assert!(
+                !is_non_translatable_cue(&cue, true, false),
+                "expected style '{style}' to be kept when skip_songs=true"
+            );
+        }
     }
 }

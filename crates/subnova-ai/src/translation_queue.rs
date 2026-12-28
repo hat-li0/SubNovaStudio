@@ -21,8 +21,8 @@ use crate::translategemma_profile::{
 };
 use crate::glossary_normalizer::normalize_glossary_terms;
 use crate::verifier::{
-    detect_untranslated_reason, detect_untranslated_reason_with_dialect, is_dialect_selected,
-    postprocess_translation, UntranslatedReason,
+    detect_untranslated_reason, detect_untranslated_reason_with_dialect, has_leaked_actor_prefix,
+    is_dialect_selected, postprocess_translation, strip_leaked_actor_prefixes, UntranslatedReason,
 };
 use crate::{AiError, AiResult};
 use futures_util::future::join_all;
@@ -510,10 +510,11 @@ impl TranslationQueueManager {
                     failed_ids.push(inp.cue.id);
                     continue;
                 };
-                if raw_tr.trim().is_empty()
+                let sanitized_tr = strip_leaked_actor_prefixes(raw_tr, &inp.cue.text);
+                if sanitized_tr.trim().is_empty()
                     || detect_untranslated_reason(
                         &inp.cue.text,
-                        raw_tr,
+                        &sanitized_tr,
                         &cfg.target_lang,
                         &project.glossary,
                     )
@@ -523,7 +524,7 @@ impl TranslationQueueManager {
                     continue;
                 }
                 let mut restored = postprocess_translation(
-                    raw_tr,
+                    &sanitized_tr,
                     restore_anchor,
                     restore_meta,
                     cfg.bidi_rlm_anchor,
@@ -703,6 +704,10 @@ impl TranslationQueueManager {
         let parsed = parse_alternatives_response(&raw_content, use_numbered);
         let alternatives = parsed
             .into_iter()
+            .map(|mut alt| {
+                alt.translation = strip_leaked_actor_prefixes(&alt.translation, &cue.text);
+                alt
+            })
             .filter(|alt| {
                 detect_untranslated_reason(
                     &cue.text,
@@ -2174,11 +2179,15 @@ impl TranslationQueueManager {
                             &project.glossary,
                             env.series_bible,
                         );
-                        if cfg.use_translation_cache && !raw_tr.trim().is_empty() {
+                        let sanitized_raw = strip_leaked_actor_prefixes(raw_tr, &cue.text);
+                        if cfg.use_translation_cache
+                            && !sanitized_raw.trim().is_empty()
+                            && !has_leaked_actor_prefix(&cue.text, &sanitized_raw)
+                        {
                             cache_entries_to_put.push((
                                 dedup_key.clone(),
                                 clean.clone(),
-                                raw_tr.clone(),
+                                sanitized_raw,
                             ));
                         }
                         out.updates.push((cue.id, restored));

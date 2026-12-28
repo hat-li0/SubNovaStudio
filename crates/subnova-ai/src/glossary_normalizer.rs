@@ -20,6 +20,8 @@ struct NormRule {
     canonical_words: Vec<String>,
     /// When true, `أ`/`إ`/`آ`/`ٱ` are folded to `ا` during matching.
     hamza_insensitive: bool,
+    /// When true, rule applies only if the matched source span contains tatweel (`\u{0640}`).
+    only_when_has_tatweel: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -162,10 +164,11 @@ fn is_glossary_name_entry(g: &GlossaryEntry) -> bool {
 
 fn push_rule(
     rules: &mut Vec<NormRule>,
-    seen: &mut HashSet<(Vec<String>, bool)>,
+    seen: &mut HashSet<(Vec<String>, bool, bool)>,
     variant: &str,
     canonical: &str,
     hamza_insensitive: bool,
+    only_when_has_tatweel: bool,
 ) {
     let variant_trimmed = variant.trim();
     let canonical_trimmed = canonical.trim();
@@ -188,12 +191,12 @@ fn push_rule(
     if variant_keys.is_empty() {
         return;
     }
-    // For non-hamza rules, skip trivial self-identity rules (exact same words).
-    if !hamza_insensitive && variant_trimmed == canonical_trimmed {
+    // For non-hamza rules, skip trivial self-identity rules unless folding tatweel.
+    if !hamza_insensitive && !only_when_has_tatweel && variant_trimmed == canonical_trimmed {
         return;
     }
 
-    let dedup_key = (variant_keys.clone(), hamza_insensitive);
+    let dedup_key = (variant_keys.clone(), hamza_insensitive, only_when_has_tatweel);
     if !seen.insert(dedup_key) {
         return;
     }
@@ -205,12 +208,13 @@ fn push_rule(
         canonical: canonical_trimmed.to_string(),
         canonical_words,
         hamza_insensitive,
+        only_when_has_tatweel,
     });
 }
 
 fn build_rules(glossary: &[GlossaryEntry], series_bible: Option<&SeriesBible>) -> Vec<NormRule> {
     let mut rules = Vec::new();
-    let mut seen: HashSet<(Vec<String>, bool)> = HashSet::new();
+    let mut seen: HashSet<(Vec<String>, bool, bool)> = HashSet::new();
 
     // 1. SeriesBible character entries take precedence.
     if let Some(sb) = series_bible {
@@ -219,11 +223,11 @@ fn build_rules(glossary: &[GlossaryEntry], series_bible: Option<&SeriesBible>) -
             if canonical.is_empty() || !has_arabic(canonical) {
                 continue;
             }
-            push_rule(&mut rules, &mut seen, canonical, canonical, true);
+            push_rule(&mut rules, &mut seen, canonical, canonical, true, false);
             for alias in &ch.aliases {
                 let alias_trimmed = alias.trim();
                 if has_arabic(alias_trimmed) {
-                    push_rule(&mut rules, &mut seen, alias_trimmed, canonical, true);
+                    push_rule(&mut rules, &mut seen, alias_trimmed, canonical, true, false);
                 }
             }
         }
@@ -244,18 +248,20 @@ fn build_rules(glossary: &[GlossaryEntry], series_bible: Option<&SeriesBible>) -
         }
         let is_name = is_glossary_name_entry(g);
         if is_name {
-            push_rule(&mut rules, &mut seen, canonical, canonical, true);
+            push_rule(&mut rules, &mut seen, canonical, canonical, true, false);
+        } else {
+            push_rule(&mut rules, &mut seen, canonical, canonical, false, true);
         }
         for alias in &g.aliases {
             let alias_trimmed = alias.trim();
             if has_arabic(alias_trimmed) {
-                push_rule(&mut rules, &mut seen, alias_trimmed, canonical, is_name);
+                push_rule(&mut rules, &mut seen, alias_trimmed, canonical, is_name, false);
             }
         }
         for forbidden in &g.forbidden_alternatives {
             let forb_trimmed = forbidden.trim();
             if has_arabic(forb_trimmed) {
-                push_rule(&mut rules, &mut seen, forb_trimmed, canonical, is_name);
+                push_rule(&mut rules, &mut seen, forb_trimmed, canonical, is_name, false);
             }
         }
     }
@@ -352,6 +358,11 @@ fn normalize_plain_segment(segment: &str, rules: &[NormRule]) -> String {
                 }
             }
             if rest_ok {
+                if rule.only_when_has_tatweel
+                    && !segment[spans[i].0..spans[i + k - 1].1].contains('\u{0640}')
+                {
+                    continue;
+                }
                 matched = Some((rule, k, prefix));
                 break;
             }
@@ -559,6 +570,34 @@ mod tests {
         assert_eq!(
             normalize_glossary_terms("قال آرمين لارمين", &[], Some(&bible)),
             "قال أرمين لأرمين"
+        );
+    }
+
+    #[test]
+    fn folds_intraword_tatweel_for_names_and_non_name_terms() {
+        let glossary = vec![
+            make_name_entry("Mikasa", "ميكاسا", &[]),
+            make_term_entry("Organization", "إدارة", &[], &[]),
+        ];
+        assert_eq!(
+            normalize_glossary_terms("ميـكاسا", &glossary, None),
+            "ميكاسا"
+        );
+        assert_eq!(
+            normalize_glossary_terms("وميـكاسا", &glossary, None),
+            "وميكاسا"
+        );
+        assert_eq!(
+            normalize_glossary_terms(r"{\i1}ميـكاسا{\i0}", &glossary, None),
+            r"{\i1}ميكاسا{\i0}"
+        );
+        assert_eq!(
+            normalize_glossary_terms("إداـرة", &glossary, None),
+            "إدارة"
+        );
+        assert_eq!(
+            normalize_glossary_terms("بـ \"كلمة\"", &glossary, None),
+            "بـ \"كلمة\""
         );
     }
 }

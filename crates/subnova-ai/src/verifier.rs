@@ -15,6 +15,7 @@ pub enum UntranslatedReason {
     ForbiddenGlossaryTerm,
     ColloquialDialect,
     MalformedArabicSpacing,
+    ActorPrefixLeak,
 }
 
 impl UntranslatedReason {
@@ -27,6 +28,7 @@ impl UntranslatedReason {
             Self::ForbiddenGlossaryTerm => "forbidden_glossary_term",
             Self::ColloquialDialect => "colloquial_dialect",
             Self::MalformedArabicSpacing => "malformed_arabic_spacing",
+            Self::ActorPrefixLeak => "actor_prefix_leak",
         }
     }
 }
@@ -83,6 +85,329 @@ fn is_whitelisted_latin_word(word: &str, glossary: &[GlossaryEntry], has_ar_tgt:
 fn ass_tag_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     static_regex(&RE, r"\{[^}]*\}")
+}
+
+fn leading_arrow_prefix_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    static_regex(
+        &RE,
+        r"^\s*\(\s*(?:(?:->|→|<-|←)[^)\n]{0,80}|[^)\n]{1,60}(?:->|→)[^)\n]{0,60})\)\s*[:：\-]?\s*",
+    )
+}
+
+fn leading_ar_addressee_prefix_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    static_regex(&RE, r"^\s*\(\s*(?:إلى|الى)\s+[^)\n]{1,80}\)\s*[:：\-]?\s*")
+}
+
+fn leading_standalone_gender_paren_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    static_regex(
+        &RE,
+        r"(?i)^\s*\(\s*\[(?:ذكر|مذكر|أنثى|انثى|مؤنث|مؤنّث|جمع|male|female|plural)\]\s*\)\s*",
+    )
+}
+
+fn leading_name_gender_colon_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    static_regex(
+        &RE,
+        r"(?i)^[^(\n:]{1,40}\[(?:ذكر|مذكر|أنثى|انثى|مؤنث|مؤنّث|جمع|male|female|plural)(?:\|[^\]]*)?\]\s*[:：]\s*",
+    )
+}
+
+fn bracketed_gender_tag_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    static_regex(
+        &RE,
+        r"(?i)\[(?:ذكر|مذكر|أنثى|انثى|مؤنث|مؤنّث|جمع|male|female|plural)\]",
+    )
+}
+
+fn paren_arrow_detect_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    static_regex(
+        &RE,
+        r"\(\s*(?:->|→|<-|←)|\([^)\n]{0,80}(?:->|→)[^)\n]{0,80}\)",
+    )
+}
+
+fn leading_ar_addressee_detect_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    static_regex(&RE, r"^\(\s*(?:إلى|الى)\s+[^)\n]{1,80}\)")
+}
+
+fn multi_space_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    static_regex(&RE, r"[ \t]{2,}")
+}
+
+fn strip_leaked_gender_tags_inline(text: &str, src_lower: &str) -> String {
+    let Some(re) = bracketed_gender_tag_re() else {
+        return text.to_string();
+    };
+    let mut removed = false;
+    let out = re.replace_all(text, |caps: &regex::Captures<'_>| {
+        let matched = caps.get(0).map(|m| m.as_str()).unwrap_or("");
+        if !matched.is_empty() && src_lower.contains(&matched.to_lowercase()) {
+            matched.to_string()
+        } else {
+            removed = true;
+            " ".to_string()
+        }
+    });
+    if !removed {
+        return text.to_string();
+    }
+    let collapsed = multi_space_re()
+        .map(|sre| sre.replace_all(&out, " ").into_owned())
+        .unwrap_or_else(|| out.into_owned());
+    collapsed
+}
+
+fn strip_leading_actor_prefixes_from_segment(
+    visible: &str,
+    src_lower: &str,
+    src_has_arrow: bool,
+    src_has_paren: bool,
+) -> String {
+    let mut cur = visible.to_string();
+    for _ in 0..3 {
+        let before = cur.clone();
+        if !src_has_arrow {
+            if let Some(re) = leading_arrow_prefix_re() {
+                if let Some(m) = re.find(&cur) {
+                    cur = cur[m.end()..].to_string();
+                }
+            }
+        }
+        if let Some(re) = leading_ar_addressee_prefix_re() {
+            if let Some(m) = re.find(&cur) {
+                let prefix = m.as_str();
+                let has_gender_tag =
+                    bracketed_gender_tag_re().is_some_and(|gre| gre.is_match(prefix));
+                if !src_has_paren || has_gender_tag {
+                    cur = cur[m.end()..].to_string();
+                }
+            }
+        }
+        if let Some(re) = leading_standalone_gender_paren_re() {
+            if let Some(m) = re.find(&cur) {
+                let matched_lower = m.as_str().trim().to_lowercase();
+                if let Some(gre) = bracketed_gender_tag_re() {
+                    let tag_in_src = gre
+                        .find(&matched_lower)
+                        .is_some_and(|tm| src_lower.contains(tm.as_str()));
+                    if !tag_in_src {
+                        cur = cur[m.end()..].to_string();
+                    }
+                }
+            }
+        }
+        if let Some(re) = leading_name_gender_colon_re() {
+            if let Some(m) = re.find(&cur) {
+                let matched_lower = m.as_str().trim().to_lowercase();
+                if !src_lower.contains(&matched_lower) {
+                    cur = cur[m.end()..].to_string();
+                }
+            }
+        }
+        if cur == before {
+            break;
+        }
+    }
+    cur
+}
+
+fn sanitize_line_segment_preserving_ass_tags(
+    segment: &str,
+    src_lower: &str,
+    src_has_arrow: bool,
+    src_has_paren: bool,
+) -> String {
+    let mut tokens: Vec<(bool, String)> = Vec::new(); // (is_tag, slice)
+    if let Some(re) = ass_tag_re() {
+        let mut last = 0usize;
+        for m in re.find_iter(segment) {
+            if m.start() > last {
+                tokens.push((false, segment[last..m.start()].to_string()));
+            }
+            tokens.push((true, m.as_str().to_string()));
+            last = m.end();
+        }
+        if last < segment.len() {
+            tokens.push((false, segment[last..].to_string()));
+        }
+    } else {
+        tokens.push((false, segment.to_string()));
+    }
+
+    let last_non_empty_text_idx = tokens
+        .iter()
+        .rposition(|(is_tag, chunk)| !*is_tag && !chunk.is_empty());
+    let mut did_leading_strip = false;
+    let mut out = String::with_capacity(segment.len());
+    for (idx, (is_tag, chunk)) in tokens.into_iter().enumerate() {
+        if is_tag {
+            out.push_str(&chunk);
+            continue;
+        }
+        let mut text = chunk;
+        if !did_leading_strip
+            && !text
+                .trim_matches(|c: char| c.is_whitespace() || c == '\u{200F}')
+                .is_empty()
+        {
+            let after_rlm = text.trim_start_matches('\u{200F}');
+            let leading_rlm = &text[..text.len() - after_rlm.len()];
+            let trimmed = after_rlm.trim_start();
+            let (effective_rlm, candidate) = if leading_rlm.is_empty() {
+                let after_inner_rlm = trimmed.trim_start_matches('\u{200F}');
+                let inner_rlm = &trimmed[..trimmed.len() - after_inner_rlm.len()];
+                (inner_rlm, after_inner_rlm.trim_start())
+            } else {
+                (leading_rlm, trimmed)
+            };
+            let stripped = strip_leading_actor_prefixes_from_segment(
+                candidate,
+                src_lower,
+                src_has_arrow,
+                src_has_paren,
+            );
+            did_leading_strip = true;
+            if stripped != candidate {
+                let updated = format!("{effective_rlm}{}", stripped.trim_start());
+                text = updated;
+            }
+        }
+        let cleaned = strip_leaked_gender_tags_inline(&text, src_lower);
+        let final_chunk = if cleaned != text {
+            let t = if out.is_empty() || out.ends_with('}') {
+                cleaned.trim_start_matches(' ')
+            } else {
+                cleaned.as_str()
+            };
+            if last_non_empty_text_idx.is_some_and(|last| idx >= last) {
+                t.trim_end_matches(' ').to_string()
+            } else {
+                t.to_string()
+            }
+        } else {
+            cleaned
+        };
+        out.push_str(&final_chunk);
+    }
+    out
+}
+
+/// Deterministically strips leaked speaker/addressee/gender prompt prefixes from model output
+/// while preserving ASS `{...}` override tags, `\N`/`\n` line breaks, vector drawings, and
+/// legitimate source parentheticals (e.g. `(laughing)` -> `(ضاحكاً)`).
+pub fn strip_leaked_actor_prefixes(translated: &str, source_text: &str) -> String {
+    if translated.is_empty()
+        || subnova_subtitles::tag_guardian::is_vector_drawing_cue(translated)
+    {
+        return translated.to_string();
+    }
+
+    let (clean_src, _) = extract_clean_dialogue(source_text);
+    let src_lower = clean_src.to_lowercase();
+    let src_has_arrow = clean_src.contains("->") || clean_src.contains('→');
+    let src_has_paren = clean_src.contains('(');
+
+    let mut out = String::with_capacity(translated.len());
+    let mut rest = translated;
+    while !rest.is_empty() {
+        let next_cap_n = rest.find("\\N");
+        let next_low_n = rest.find("\\n");
+        let next_nl = rest.find('\n');
+        let sep_pos = [
+            next_cap_n.map(|i| (i, "\\N")),
+            next_low_n.map(|i| (i, "\\n")),
+            next_nl.map(|i| (i, "\n")),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(|(i, _)| *i);
+
+        if let Some((idx, sep)) = sep_pos {
+            let seg = &rest[..idx];
+            out.push_str(&sanitize_line_segment_preserving_ass_tags(
+                seg,
+                &src_lower,
+                src_has_arrow,
+                src_has_paren,
+            ));
+            out.push_str(sep);
+            rest = &rest[idx + sep.len()..];
+        } else {
+            out.push_str(&sanitize_line_segment_preserving_ass_tags(
+                rest,
+                &src_lower,
+                src_has_arrow,
+                src_has_paren,
+            ));
+            break;
+        }
+    }
+
+    out
+}
+
+/// Returns `true` if `translated_text` contains leaked speaker/addressee/gender markers
+/// that do not appear in `source_text`.
+pub fn has_leaked_actor_prefix(source_text: &str, translated_text: &str) -> bool {
+    let (clean_src, _) = extract_clean_dialogue(source_text);
+    let src_lower = clean_src.to_lowercase();
+    let src_has_arrow = clean_src.contains("->") || clean_src.contains('→');
+    let src_has_paren = clean_src.contains('(');
+
+    let stripped = ass_tag_re()
+        .map(|re| re.replace_all(translated_text, "").into_owned())
+        .unwrap_or_else(|| translated_text.to_string());
+    let clean_tgt = stripped
+        .replace("\\N", " ")
+        .replace("\\n", " ")
+        .replace("\\h", " ")
+        .replace('\u{200F}', "")
+        .trim()
+        .to_string();
+
+    if clean_tgt.is_empty() {
+        return false;
+    }
+
+    if !src_has_arrow && paren_arrow_detect_re().is_some_and(|re| re.is_match(&clean_tgt)) {
+        return true;
+    }
+
+    if let Some(re) = bracketed_gender_tag_re() {
+        for m in re.find_iter(&clean_tgt) {
+            if !src_lower.contains(&m.as_str().to_lowercase()) {
+                return true;
+            }
+        }
+    }
+
+    if !src_has_paren {
+        if let Some(re) = leading_ar_addressee_detect_re() {
+            let normalized_breaks = stripped
+                .replace("\\N", "\n")
+                .replace("\\n", "\n")
+                .replace("\\h", " ")
+                .replace('\u{200F}', "");
+            if normalized_breaks
+                .split('\n')
+                .map(str::trim)
+                .filter(|seg| !seg.is_empty())
+                .any(|seg| re.is_match(seg))
+            {
+                return true;
+            }
+        }
+    }
+
+    false
 }
 
 fn has_arabic(s: &str) -> bool {
@@ -327,6 +652,10 @@ pub fn detect_untranslated_reason_with_dialect(
         }
     }
 
+    if has_leaked_actor_prefix(&clean_src, &clean_tgt) {
+        return Some(UntranslatedReason::ActorPrefixLeak);
+    }
+
     let is_arabic_target = target_lang.trim().to_ascii_lowercase().contains("arab")
         || target_lang.trim().eq_ignore_ascii_case("ar");
 
@@ -405,7 +734,8 @@ pub fn postprocess_translation(
     meta: &FormatMetadata,
     bidi_rlm_anchor: bool,
 ) -> String {
-    let mut restored = restore_formatting(raw_tr, source_text, meta);
+    let sanitized = strip_leaked_actor_prefixes(raw_tr, source_text);
+    let mut restored = restore_formatting(&sanitized, source_text, meta);
     if bidi_rlm_anchor && !restored.is_empty() {
         restored = anchor_arabic_bidi(&restored);
     }
@@ -474,6 +804,70 @@ mod tests {
         assert!(numeric_unit_re().is_some());
         assert!(ass_tag_re().is_some());
         assert!(malformed_ba_tatweel_re().is_some());
+        assert!(leading_arrow_prefix_re().is_some());
+        assert!(leading_ar_addressee_prefix_re().is_some());
+        assert!(leading_standalone_gender_paren_re().is_some());
+        assert!(leading_name_gender_colon_re().is_some());
+        assert!(bracketed_gender_tag_re().is_some());
+        assert!(paren_arrow_detect_re().is_some());
+        assert!(leading_ar_addressee_detect_re().is_some());
+        assert!(multi_space_re().is_some());
+    }
+
+    #[test]
+    fn strips_and_rejects_leaked_actor_prefixes() {
+        assert_eq!(
+            strip_leaked_actor_prefixes("(-> إرين [ذكر]) عمَّ تبكي؟", "Why are you crying?"),
+            "عمَّ تبكي؟"
+        );
+        assert_eq!(
+            strip_leaked_actor_prefixes("(إلى ميكاسا [مؤنث]) مهلاً!", "Hey!"),
+            "مهلاً!"
+        );
+        assert_eq!(
+            strip_leaked_actor_prefixes("(-> كارلا ييغر [أنثى]) كارلا...", "Carla..."),
+            "كارلا..."
+        );
+        assert_eq!(
+            strip_leaked_actor_prefixes("(-> ارمين نو وجييسان)", "Armin's grandpa"),
+            ""
+        );
+        assert_eq!(
+            strip_leaked_actor_prefixes("{\\an8}(-> إرين [ذكر]) عمَّ تبكي؟{\\i0}", "Why are you crying?"),
+            "{\\an8}عمَّ تبكي؟{\\i0}"
+        );
+        assert_eq!(
+            strip_leaked_actor_prefixes("(ضاحكاً) مهلاً!", "(laughing) Hey!"),
+            "(ضاحكاً) مهلاً!"
+        );
+
+        // Raw unstripped leaks are rejected with ActorPrefixLeak
+        for leaked in [
+            "(-> إرين [ذكر]) عمَّ تبكي؟",
+            "(إلى ميكاسا [مؤنث]) مهلاً!",
+            "(-> كارلا ييغر [أنثى]) كارلا...",
+            "مرحباً [male]",
+            "مرحباً [female]",
+        ] {
+            assert_eq!(
+                detect_untranslated_reason("Hey!", leaked, "Arabic", &[]),
+                Some(UntranslatedReason::ActorPrefixLeak),
+                "expected ActorPrefixLeak for: {leaked}"
+            );
+        }
+
+        // Stripping prefix-only output yields EmptyOrMeta
+        let empty_after = strip_leaked_actor_prefixes("(-> ارمين نو وجييسان)", "Armin's grandpa");
+        assert_eq!(
+            detect_untranslated_reason("Armin's grandpa", &empty_after, "Arabic", &[]),
+            Some(UntranslatedReason::EmptyOrMeta)
+        );
+
+        // Legitimate source parentheticals remain untouched and pass verification
+        assert_eq!(
+            detect_untranslated_reason("(laughing) Hey!", "(ضاحكاً) مهلاً!", "Arabic", &[]),
+            None
+        );
     }
 
     #[test]
@@ -716,5 +1110,87 @@ mod tests {
             ),
             Some(UntranslatedReason::ColloquialDialect)
         );
+    }
+
+    #[test]
+    fn leading_whitespace_and_rlm_arrow_prefixes_strip_cleanly() {
+        let cases = [
+            ("Hey!", " (-> ميكاسا) مهلاً!", "مهلاً!"),
+            ("Hey!", "\u{00A0}(-> ميكاسا) مهلاً!", "مهلاً!"),
+            ("Hey!", "\u{200F} (-> ميكاسا) مهلاً!", "\u{200F}مهلاً!"),
+            ("Hey!", " \u{200F} (-> ميكاسا) مهلاً!", "\u{200F}مهلاً!"),
+        ];
+        for (src, raw, expected) in cases {
+            assert!(
+                has_leaked_actor_prefix(src, raw),
+                "expected leak detection on raw: {raw:?}"
+            );
+            let stripped = strip_leaked_actor_prefixes(raw, src);
+            assert_eq!(stripped, expected, "unexpected strip result for {raw:?}");
+            assert!(
+                !has_leaked_actor_prefix(src, &stripped),
+                "expected no leak after stripping: {stripped:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn post_break_arabic_addressee_leaks_are_detected_and_stripped() {
+        let cases = [
+            (
+                "Hello\\NHey!",
+                "مرحباً\\N(إلى ميكاسا) مهلاً!",
+                "مرحباً\\Nمهلاً!",
+            ),
+            (
+                "Hello\\NHey!",
+                "مرحباً\\N (إلى ميكاسا [مؤنث]) مهلاً!",
+                "مرحباً\\Nمهلاً!",
+            ),
+            (
+                "Hello\\nStop!",
+                "مرحباً\\n (إلى إرين) توقف!",
+                "مرحباً\\nتوقف!",
+            ),
+            (
+                "Hello\nStop!",
+                "مرحباً\n (إلى إرين) توقف!",
+                "مرحباً\nتوقف!",
+            ),
+        ];
+        for (src, raw, expected) in cases {
+            assert!(
+                has_leaked_actor_prefix(src, raw),
+                "expected leak detection on raw: {raw:?}"
+            );
+            let stripped = strip_leaked_actor_prefixes(raw, src);
+            assert_eq!(stripped, expected, "unexpected strip result for {raw:?}");
+            assert!(
+                !has_leaked_actor_prefix(src, &stripped),
+                "expected no leak after stripping: {stripped:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn source_parenthetical_preserved_when_leading_space_addressee_stripped() {
+        let src = "(laughing) Hey!";
+        let cases = [
+            " (إلى ميكاسا [مؤنث]) (ضاحكاً) مهلاً!",
+            " (-> ميكاسا [أنثى]) (ضاحكاً) مهلاً!",
+        ];
+        for raw in cases {
+            let stripped = strip_leaked_actor_prefixes(raw, src);
+            assert_eq!(stripped, "(ضاحكاً) مهلاً!");
+            assert_eq!(
+                detect_untranslated_reason(src, &stripped, "Arabic", &[]),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn legitimate_leading_space_without_leaked_prefix_is_preserved() {
+        assert_eq!(strip_leaked_actor_prefixes("  مهلاً!", "Hey!"), "  مهلاً!");
     }
 }

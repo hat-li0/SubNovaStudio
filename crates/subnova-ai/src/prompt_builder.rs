@@ -333,9 +333,9 @@ fn format_actor_with_gender(name: Option<&str>, gender: Option<GenderLabel>) -> 
     }
 }
 
-/// Formats a compact actor/addressee prefix for prompt lines.
-/// Returns an empty string (0 tokens) when no speaker/addressee/gender info is present.
-pub fn format_cue_actor_prefix(cue: &SubtitleCue) -> String {
+fn resolve_cue_actor_parts(
+    cue: &SubtitleCue,
+) -> (Option<&str>, Option<GenderLabel>, Option<&str>, Option<GenderLabel>) {
     let raw_spk = cue
         .speaker
         .as_deref()
@@ -367,6 +367,14 @@ pub fn format_cue_actor_prefix(cue: &SubtitleCue) -> String {
         .filter(|s| !s.is_empty());
     let addr_gender = cue.addressee_gender.filter(GenderLabel::is_known);
 
+    (chosen_speaker, spk_gender, addr, addr_gender)
+}
+
+/// Formats a compact actor/addressee prefix for prompt lines.
+/// Returns an empty string (0 tokens) when no speaker/addressee/gender info is present.
+pub fn format_cue_actor_prefix(cue: &SubtitleCue) -> String {
+    let (chosen_speaker, spk_gender, addr, addr_gender) = resolve_cue_actor_parts(cue);
+
     let spk_tok = format_actor_with_gender(chosen_speaker, spk_gender);
     let addr_tok = format_actor_with_gender(addr, addr_gender);
 
@@ -381,6 +389,86 @@ pub fn format_cue_actor_prefix(cue: &SubtitleCue) -> String {
             }
         }
         (true, true) => String::new(),
+    }
+}
+
+fn normalize_actor_hint_name(name: &str) -> (String, bool) {
+    let trimmed = name.trim();
+    if let Some(without_close) = trimmed.strip_suffix(']') {
+        if let Some(open_idx) = without_close.rfind('[') {
+            let base = without_close[..open_idx].trim_end();
+            let meta = without_close[open_idx + 1..].trim();
+            if !meta.is_empty() {
+                let normalized = if base.is_empty() {
+                    meta.to_string()
+                } else {
+                    format!("{base} ({meta})")
+                };
+                return (normalized, true);
+            }
+            if !base.is_empty() {
+                return (base.to_string(), false);
+            }
+        }
+    }
+    (trimmed.to_string(), false)
+}
+
+fn format_actor_hint_value(name: Option<&str>, gender: Option<GenderLabel>) -> Option<String> {
+    match (name, gender) {
+        (Some(n), g) => {
+            let (normalized, had_bracket_meta) = normalize_actor_hint_name(n);
+            if had_bracket_meta {
+                Some(normalized)
+            } else if let Some(g) = g {
+                Some(format!("{normalized} ({})", g.as_str()))
+            } else {
+                Some(normalized)
+            }
+        }
+        (None, Some(g)) => Some(g.as_str().to_string()),
+        (None, None) => None,
+    }
+}
+
+/// Formats resolved speaker/addressee metadata as structured read-only key-value hints
+/// (never using `(-> ...)` or `[male]`/`[female]` dialogue-like prefixes).
+/// Returns `None` when no actor or gender metadata is present (0 extra tokens).
+pub fn format_cue_actor_hint_metadata(cue: &SubtitleCue) -> Option<String> {
+    let (chosen_speaker, spk_gender, addr, addr_gender) = resolve_cue_actor_parts(cue);
+    let mut parts = Vec::with_capacity(2);
+
+    if let Some(val) = format_actor_hint_value(chosen_speaker, spk_gender) {
+        parts.push(format!("speaker={val}"));
+    }
+
+    if let Some(val) = format_actor_hint_value(addr, addr_gender) {
+        parts.push(format!("addressee={val}"));
+    }
+
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("; "))
+    }
+}
+
+/// Formats a standalone read-only speaker & gender metadata block placed before target cues
+/// for small/edge local models so actor tags never sit inline next to dialogue.
+pub fn format_actor_hints_section(entries: &[(String, &SubtitleCue)]) -> Option<String> {
+    let lines: Vec<String> = entries
+        .iter()
+        .filter_map(|(label, cue)| {
+            format_cue_actor_hint_metadata(cue).map(|hint| format!("{label} {hint}"))
+        })
+        .collect();
+    if lines.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]\n{}",
+            lines.join("\n")
+        ))
     }
 }
 
@@ -1040,7 +1128,7 @@ pub fn build_system_prompt(
             return format!(
                 "Translate this single {source_lang} subtitle line into concise, natural {target_lang}, honoring the requested style/dialect.\n\
                  Style: {style_desc}\n\
-                 {lang_rule}{custom_instruction_str}\n\n\
+                 {lang_rule} Never copy, echo, or translate speaker/addressee metadata or gender tags.{custom_instruction_str}\n\n\
                  Return ONLY valid JSON:\n{json_contract}"
             );
         }
@@ -1048,14 +1136,14 @@ pub fn build_system_prompt(
             return format!(
                 "Translate this single {source_lang} subtitle line into concise, natural Modern Standard Arabic (العربية الفصحى المعاصرة).\n\
                  Style: {style_desc}\n\
-                 Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes.{custom_instruction_str}\n\n\
+                 Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes. Never copy, echo, or translate speaker/addressee metadata or gender tags.{custom_instruction_str}\n\n\
                  Return ONLY valid JSON:\n{json_contract}"
             );
         }
         return format!(
             "Translate this single {source_lang} subtitle line into concise, natural {target_lang}.\n\
              Style: {style_desc}\n\
-             No ASS tags and no notes.{custom_instruction_str}\n\n\
+             No ASS tags and no notes. Never copy, echo, or translate speaker/addressee metadata or gender tags.{custom_instruction_str}\n\n\
              Return ONLY valid JSON:\n{json_contract}"
         );
     }
@@ -1089,6 +1177,7 @@ pub fn build_system_prompt(
              - NO FEMININE OVER-GENERALIZATION: لا تستخدم صيغة التأنيث إلا إذا كان السياق أو الاسم يشير بوضوح إلى الشخصية الأنثوية، ولا تعمّمها على المتحدثين الذكور في نفس المشهد.\n\
              - DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
              - STRICT GLOSSARY: Use exact Glossary terms with zero synonym switching.\n\
+             - Never copy, echo, or translate speaker/addressee metadata or gender tags.\n\
              - Zero Leaked English: Translate every word into Arabic; no ASS tags, metadata labels, or notes.{glossary_str}{custom_instruction_str}\n\n\
              Return ONLY valid JSON:\n\
              {{\"translations\": [{{\"id\": 1, \"translation\": \"...\"}}]}}"
@@ -1144,8 +1233,15 @@ pub fn build_user_prompt(
                 .iter()
                 .map(|c| {
                     let (clean, _) = extract_clean_dialogue(&c.text);
-                    let spk_part = format_cue_actor_prefix(c);
-                    format!("#{} {}{} => {}", c.id, spk_part, clean, c.translated_text.trim())
+                    if is_small_local {
+                        let hint_suffix = format_cue_actor_hint_metadata(c)
+                            .map(|h| format!(" | {h}"))
+                            .unwrap_or_default();
+                        format!("#{} {} => {}{}", c.id, clean, c.translated_text.trim(), hint_suffix)
+                    } else {
+                        let spk_part = format_cue_actor_prefix(c);
+                        format!("#{} {}{} => {}", c.id, spk_part, clean, c.translated_text.trim())
+                    }
                 })
                 .collect();
             parts.push(format!(
@@ -1159,8 +1255,15 @@ pub fn build_user_prompt(
                 .take(2)
                 .map(|c| {
                     let (clean, _) = extract_clean_dialogue(&c.text);
-                    let spk_part = format_cue_actor_prefix(c);
-                    format!("#{} {}{}", c.id, spk_part, clean)
+                    if is_small_local {
+                        let hint_suffix = format_cue_actor_hint_metadata(c)
+                            .map(|h| format!(" | {h}"))
+                            .unwrap_or_default();
+                        format!("#{} {}{}", c.id, clean, hint_suffix)
+                    } else {
+                        let spk_part = format_cue_actor_prefix(c);
+                        format!("#{} {}{}", c.id, spk_part, clean)
+                    }
                 })
                 .collect();
             parts.push(format!(
@@ -1175,12 +1278,25 @@ pub fn build_user_prompt(
                 .collect();
             parts.push(format!("[GLOSSARY]\n{}", gl.join("\n")));
         }
+        if is_small_local {
+            let hint_entries: Vec<(String, &SubtitleCue)> = cues
+                .iter()
+                .map(|c| (format!("[{}]", c.id), c))
+                .collect();
+            if let Some(hints_sec) = format_actor_hints_section(&hint_entries) {
+                parts.push(hints_sec);
+            }
+        }
         let cue_lines: Vec<String> = cues
             .iter()
             .map(|c| {
                 let (clean, _) = extract_clean_dialogue(&c.text);
-                let spk_part = format_cue_actor_prefix(c);
-                format!("[{}] {}{}", c.id, spk_part, clean)
+                if is_small_local {
+                    format!("[{}] {}", c.id, clean)
+                } else {
+                    let spk_part = format_cue_actor_prefix(c);
+                    format!("[{}] {}{}", c.id, spk_part, clean)
+                }
             })
             .collect();
         parts.push(format!(
@@ -1202,8 +1318,10 @@ pub fn build_user_prompt(
                 .iter()
                 .map(|c| {
                     let (clean, _) = extract_clean_dialogue(&c.text);
-                    let spk_part = format_cue_actor_prefix(c);
-                    format!("#{} {}{} => {}", c.id, spk_part, clean, c.translated_text.trim())
+                    let hint_suffix = format_cue_actor_hint_metadata(c)
+                        .map(|h| format!(" | {h}"))
+                        .unwrap_or_default();
+                    format!("#{} {} => {}{}", c.id, clean, c.translated_text.trim(), hint_suffix)
                 })
                 .collect();
             parts.push(format!(
@@ -1218,12 +1336,18 @@ pub fn build_user_prompt(
                 .collect();
             parts.push(format!("[GLOSSARY — USE EXACT TERMS]\n{}", lines.join("\n")));
         }
+        let hint_entries: Vec<(String, &SubtitleCue)> = cues
+            .iter()
+            .map(|c| (format!("[{}]", c.id), c))
+            .collect();
+        if let Some(hints_sec) = format_actor_hints_section(&hint_entries) {
+            parts.push(hints_sec);
+        }
         let cue_lines: Vec<String> = cues
             .iter()
             .map(|c| {
                 let (clean, _) = extract_clean_dialogue(&c.text);
-                let spk_part = format_cue_actor_prefix(c);
-                format!("[{}] {}{}", c.id, spk_part, clean)
+                format!("[{}] {}", c.id, clean)
             })
             .collect();
         parts.push(format!(
@@ -1236,8 +1360,10 @@ pub fn build_user_prompt(
                 .take(2)
                 .map(|c| {
                     let (clean_next, _) = extract_clean_dialogue(&c.text);
-                    let spk_part = format_cue_actor_prefix(c);
-                    format!("#{} {}{}", c.id, spk_part, clean_next)
+                    let hint_suffix = format_cue_actor_hint_metadata(c)
+                        .map(|h| format!(" | {h}"))
+                        .unwrap_or_default();
+                    format!("#{} {}{}", c.id, clean_next, hint_suffix)
                 })
                 .collect();
             parts.push(format!(
@@ -1253,10 +1379,17 @@ pub fn build_user_prompt(
             .iter()
             .map(|c| {
                 let (clean_src, _) = extract_clean_dialogue(&c.text);
-                let spk = format_cue_actor_prefix(c);
                 let src_t: String = clean_src.chars().take(220).collect();
                 let tr_t: String = c.translated_text.trim().chars().take(220).collect();
-                format!("#{} {}{} => {}", c.id, spk, src_t, tr_t)
+                if is_small_local {
+                    let hint_suffix = format_cue_actor_hint_metadata(c)
+                        .map(|h| format!(" | {h}"))
+                        .unwrap_or_default();
+                    format!("#{} {} => {}{}", c.id, src_t, tr_t, hint_suffix)
+                } else {
+                    let spk = format_cue_actor_prefix(c);
+                    format!("#{} {}{} => {}", c.id, spk, src_t, tr_t)
+                }
             })
             .collect();
         parts.push(format!(
@@ -1276,12 +1409,26 @@ pub fn build_user_prompt(
         ));
     }
 
+    if is_small_local {
+        let hint_entries: Vec<(String, &SubtitleCue)> = cues
+            .iter()
+            .map(|c| (format!("[{}]", c.id), c))
+            .collect();
+        if let Some(hints_sec) = format_actor_hints_section(&hint_entries) {
+            parts.push(hints_sec);
+        }
+    }
+
     let cue_lines: Vec<String> = cues
         .iter()
         .map(|c| {
             let (clean, _) = extract_clean_dialogue(&c.text);
-            let spk_part = format_cue_actor_prefix(c);
-            format!("[{}] {}{}", c.id, spk_part, clean)
+            if is_small_local {
+                format!("[{}] {}", c.id, clean)
+            } else {
+                let spk_part = format_cue_actor_prefix(c);
+                format!("[{}] {}{}", c.id, spk_part, clean)
+            }
         })
         .collect();
     parts.push(format!(
@@ -1294,8 +1441,15 @@ pub fn build_user_prompt(
             .iter()
             .map(|c| {
                 let (clean_next, _) = extract_clean_dialogue(&c.text);
-                let spk = format_cue_actor_prefix(c);
-                format!("#{} {}{}", c.id, spk, clean_next)
+                if is_small_local {
+                    let hint_suffix = format_cue_actor_hint_metadata(c)
+                        .map(|h| format!(" | {h}"))
+                        .unwrap_or_default();
+                    format!("#{} {}{}", c.id, clean_next, hint_suffix)
+                } else {
+                    let spk = format_cue_actor_prefix(c);
+                    format!("#{} {}{}", c.id, spk, clean_next)
+                }
             })
             .collect();
         parts.push(format!(
@@ -1915,22 +2069,26 @@ mod gender_speaker_tests {
         ];
 
         let local_user = build_user_prompt(&cfg, &cues, &prev, &next, &[], true);
-        assert!(local_user.contains("#1 Mikasa [female]: Are you okay? => هل أنت بخير؟"));
-        assert!(local_user.contains("[2] Eren [male]: I am fine."));
+        assert!(local_user.contains("#1 Are you okay? => هل أنت بخير؟ | speaker=Mikasa (female)"));
+        assert!(local_user.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+        assert!(local_user.contains("[2] speaker=Eren (male)"));
+        assert!(local_user.contains("[2] I am fine."));
         assert!(local_user.contains("[UPCOMING CONTEXT — READ ONLY, DO NOT TRANSLATE]"));
-        assert!(local_user.contains("#3 Armin [male]: Let's move out!"));
-        assert!(local_user.contains("#4 Mikasa [female]: Right behind you."));
-        assert!(!local_user.contains("#5 Jean [male]"));
+        assert!(local_user.contains("#3 Let's move out! | speaker=Armin (male)"));
+        assert!(local_user.contains("#4 Right behind you. | speaker=Mikasa (female)"));
+        assert!(!local_user.contains("#5"));
 
         let mut iso_cfg = cfg.clone();
         iso_cfg.isolated_retry = true;
         let iso_user = build_user_prompt(&iso_cfg, &cues, &prev, &next, &[], true);
         assert!(iso_user.contains("[PREVIOUS CONTEXT — READ ONLY, DO NOT TRANSLATE]"));
-        assert!(iso_user.contains("#1 Mikasa [female]: Are you okay? => هل أنت بخير؟"));
+        assert!(iso_user.contains("#1 Are you okay? => هل أنت بخير؟ | speaker=Mikasa (female)"));
         assert!(iso_user.contains("[UPCOMING CONTEXT — READ ONLY, DO NOT TRANSLATE]"));
-        assert!(iso_user.contains("#3 Armin [male]: Let's move out!"));
+        assert!(iso_user.contains("#3 Let's move out! | speaker=Armin (male)"));
+        assert!(iso_user.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+        assert!(iso_user.contains("[2] speaker=Eren (male)"));
         assert!(iso_user.contains("[TRANSLATE THIS LINE TO ARABIC JSON]"));
-        assert!(iso_user.contains("[2] Eren [male]: I am fine."));
+        assert!(iso_user.contains("[2] I am fine."));
 
         let local_sys = build_system_prompt(&cfg, &[], true);
         let cloud_sys = build_system_prompt(&cfg, &[], false);
@@ -2266,18 +2424,30 @@ mod gender_speaker_tests {
         assert!(std_prompt.contains("#9 (-> Armin [male]) Now!"));
 
         let small_prompt = build_user_prompt(&std_cfg, &[cue.clone(), unlabeled.clone()], &[prev.clone()], &[next.clone()], &[], true);
-        assert!(small_prompt.contains("[7] (Eren [male] -> Mikasa [female]) Come here."));
+        assert!(small_prompt.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+        assert!(small_prompt.contains("[7] speaker=Eren (male); addressee=Mikasa (female)"));
+        assert!(!small_prompt.contains("[7] (Eren [male] -> Mikasa [female]) Come here."));
+        assert!(small_prompt.contains("[7] Come here."));
         assert!(small_prompt.contains("[8] Wait!"));
-        assert!(small_prompt.contains("#6 ([female]) Run! => اهرب!"));
-        assert!(small_prompt.contains("#9 (-> Armin [male]) Now!"));
+        assert!(small_prompt.contains("#6 Run! => اهرب! | speaker=female"));
+        assert!(small_prompt.contains("#9 Now! | addressee=Armin (male)"));
 
         let mut iso_cfg = test_config();
         iso_cfg.isolated_retry = true;
-        let iso_prompt = build_user_prompt(&iso_cfg, &[cue, unlabeled], &[prev], &[next], &[], false);
+        let iso_prompt = build_user_prompt(&iso_cfg, &[cue.clone(), unlabeled.clone()], &[prev.clone()], &[next.clone()], &[], false);
         assert!(iso_prompt.contains("[7] (Eren [male] -> Mikasa [female]) Come here."));
         assert!(iso_prompt.contains("[8] Wait!"));
         assert!(iso_prompt.contains("#6 ([female]) Run! => اهرب!"));
         assert!(iso_prompt.contains("#9 (-> Armin [male]) Now!"));
+
+        let iso_small_prompt = build_user_prompt(&iso_cfg, &[cue, unlabeled], &[prev], &[next], &[], true);
+        assert!(iso_small_prompt.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+        assert!(iso_small_prompt.contains("[7] speaker=Eren (male); addressee=Mikasa (female)"));
+        assert!(!iso_small_prompt.contains("[7] (Eren [male] -> Mikasa [female]) Come here."));
+        assert!(iso_small_prompt.contains("[7] Come here."));
+        assert!(iso_small_prompt.contains("[8] Wait!"));
+        assert!(iso_small_prompt.contains("#6 Run! => اهرب! | speaker=female"));
+        assert!(iso_small_prompt.contains("#9 Now! | addressee=Armin (male)"));
 
         // System prompts must be byte-identical regardless of batch speaker/addressee/gender
         let sys_std_a = build_system_prompt(&std_cfg, &[], false);
@@ -2286,6 +2456,9 @@ mod gender_speaker_tests {
         let sys_small_a = build_system_prompt(&std_cfg, &[], true);
         let sys_small_b = build_system_prompt(&std_cfg, &[], true);
         assert_eq!(sys_small_a, sys_small_b);
+        let sys_iso_a = build_system_prompt(&iso_cfg, &[], true);
+        let sys_iso_b = build_system_prompt(&iso_cfg, &[], true);
+        assert_eq!(sys_iso_a, sys_iso_b);
     }
 
     #[test]
@@ -2342,5 +2515,119 @@ mod gender_speaker_tests {
         let ar_prompt = build_system_prompt(&cfg, &[], false);
         assert!(ar_prompt.contains("العربية الفصحى المعاصرة"));
         assert!(ar_prompt.contains("Translate every word into Arabic"));
+    }
+
+    #[test]
+    fn anime_context_small_local_uses_hints_and_keeps_system_prompt_static() {
+        let cue = SubtitleCue {
+            id: 7,
+            text: "Come here.".to_string(),
+            speaker: Some("Eren".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            addressee: Some("Mikasa".to_string()),
+            addressee_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        let unlabeled = SubtitleCue {
+            id: 8,
+            text: "Wait!".to_string(),
+            ..Default::default()
+        };
+        let prev = SubtitleCue {
+            id: 6,
+            text: "Run!".to_string(),
+            translated_text: "اهرب!".to_string(),
+            speaker_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        let next = SubtitleCue {
+            id: 9,
+            text: "Now!".to_string(),
+            addressee: Some("Armin".to_string()),
+            addressee_gender: Some(GenderLabel::Male),
+            ..Default::default()
+        };
+
+        let mut cfg = test_config();
+        cfg.translation_preset = Some(TranslationPresetSetting::AnimeContext);
+
+        let small_prompt = build_user_prompt(
+            &cfg,
+            &[cue.clone(), unlabeled.clone()],
+            &[prev.clone()],
+            &[next.clone()],
+            &[],
+            true,
+        );
+        assert!(small_prompt.contains("[Previous Context (Last lines for natural flow & gender) - Do NOT translate]"));
+        assert!(small_prompt.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+        assert!(small_prompt.contains("[Cues To Translate - Return JSON]"));
+        assert!(small_prompt.contains("[Upcoming Context - Do not translate]"));
+        assert!(small_prompt.contains("[7] speaker=Eren (male); addressee=Mikasa (female)"));
+        assert!(!small_prompt.contains("(Eren [male] -> Mikasa [female])"));
+        assert!(small_prompt.contains("[7] Come here."));
+        assert!(small_prompt.contains("[8] Wait!"));
+        assert!(small_prompt.contains("#6 Run! => اهرب! | speaker=female"));
+        assert!(small_prompt.contains("#9 Now! | addressee=Armin (male)"));
+
+        let std_prompt = build_user_prompt(
+            &cfg,
+            &[cue, unlabeled],
+            &[prev],
+            &[next],
+            &[],
+            false,
+        );
+        assert!(std_prompt.contains("[7] (Eren [male] -> Mikasa [female]) Come here."));
+        assert!(std_prompt.contains("[8] Wait!"));
+        assert!(std_prompt.contains("#6 ([female]) Run! => اهرب!"));
+        assert!(std_prompt.contains("#9 (-> Armin [male]) Now!"));
+        assert!(!std_prompt.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+
+        // System prompt must stay byte-identical across batches
+        let sys_a = build_system_prompt(&cfg, &[], true);
+        let sys_b = build_system_prompt(&cfg, &[], true);
+        assert_eq!(sys_a, sys_b);
+    }
+
+    #[test]
+    fn format_cue_actor_hint_metadata_normalizes_bracket_metadata() {
+        let cue1 = SubtitleCue {
+            id: 1,
+            text: "Hello.".to_string(),
+            speaker: Some("Mikasa [female|أنتِ|stoic]".to_string()),
+            speaker_gender: Some(GenderLabel::Female),
+            addressee: Some("Eren [male]".to_string()),
+            addressee_gender: Some(GenderLabel::Male),
+            ..Default::default()
+        };
+        let hint1 = format_cue_actor_hint_metadata(&cue1).unwrap_or_default();
+        assert_eq!(
+            hint1,
+            "speaker=Mikasa (female|أنتِ|stoic); addressee=Eren (male)"
+        );
+        assert!(!hint1.contains('[') && !hint1.contains(']'));
+
+        let cue2 = SubtitleCue {
+            id: 2,
+            text: "Hi.".to_string(),
+            speaker: Some("[female]".to_string()),
+            speaker_gender: None,
+            ..Default::default()
+        };
+        let hint2 = format_cue_actor_hint_metadata(&cue2).unwrap_or_default();
+        assert_eq!(hint2, "speaker=female");
+        assert!(!hint2.contains('[') && !hint2.contains(']'));
+
+        let cue3 = SubtitleCue {
+            id: 3,
+            text: "Go.".to_string(),
+            speaker: Some("Eren []".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            ..Default::default()
+        };
+        let hint3 = format_cue_actor_hint_metadata(&cue3).unwrap_or_default();
+        assert_eq!(hint3, "speaker=Eren (male)");
+        assert!(!hint3.contains('[') && !hint3.contains(']'));
     }
 }

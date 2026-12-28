@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::future::Future;
 use std::pin::Pin;
 use subnova_ai::speaker_classifier::{
-    build_classifier_system_prompt, build_classifier_user_prompt, clamp_chunk_size,
-    is_diarization_speaker_tag, select_eligible_cue_indices, validate_and_parse_chunk_response,
-    ChunkClassificationUpdate, SpeakerClassifierEngine,
+    build_classifier_system_prompt, build_classifier_user_prompt, build_context_slices,
+    clamp_chunk_size, is_diarization_speaker_tag, select_eligible_cue_indices,
+    validate_and_parse_chunk_response, ChunkClassificationUpdate, SpeakerClassifierEngine,
 };
 use subnova_ai::AiError;
 use subnova_core::{
@@ -751,4 +751,133 @@ fn system_prompt_filters_forbidden_and_invalid_gender_glossary_entries() {
     assert!(prompt.contains("ValidNeutral = محايد | gender=neutral"));
     assert!(prompt.contains("CharWithBadGender = شخصية"));
     assert!(!prompt.contains("gender=bogus"));
+}
+
+#[test]
+fn select_eligible_and_context_slices_exclude_op_ed_and_karaoke() {
+    let make_styled = |id: i64, style: &str, text: &str| {
+        let mut c = make_cue(id, text, None);
+        c.style = Some(style.to_string());
+        c
+    };
+
+    let cues = vec![
+        make_styled(1, "Default", "Earlier real line"),
+        make_styled(2, "OP_Rom", "Opening romaji lyric"),
+        make_styled(3, "OP_Eng", "Opening eng lyric"),
+        make_styled(4, "OP1", "Opening one lyric"),
+        make_styled(5, "Opening", "Opening lyric"),
+        make_styled(6, "Default", r"{\k40}Karaoke lower k"),
+        make_styled(7, "Default", r"{\K40}Karaoke upper K"),
+        make_styled(8, "Default", r"{\kf30}Karaoke kf"),
+        make_styled(9, "Default", r"{\ko30}Karaoke ko"),
+        make_styled(10, "Default", "Target dialogue line"),
+        make_styled(11, "ED_Rom", "Ending romaji lyric"),
+        make_styled(12, "ED_Eng", "Ending eng lyric"),
+        make_styled(13, "ED_Eng2", "Ending eng2 lyric"),
+        make_styled(14, "ED2_Eng", "Ending two eng lyric"),
+        make_styled(15, "Ending", "Ending lyric"),
+        make_styled(16, "Default", "Later real line"),
+    ];
+
+    let req = SpeakerClassifyStartRequest {
+        skip_songs: true,
+        skip_signs: true,
+        ..Default::default()
+    };
+
+    let (eligible, _) = select_eligible_cue_indices(&cues, &req);
+    assert_eq!(eligible, vec![0, 9, 15]);
+
+    let (chunk, prev_ctx, next_ctx) = build_context_slices(&cues, &[9], &req);
+    assert_eq!(chunk.iter().map(|c| c.id).collect::<Vec<_>>(), vec![10]);
+    assert_eq!(prev_ctx.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1]);
+    assert_eq!(next_ctx.iter().map(|c| c.id).collect::<Vec<_>>(), vec![16]);
+}
+
+#[tokio::test]
+async fn classify_project_excludes_op_ed_from_targets_and_context_prompt() {
+    let mock_server = MockServer::start().await;
+    let captured_bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let captured_clone = Arc::clone(&captured_bodies);
+
+    struct CaptureResponder(Arc<std::sync::Mutex<Vec<String>>>);
+    impl Respond for CaptureResponder {
+        fn respond(&self, req: &Request) -> ResponseTemplate {
+            let body = String::from_utf8_lossy(&req.body).to_string();
+            self.0.lock().expect("lock").push(body);
+            let content = serde_json::json!({
+                "labels": [
+                    {"id": 10, "s": "Hana", "sg": "female", "c": 0.9},
+                    {"id": 20, "s": "Hana", "sg": "female", "c": 0.9},
+                    {"id": 22, "s": "Hana", "sg": "female", "c": 0.9}
+                ]
+            })
+            .to_string();
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "choices": [{
+                    "message": { "content": content }
+                }]
+            }))
+        }
+    }
+
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(CaptureResponder(captured_clone))
+        .mount(&mock_server)
+        .await;
+
+    let make_styled = |id: i64, style: &str, text: &str| {
+        let mut c = make_cue(id, text, None);
+        c.style = Some(style.to_string());
+        c
+    };
+
+    let cues = vec![
+        make_styled(10, "Default", "Real context before"),
+        make_styled(11, "OP_Rom", "OP_ROM_SENTINEL"),
+        make_styled(12, "Default", r"{\kf50}KARAOKE_SENTINEL"),
+        make_styled(20, "Default", "Target spoken line"),
+        make_styled(21, "ED_Eng2", "ED_ENG2_SENTINEL"),
+        make_styled(22, "Default", "Real context after"),
+    ];
+    let project = make_project(cues);
+    let config = make_config(ProviderId::Embedded, format!("{}/v1", mock_server.uri()));
+    let req = SpeakerClassifyStartRequest {
+        skip_songs: true,
+        skip_signs: true,
+        overwrite_existing: true,
+        overwrite_manual: true,
+        ..Default::default()
+    };
+    let (_dir, vault) = make_test_vault();
+    let embedded_rt = Arc::new(MockEmbeddedRuntime::new(format!("{}/v1", mock_server.uri())));
+    let engine = SpeakerClassifierEngine::new(vault).with_embedded_ai(embedded_rt);
+    let mut updates = Vec::new();
+    let summary = engine
+        .classify_project(
+            &project,
+            None,
+            &req,
+            &config,
+            CancellationToken::new(),
+            |upd: ChunkClassificationUpdate| {
+                updates.push(upd);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .expect("classify_project should succeed");
+
+    assert_eq!(summary.eligible_cues, 3);
+    let bodies = captured_bodies.lock().expect("lock");
+    assert_eq!(bodies.len(), 1);
+    let body = &bodies[0];
+    assert!(body.contains("Real context before"));
+    assert!(body.contains("Target spoken line"));
+    assert!(body.contains("Real context after"));
+    assert!(!body.contains("OP_ROM_SENTINEL"));
+    assert!(!body.contains("KARAOKE_SENTINEL"));
+    assert!(!body.contains("ED_ENG2_SENTINEL"));
 }

@@ -389,7 +389,7 @@ impl SpeakerClassifierEngine {
             return Err(AiError::Cancelled);
         }
 
-        let (chunk_cues, prev_ctx, next_ctx) = build_context_slices(working_cues, idxs);
+        let (chunk_cues, prev_ctx, next_ctx) = build_context_slices(working_cues, idxs, req);
         let user_prompt = build_classifier_user_prompt(&chunk_cues, &prev_ctx, &next_ctx, speaker_map);
         let max_tokens = (chunk_cues.len() as u32)
             .saturating_mul(64)
@@ -1058,9 +1058,21 @@ fn strip_trailing_commas(input: &str) -> String {
     out
 }
 
-fn build_context_slices(
+fn is_context_eligible_cue(cue: &SubtitleCue, req: &SpeakerClassifyStartRequest) -> bool {
+    if is_non_translatable_cue(cue, req.skip_songs, req.skip_signs) {
+        return false;
+    }
+    if is_vector_drawing_cue(&cue.text) {
+        return false;
+    }
+    let (clean, _) = extract_clean_dialogue(&cue.text);
+    !clean.trim().is_empty()
+}
+
+pub fn build_context_slices(
     working_cues: &[SubtitleCue],
     idxs: &[usize],
+    req: &SpeakerClassifyStartRequest,
 ) -> (Vec<SubtitleCue>, Vec<SubtitleCue>, Vec<SubtitleCue>) {
     let chunk_cues: Vec<SubtitleCue> = idxs
         .iter()
@@ -1070,20 +1082,22 @@ fn build_context_slices(
     let first_idx = idxs.first().copied().unwrap_or(0);
     let last_idx = idxs.last().copied().unwrap_or(0);
 
-    let prev_start = first_idx.saturating_sub(PREV_CONTEXT_CUES);
-    let prev_ctx = working_cues
-        .get(prev_start..first_idx)
-        .map(|s| s.to_vec())
-        .unwrap_or_default();
+    let mut prev_ctx: Vec<SubtitleCue> = (0..first_idx)
+        .rev()
+        .filter_map(|i| working_cues.get(i))
+        .filter(|cue| is_context_eligible_cue(cue, req))
+        .take(PREV_CONTEXT_CUES)
+        .cloned()
+        .collect();
+    prev_ctx.reverse();
 
     let next_start = last_idx.saturating_add(1).min(working_cues.len());
-    let next_end = next_start
-        .saturating_add(NEXT_CONTEXT_CUES)
-        .min(working_cues.len());
-    let next_ctx = working_cues
-        .get(next_start..next_end)
-        .map(|s| s.to_vec())
-        .unwrap_or_default();
+    let next_ctx: Vec<SubtitleCue> = (next_start..working_cues.len())
+        .filter_map(|i| working_cues.get(i))
+        .filter(|cue| is_context_eligible_cue(cue, req))
+        .take(NEXT_CONTEXT_CUES)
+        .cloned()
+        .collect();
 
     (chunk_cues, prev_ctx, next_ctx)
 }

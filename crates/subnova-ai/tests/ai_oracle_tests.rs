@@ -1268,7 +1268,9 @@ fn test_batch2c_overlap_shift_multiline_speaker_and_verifier_cache() {
     assert!(tg_prompt.contains("[3] Ready now"));
 
     let g4_prompt = build_gemma4_user_prompt("gemma4:e4b", &cues, &[], &[]);
-    assert!(g4_prompt.contains("[1] Eren: First line \\N Second line"));
+    assert!(g4_prompt.contains("[1] speaker=Eren"));
+    assert!(g4_prompt.contains("[1] First line \\N Second line"));
+    assert!(!g4_prompt.contains("[1] Eren:"));
     assert!(g4_prompt.contains("[2] Ready now"));
 
     let multiline_resp = "[2] سطر أول\nسطر ثانٍ\n[3] جاهز الآن";
