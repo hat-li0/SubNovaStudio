@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Project, SubtitleCue, QAWarning, TranslationJob, GlossaryEntry, CueReviewStatus, CueDeltaEvent, CueDeltaPatch } from '../core/types';
+import { Project, SubtitleCue, QAWarning, TranslationJob, GlossaryEntry, CueReviewStatus, CueDeltaEvent, CueDeltaPatch, GenderLabel, LabelSource, SpeakerClassifyProgressEvent } from '../core/types';
 import { api } from '../services/api';
 import { useHistoryStore } from './historyStore';
 import { useToastStore } from './toastStore';
@@ -14,6 +14,8 @@ interface ProjectState {
   selectedCueIds: number[];
   activeTranslatingCueIds: number[];
   activeJob: TranslationJob | null;
+  speakerClassifyProgress: SpeakerClassifyProgressEvent | null;
+  isSpeakerReviewModalOpen: boolean;
   qaWarnings: QAWarning[];
   isSaving: boolean;
   isDirty: boolean;
@@ -42,6 +44,9 @@ interface ProjectState {
   splitCueAtTime: (id: number, splitMs: number) => void;
   setQAWarnings: (warnings: QAWarning[]) => void;
   setActiveJob: (job: TranslationJob | null) => void;
+  setSpeakerClassifyProgress: (progress: SpeakerClassifyProgressEvent | null) => void;
+  openSpeakerReviewModal: () => void;
+  closeSpeakerReviewModal: () => void;
   setSearchTerm: (term: string) => void;
   setReplaceTerm: (term: string) => void;
   setGridFilterMode: (mode: GridFilterMode) => void;
@@ -107,6 +112,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   selectedCueIds: [],
   activeTranslatingCueIds: [],
   activeJob: null,
+  speakerClassifyProgress: null,
+  isSpeakerReviewModalOpen: false,
   qaWarnings: [],
   isSaving: false,
   isDirty: false,
@@ -136,6 +143,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       activeTranslatingCueIds: [],
       qaWarnings: [],
       activeJob: null,
+      speakerClassifyProgress: null,
       saveError: null,
       isDirty: false,
       lastCueSeq: 0,
@@ -169,11 +177,15 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       patchMap.set(patch.cue_id, patch);
     }
     const isTranslation = event.source === 'translation';
+    const isLabelEvent =
+      event.source === 'speaker_classify' ||
+      event.source === 'label_review' ||
+      event.source === 'label_clear';
     let hasStartMsChange = false;
     const updatedCues = state.cues.map((cue) => {
       const patch = patchMap.get(cue.id);
       if (!patch) return cue;
-      if (isTranslation && cue.review_status === 'locked') return cue;
+      if ((isTranslation || isLabelEvent) && cue.review_status === 'locked') return cue;
       const next: SubtitleCue = { ...cue };
       if (patch.start_ms !== undefined) {
         next.start_ms = patch.start_ms;
@@ -184,6 +196,32 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (patch.translated_text !== undefined) next.translated_text = patch.translated_text;
       if (patch.speaker !== undefined) next.speaker = patch.speaker;
       if (patch.review_status !== undefined) next.review_status = patch.review_status;
+      if (patch.clear_classification === true) {
+        next.classified_speaker = undefined;
+        next.speaker_gender = undefined;
+        next.addressee = undefined;
+        next.addressee_gender = undefined;
+        next.label_confidence = undefined;
+        next.label_source = undefined;
+      }
+      if (patch.classified_speaker !== undefined) {
+        next.classified_speaker = patch.classified_speaker ?? undefined;
+      }
+      if (patch.speaker_gender !== undefined) {
+        next.speaker_gender = patch.speaker_gender ?? undefined;
+      }
+      if (patch.addressee !== undefined) {
+        next.addressee = patch.addressee ?? undefined;
+      }
+      if (patch.addressee_gender !== undefined) {
+        next.addressee_gender = patch.addressee_gender ?? undefined;
+      }
+      if (patch.label_confidence !== undefined) {
+        next.label_confidence = patch.label_confidence ?? undefined;
+      }
+      if (patch.label_source !== undefined) {
+        next.label_source = patch.label_source ?? undefined;
+      }
       return next;
     });
     if (hasStartMsChange) {
@@ -388,11 +426,62 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       .filter(Boolean)
       .join(' ');
 
+    const mergeNameField = (getter: (c: SubtitleCue) => string | null | undefined) => {
+      const normalized = sortedSelected.map((c) => (getter(c) ?? '').trim());
+      const firstVal = normalized[0];
+      const allAgree = normalized.every((v) => v.toLowerCase() === firstVal.toLowerCase());
+      if (!allAgree) return { value: undefined as string | undefined, conflict: true };
+      return { value: firstVal ? (getter(first) ?? undefined) : undefined, conflict: false };
+    };
+
+    const mergeGenderField = (getter: (c: SubtitleCue) => GenderLabel | null | undefined) => {
+      const raw = sortedSelected.map((c) => getter(c) ?? undefined);
+      if (raw.every((v) => v === undefined)) {
+        return { value: undefined as GenderLabel | undefined, conflict: false };
+      }
+      const firstVal = raw[0] ?? 'unknown';
+      const allAgree = raw.every((v) => (v ?? 'unknown') === firstVal);
+      if (!allAgree) return { value: 'unknown' as GenderLabel, conflict: true };
+      return { value: firstVal, conflict: false };
+    };
+
+    const mergedClassifiedSpeaker = mergeNameField((c) => c.classified_speaker);
+    const mergedSpeakerGender = mergeGenderField((c) => c.speaker_gender);
+    const mergedAddressee = mergeNameField((c) => c.addressee);
+    const mergedAddresseeGender = mergeGenderField((c) => c.addressee_gender);
+    const hasLabelConflict =
+      mergedClassifiedSpeaker.conflict ||
+      mergedSpeakerGender.conflict ||
+      mergedAddressee.conflict ||
+      mergedAddresseeGender.conflict;
+
+    let mergedLabelSource: LabelSource | undefined;
+    let mergedLabelConfidence: number | undefined;
+    if (!hasLabelConflict) {
+      const sources = sortedSelected.map((c) => c.label_source ?? undefined);
+      const allSameSource = sources.every((s) => s === sources[0]);
+      if (allSameSource && sources[0]) {
+        mergedLabelSource = sources[0];
+        const confs = sortedSelected
+          .map((c) => c.label_confidence)
+          .filter((n): n is number => typeof n === 'number');
+        if (confs.length === sortedSelected.length) {
+          mergedLabelConfidence = Math.min(...confs);
+        }
+      }
+    }
+
     const mergedCue: SubtitleCue = {
       ...first,
       end_ms: Math.max(...sortedSelected.map((c) => c.end_ms)),
       text: mergedText,
       translated_text: mergedTrans,
+      classified_speaker: mergedClassifiedSpeaker.value,
+      speaker_gender: mergedSpeakerGender.value,
+      addressee: mergedAddressee.value,
+      addressee_gender: mergedAddresseeGender.value,
+      label_source: mergedLabelSource,
+      label_confidence: mergedLabelConfidence,
     };
 
     const remaining = sortedAll
@@ -451,11 +540,17 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }
 
     const gap = 50; // 50ms standard audio gap
+    const splitConfidence =
+      target.label_source === 'ai_prepass' && typeof target.label_confidence === 'number'
+        ? Math.max(0.1, Math.round(target.label_confidence * 0.85 * 100) / 100)
+        : target.label_confidence;
+
     const cue1: SubtitleCue = {
       ...target,
       end_ms: splitMs,
       text: cue1Text,
       translated_text: cue1Trans,
+      label_confidence: splitConfidence,
     };
     const cue2: SubtitleCue = {
       ...target,
@@ -464,6 +559,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       end_ms: target.end_ms,
       text: cue2Text,
       translated_text: cue2Trans,
+      label_confidence: splitConfidence,
     };
 
     const nextCues = cues
@@ -480,6 +576,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   setQAWarnings: (qaWarnings) => set({ qaWarnings }),
   setActiveJob: (activeJob) => set({ activeJob }),
+  setSpeakerClassifyProgress: (speakerClassifyProgress) => set({ speakerClassifyProgress }),
+  openSpeakerReviewModal: () => set({ isSpeakerReviewModalOpen: true }),
+  closeSpeakerReviewModal: () => set({ isSpeakerReviewModalOpen: false }),
   setSearchTerm: (searchTerm) => set({ searchTerm }),
   setReplaceTerm: (replaceTerm) => set({ replaceTerm }),
   setGridFilterMode: (gridFilterMode) => set({ gridFilterMode }),

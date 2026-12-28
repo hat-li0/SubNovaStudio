@@ -48,6 +48,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const currentProject = useProjectStore((s) => s.currentProject);
   const cues = useProjectStore((s) => s.cues);
   const setProject = useProjectStore((s) => s.setProject);
+  const openSpeakerReviewModal = useProjectStore((s) => s.openSpeakerReviewModal);
 
   const [bibles, setBibles] = useState<SeriesBible[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -990,20 +991,33 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        disabled={isDiarizing || !currentProject.media_path}
-                        onClick={handleRunDiarization}
-                        title={!currentProject.media_path ? t('diarizeNoMedia') : undefined}
-                        className="px-2.5 py-1.5 rounded-md bg-cyan-600/20 hover:bg-cyan-600/30 disabled:opacity-40 disabled:cursor-not-allowed text-cyan-300 border border-cyan-500/40 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0"
-                      >
-                        {isDiarizing ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Mic className="w-3.5 h-3.5" />
-                        )}
-                        <span>{isDiarizing ? t('diarizeRunning') : t('diarizeBtn')}</span>
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            openSpeakerReviewModal();
+                          }}
+                          className="px-2.5 py-1.5 rounded-md bg-accent-indigo-soft hover:bg-accent-indigo/25 text-accent-indigo border border-accent-indigo/40 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>{t('seriesBibleOpenSpeakerReview')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDiarizing || !currentProject.media_path}
+                          onClick={handleRunDiarization}
+                          title={!currentProject.media_path ? t('diarizeNoMedia') : undefined}
+                          className="px-2.5 py-1.5 rounded-md bg-cyan-600/20 hover:bg-cyan-600/30 disabled:opacity-40 disabled:cursor-not-allowed text-cyan-300 border border-cyan-500/40 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0"
+                        >
+                          {isDiarizing ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Mic className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isDiarizing ? t('diarizeRunning') : t('diarizeBtn')}</span>
+                        </button>
+                      </div>
                     </div>
 
                     {!currentProject.media_path && (

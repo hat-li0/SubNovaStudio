@@ -56,6 +56,9 @@ const BatchQueueModal = React.lazy(() =>
 const SeriesBibleModal = React.lazy(() =>
   import('../modals/SeriesBibleModal').then((m) => ({ default: m.SeriesBibleModal }))
 );
+const SpeakerReviewModal = React.lazy(() =>
+  import('../modals/SpeakerReviewModal').then((m) => ({ default: m.SpeakerReviewModal }))
+);
 const WorkStudioModal = React.lazy(() =>
   import('../modals/WorkStudioModal').then((m) => ({ default: m.WorkStudioModal }))
 );
@@ -87,6 +90,8 @@ export const AppShell: React.FC = () => {
   const t = useI18nStore((s) => s.t);
   const currentProjectWorkId = useProjectStore((s) => s.currentProject?.work_id);
   const currentProjectId = useProjectStore((s) => s.currentProject?.id);
+  const isSpeakerReviewModalOpen = useProjectStore((s) => s.isSpeakerReviewModalOpen);
+  const closeSpeakerReviewModal = useProjectStore((s) => s.closeSpeakerReviewModal);
   const isResearchOpen = useWorksStore((s) => s.isResearchOpen);
   const isWorkStudioOpen = useWorksStore((s) => s.isStudioOpen);
   const researchInitialWorkId = useWorksStore((s) => s.researchInitialWorkId);
@@ -200,6 +205,7 @@ export const AppShell: React.FC = () => {
   const resyncInFlightRef = useRef(false);
   const pendingResyncRef = useRef(false);
   const completedTranslationJobIdsRef = useRef<Set<string>>(new Set());
+  const notifiedClassifyTasksRef = useRef<Set<string>>(new Set());
   const pendingOpenCheckedRef = useRef(false);
   const [isGlobalDragOver, setIsGlobalDragOver] = useState(false);
 
@@ -372,6 +378,7 @@ export const AppShell: React.FC = () => {
     isSettingsModalOpen ||
     isSnapshotsModalOpen ||
     isSeriesBibleModalOpen ||
+    isSpeakerReviewModalOpen ||
     isWhisperModalOpen ||
     isProjectsHubOpen ||
     extractorState.isOpen ||
@@ -589,6 +596,30 @@ export const AppShell: React.FC = () => {
               const result = useProjectStore.getState().applyCueDelta(msg.data);
               if (result === 'gap' && activeProject) {
                 triggerProjectResync(activeProject.id);
+              }
+            } else if (msg.event === 'speaker_classify_progress' && msg.data) {
+              if (activeProject && msg.data.project_id && msg.data.project_id !== activeProject.id) return;
+              useProjectStore.getState().setSpeakerClassifyProgress(msg.data);
+              const st = String(msg.data.status || '');
+              const tid = String(msg.data.task_id || '');
+              const dedupeKey = `${tid}:${st}`;
+              if (
+                (st === 'completed' || st === 'failed' || st === 'cancelled') &&
+                (!tid || !notifiedClassifyTasksRef.current.has(dedupeKey))
+              ) {
+                if (tid) notifiedClassifyTasksRef.current.add(dedupeKey);
+                const tr = useI18nStore.getState().t;
+                if (st === 'completed') {
+                  useToastStore
+                    .getState()
+                    .addToast('success', tr('speakerToastCompleted', { count: msg.data.classified_cues ?? 0 }));
+                } else if (st === 'failed') {
+                  useToastStore
+                    .getState()
+                    .addToast('error', tr('speakerToastFailed', { error: msg.data.error || 'Unknown error' }));
+                } else if (st === 'cancelled') {
+                  useToastStore.getState().addToast('info', tr('speakerToastCancelled'));
+                }
               }
             } else if (msg.event === 'batch_done') {
               if (activeProject && msg.data?.project_id && msg.data.project_id !== activeProject.id) return;
@@ -1002,6 +1033,21 @@ export const AppShell: React.FC = () => {
             <SeriesBibleModal
               isOpen={isSeriesBibleModalOpen}
               onClose={() => setIsSeriesBibleModalOpen(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {isSpeakerReviewModalOpen && (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <SpeakerReviewModal
+              isOpen={isSpeakerReviewModalOpen}
+              onClose={closeSpeakerReviewModal}
+              onProceedToTranslation={() => {
+                setActiveTab('ai_engine');
+                setIsSidebarCollapsed(false);
+              }}
             />
           </Suspense>
         </ErrorBoundary>

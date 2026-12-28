@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useI18nStore } from '../../store/i18nStore';
 import { useProjectStore, GridFilterMode } from '../../store/projectStore';
 import { useToastStore } from '../../store/toastStore';
 import { CueReviewStatus } from '../../core/types';
-import { Search, Replace, Plus, X, Lock, Flag, CheckCircle2, Circle, Navigation } from 'lucide-react';
+import { computeCueLabelStats } from '../../core/speakerLabels';
+import { Search, Replace, Plus, X, Lock, Flag, CheckCircle2, Circle, Navigation, Users } from 'lucide-react';
 
 interface Props {
   filterMode: GridFilterMode;
@@ -42,7 +43,19 @@ export const SubtitleGridToolbar: React.FC<Props> = ({
   const activeCueId = useProjectStore((s) => s.activeCueId);
   const selectedCueIds = useProjectStore((s) => s.selectedCueIds);
   const setSelectedCuesReviewStatus = useProjectStore((s) => s.setSelectedCuesReviewStatus);
+  const currentProject = useProjectStore((s) => s.currentProject);
+  const cues = useProjectStore((s) => s.cues);
+  const speakerClassifyProgress = useProjectStore((s) => s.speakerClassifyProgress);
+  const openSpeakerReviewModal = useProjectStore((s) => s.openSpeakerReviewModal);
   const addToast = useToastStore((s) => s.addToast);
+
+  const labelStats = useMemo(() => computeCueLabelStats(cues), [cues]);
+  const isClassifyRunning = Boolean(
+    currentProject &&
+      speakerClassifyProgress?.project_id === currentProject.id &&
+      (speakerClassifyProgress.status === 'started' || speakerClassifyProgress.status === 'running')
+  );
+  const needsSpeakerReviewDot = labelStats.labeled > 0 && labelStats.unknown > 0;
 
   const [showReplace, setShowReplace] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
@@ -223,6 +236,36 @@ export const SubtitleGridToolbar: React.FC<Props> = ({
         >
           <Navigation className="w-3 h-3" />
           <span>{t('toolbarFollowLabel')}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!currentProject}
+          onClick={openSpeakerReviewModal}
+          title={t('toolbarSpeakersTooltip')}
+          className={`px-2 py-1 rounded-control border text-[11px] font-medium flex items-center gap-1.5 transition-colors disabled:opacity-45 ${
+            isClassifyRunning
+              ? 'bg-accent-soft border-accent-primary text-accent-primary'
+              : labelStats.labeled > 0
+                ? 'bg-studio-surface border-accent-primary/40 text-studio-primary hover:bg-studio-hover'
+                : 'bg-studio-surface border-studio-border text-studio-secondary hover:text-studio-primary hover:bg-studio-hover'
+          }`}
+        >
+          <Users className="w-3 h-3 text-accent-primary shrink-0" />
+          <span>{t('toolbarSpeakersBtn')}</span>
+          {labelStats.labeled > 0 && (
+            <span
+              dir="ltr"
+              className="px-1 py-0.5 rounded-badge bg-studio-elevated font-mono tabular-nums text-[10px] leading-none text-accent-primary ltr-isolated"
+            >
+              {labelStats.labeled}/{labelStats.total}
+            </span>
+          )}
+          {isClassifyRunning ? (
+            <span className="w-1.5 h-1.5 rounded-full bg-accent-primary animate-pulse shrink-0" />
+          ) : needsSpeakerReviewDot ? (
+            <span className="w-1.5 h-1.5 rounded-full bg-status-warning shrink-0" />
+          ) : null}
         </button>
 
         <button

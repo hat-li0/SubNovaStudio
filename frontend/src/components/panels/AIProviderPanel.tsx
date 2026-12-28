@@ -7,13 +7,14 @@ import { useI18nStore } from '../../store/i18nStore';
 import { api } from '../../services/api';
 import { formatUserError } from '../../core/errorFormatter';
 import { computeTranslationBreakdown } from '../../core/translationStatus';
+import { computeCueLabelStats } from '../../core/speakerLabels';
 import { AIProviderSelector } from './AIProviderSelector';
 import { AIJobProgressCard } from './AIJobProgressCard';
 import { useWorksStore } from '../../store/worksStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { ARABIC_FONTS, DEFAULT_ARABIC_FONT, SOURCE_DEFAULT_FONT } from '../../core/arabicFonts';
 import { listAssHeaderFonts } from '../../core/subtitleLayout';
-import { RotateCcw, Calculator, Zap, ChevronDown, Sliders, Sparkles, BookMarked, Filter, Type, Eye, Cpu } from 'lucide-react';
+import { RotateCcw, Calculator, Zap, ChevronDown, Sliders, Sparkles, BookMarked, Filter, Type, Eye, Cpu, Users } from 'lucide-react';
 
 const FontBrowserModal = React.lazy(() =>
   import('../modals/FontBrowserModal').then((m) => ({ default: m.FontBrowserModal }))
@@ -63,6 +64,14 @@ export const AIProviderPanel: React.FC = () => {
   const activeJob = useProjectStore((s) => s.activeJob);
   const setActiveJob = useProjectStore((s) => s.setActiveJob);
   const setGridFilterMode = useProjectStore((s) => s.setGridFilterMode);
+  const speakerClassifyProgress = useProjectStore((s) => s.speakerClassifyProgress);
+  const openSpeakerReviewModal = useProjectStore((s) => s.openSpeakerReviewModal);
+  const speakerStats = useMemo(() => computeCueLabelStats(cues), [cues]);
+  const isSpeakerClassifyRunning = Boolean(
+    currentProject &&
+      speakerClassifyProgress?.project_id === currentProject.id &&
+      (speakerClassifyProgress.status === 'started' || speakerClassifyProgress.status === 'running')
+  );
   const isTranslating = activeJob?.status === 'running';
   const isTranslateGemma = /translategemma|translate-gemma/i.test(config.model || '');
   const activePresetId = (config.translation_preset && config.translation_preset !== 'auto'
@@ -902,6 +911,46 @@ export const AIProviderPanel: React.FC = () => {
 
       {/* Action Buttons */}
       <div className="flex flex-col gap-2 mt-auto pt-2">
+        {/* Compact 1-line Speaker Pre-Pass Status Strip */}
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-control bg-studio-canvas border border-studio-border text-[11px] min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Users className="w-3.5 h-3.5 text-accent-primary shrink-0" />
+            <span className="font-medium text-studio-primary truncate">
+              {t('aiPrePassStripLabel')}
+            </span>
+            <span
+              dir="ltr"
+              className={`font-mono tabular-nums ltr-isolated truncate text-[10px] ${
+                isSpeakerClassifyRunning
+                  ? 'text-accent-primary'
+                  : speakerStats.labeled > 0
+                    ? 'text-status-success'
+                    : 'text-studio-muted'
+              }`}
+            >
+              {isSpeakerClassifyRunning && speakerClassifyProgress
+                ? t('aiPrePassRunningStatus', {
+                    done: speakerClassifyProgress.completed_chunks,
+                    total: speakerClassifyProgress.total_chunks,
+                  })
+                : speakerStats.labeled > 0
+                  ? t('aiPrePassLabeledStatus', {
+                      labeled: speakerStats.labeled,
+                      total: speakerStats.total,
+                    })
+                  : t('aiPrePassOptional')}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={!currentProject || cues.length === 0}
+            onClick={openSpeakerReviewModal}
+            className="px-2 py-0.5 rounded-badge bg-studio-elevated hover:bg-studio-hover border border-studio-border text-accent-primary font-semibold text-[11px] shrink-0 transition-colors disabled:opacity-40"
+          >
+            {t('aiPrePassReviewBtn')}
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={() => handleStart(false)}

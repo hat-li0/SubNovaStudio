@@ -2,7 +2,7 @@
  * Typed API and WebSocket client for SubNova Studio.
  */
 
-import { Project, SubtitleCue, MediaTrack, TranslationConfig, TranslationJob, QAWarning, SystemHealth, DesktopPerformancePrefs, TranslationPresetId, TranslationPresetSpec, WorkArchiveItem, WorkSummary, WorkCharacter, WorkTerm, MediaWorkType, ProviderModelInfo, HardwareProfile, ConnectionTestResult, SupportBundleReport, SeriesBible, CharacterCard, QcIssue, QcAutoFixSummary, SeasonQueueStatus, ImportFromWorkRequest, ImportFromWorkSummary, WaveformPeaksResponse, LiveAssPreviewResponse, CueTimingPatchRequest, WhisperStatusResponse, WhisperDownloadRequest, WhisperDownloadResponse, WhisperTranscribeRequest, WhisperTranscribeResponse, SceneDetectRequest, SceneDetectResponse, SnapToScenesRequest, SnapToScenesResponse, SubnovaPackImportSummary, AudioAutoSyncRequest, AudioAutoSyncResponse, GpuEncoderCapabilities, SubtitleFetchSearchRequest, SubtitleFetchSearchResponse, SubtitleFetchDownloadRequest, SubtitleFetchDownloadResponse, VisualFrameAttachment, DiarizationRequest, DiarizationResponse } from '../core/types';
+import { Project, SubtitleCue, MediaTrack, TranslationConfig, TranslationJob, QAWarning, SystemHealth, DesktopPerformancePrefs, TranslationPresetId, TranslationPresetSpec, WorkArchiveItem, WorkSummary, WorkCharacter, WorkTerm, MediaWorkType, ProviderModelInfo, HardwareProfile, ConnectionTestResult, SupportBundleReport, SeriesBible, CharacterCard, QcIssue, QcAutoFixSummary, SeasonQueueStatus, ImportFromWorkRequest, ImportFromWorkSummary, WaveformPeaksResponse, LiveAssPreviewResponse, CueTimingPatchRequest, WhisperStatusResponse, WhisperDownloadRequest, WhisperDownloadResponse, WhisperTranscribeRequest, WhisperTranscribeResponse, SceneDetectRequest, SceneDetectResponse, SnapToScenesRequest, SnapToScenesResponse, SubnovaPackImportSummary, AudioAutoSyncRequest, AudioAutoSyncResponse, GpuEncoderCapabilities, SubtitleFetchSearchRequest, SubtitleFetchSearchResponse, SubtitleFetchDownloadRequest, SubtitleFetchDownloadResponse, VisualFrameAttachment, DiarizationRequest, DiarizationResponse, SpeakerClassifyStartRequest, SpeakerClassifyStartResponse, SpeakerClassifyCancelRequest, BulkCueLabelsPatchRequest, ClearCueLabelsRequest, CueLabelUpdateResult } from '../core/types';
 
 import { formatUserError } from '../core/errorFormatter';
 import { translate } from '../store/i18nStore';
@@ -1363,6 +1363,49 @@ export const api = {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ speaker_map: speakerMap }),
+      }
+    ),
+
+  // Feature P1: Speaker, Addressee & Gender Classification Pre-Pass + Review
+  startSpeakerClassify: (projectId: string, payload: SpeakerClassifyStartRequest = {}) =>
+    fetchJson<SpeakerClassifyStartResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/classify-speakers/start`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  cancelSpeakerClassify: (projectId: string, taskId?: string) => {
+    const body: SpeakerClassifyCancelRequest = taskId ? { task_id: taskId } : {};
+    return fetchJson<{ project_id: string; cancelled: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/classify-speakers/cancel`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    );
+  },
+
+  patchCueLabels: (projectId: string, payload: BulkCueLabelsPatchRequest) =>
+    fetchJson<CueLabelUpdateResult>(
+      `/api/projects/${encodeURIComponent(projectId)}/cue-labels`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  clearCueLabels: (projectId: string, payload: ClearCueLabelsRequest = {}) =>
+    fetchJson<CueLabelUpdateResult>(
+      `/api/projects/${encodeURIComponent(projectId)}/cue-labels`,
+      {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       }
     ),
 };

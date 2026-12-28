@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { SubtitleCue, QAWarning, WorkCharacter, CueReviewStatus } from '../../core/types';
 import { getArabicFontCssFamily } from '../../core/arabicFonts';
+import { formatCompactCueActorBadge } from '../../core/speakerLabels';
 import { useI18nStore } from '../../store/i18nStore';
 import { useProjectStore } from '../../store/projectStore';
 import { api } from '../../services/api';
@@ -87,7 +88,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
   onOpenAlternatives,
 }) => {
   const t = useI18nStore((s) => s.t);
-  useI18nStore((s) => s.locale);
+  const locale = useI18nStore((s) => s.locale);
   const speakerMap = useProjectStore((s) => s.currentProject?.speaker_map);
   const mediaPath = useProjectStore((s) => s.currentProject?.media_path);
   const [isEditing, setIsEditing] = useState(false);
@@ -138,6 +139,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
   const rawSpeaker = cue.speaker?.trim() || '';
   const mappedSpeaker = rawSpeaker && speakerMap?.[rawSpeaker] ? speakerMap[rawSpeaker] : rawSpeaker;
   const speakerInWorkChars = Boolean(rawSpeaker && workCharacters.some((ch) => ch.source_name === rawSpeaker));
+  const compactActorBadge = formatCompactCueActorBadge(cue, locale);
 
   useEffect(() => {
     if (shouldStartEditing && !isTranslating) {
@@ -512,6 +514,14 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
               <span className="truncate">{mappedSpeaker}</span>
             </span>
           )
+        )}
+        {compactActorBadge && (
+          <span
+            title={compactActorBadge.tooltip}
+            className="inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-badge bg-studio-hover/80 border border-studio-border-subtle text-studio-secondary shrink-0 max-w-[130px] min-w-0 truncate"
+          >
+            <span className="truncate">{compactActorBadge.text}</span>
+          </span>
         )}
         {isTopAligned && (
           <span
