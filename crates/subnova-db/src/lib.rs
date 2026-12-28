@@ -15,10 +15,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 pub const SQLITE_IN_CHUNK_SIZE: usize = 400;
-pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+pub const CURRENT_SCHEMA_VERSION: i64 = 4;
 const V1_BASELINE_NAME: &str = "baseline_v1";
 const V2_SERIES_BIBLE_NAME: &str = "series_bible_v2";
 const V3_STUDIO_MULTIMODAL_NAME: &str = "studio_v21_to_v23_v3";
+const V4_SPEAKER_CLASSIFICATION_NAME: &str = "speaker_classification_v4";
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -134,6 +135,8 @@ impl Database {
         if needs_projects_migration || needs_v2_migration {
             let tag = if needs_projects_migration {
                 "projects_migration"
+            } else if get_user_version(&conn)? >= 3 {
+                "speaker_classification_v4_migration"
             } else {
                 "series_bible_v2_migration"
             };
@@ -155,6 +158,7 @@ impl Database {
         apply_v1_baseline(conn)?;
         apply_v2_series_bible(conn)?;
         apply_v3_multimodal(conn)?;
+        apply_v4_speaker_classification(conn)?;
         Ok(())
     }
 }
@@ -575,6 +579,36 @@ fn apply_v3_multimodal(conn: &Connection) -> DbResult<()> {
         rusqlite::params![3i64, V3_STUDIO_MULTIMODAL_NAME, unix_timestamp_secs()],
     )?;
 
+    if get_user_version(conn)? < 3 {
+        conn.pragma_update(None, "user_version", 3i64)?;
+    }
+
+    Ok(())
+}
+
+fn apply_v4_speaker_classification(conn: &Connection) -> DbResult<()> {
+    let cue_cols = table_columns(conn, "cues")?;
+    for (col_name, col_type) in [
+        ("classified_speaker", "TEXT"),
+        ("speaker_gender", "TEXT"),
+        ("addressee", "TEXT"),
+        ("addressee_gender", "TEXT"),
+        ("label_confidence", "REAL"),
+        ("label_source", "TEXT"),
+    ] {
+        if !cue_cols.contains(col_name) {
+            conn.execute(
+                &format!("ALTER TABLE cues ADD COLUMN {col_name} {col_type}"),
+                [],
+            )?;
+        }
+    }
+
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params![4i64, V4_SPEAKER_CLASSIFICATION_NAME, unix_timestamp_secs()],
+    )?;
+
     if get_user_version(conn)? < CURRENT_SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     }
@@ -694,7 +728,7 @@ mod tests {
             assert!(!proj_cols.contains("speaker_map_json"));
         }
 
-        // Opening via Database::open must upgrade v2 -> v3.
+        // Opening via Database::open must upgrade v2 -> v3 -> v4.
         {
             let db = Database::open(&db_path).unwrap();
             let conn = db.conn().unwrap();
@@ -702,6 +736,12 @@ mod tests {
 
             let cue_cols = table_columns(&conn, "cues").unwrap();
             assert!(cue_cols.contains("word_timings_json"));
+            assert!(cue_cols.contains("classified_speaker"));
+            assert!(cue_cols.contains("speaker_gender"));
+            assert!(cue_cols.contains("addressee"));
+            assert!(cue_cols.contains("addressee_gender"));
+            assert!(cue_cols.contains("label_confidence"));
+            assert!(cue_cols.contains("label_source"));
             let proj_cols = table_columns(&conn, "projects").unwrap();
             assert!(proj_cols.contains("speaker_map_json"));
         }

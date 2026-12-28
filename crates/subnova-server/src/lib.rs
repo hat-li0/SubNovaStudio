@@ -58,6 +58,19 @@ pub fn build_router(state: AppState) -> Router {
             axum::routing::put(routes::diarization::update_speaker_map),
         )
         .route(
+            "/projects/:project_id/classify-speakers/start",
+            post(routes::speaker_classify::start_speaker_classification),
+        )
+        .route(
+            "/projects/:project_id/classify-speakers/cancel",
+            post(routes::speaker_classify::cancel_speaker_classification),
+        )
+        .route(
+            "/projects/:project_id/cue-labels",
+            axum::routing::patch(routes::speaker_classify::patch_cue_labels)
+                .delete(routes::speaker_classify::delete_cue_labels),
+        )
+        .route(
             "/projects/:project_id/import",
             post(routes::projects::import_subtitles_multipart)
                 .layer(DefaultBodyLimit::max(25 * 1024 * 1024)),

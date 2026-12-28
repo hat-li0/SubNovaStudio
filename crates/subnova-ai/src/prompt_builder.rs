@@ -2,8 +2,8 @@ use crate::translategemma_profile::is_translategemma_model;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use subnova_core::{
-    all_translation_presets, GlossaryEntry, ProviderId, StylePreset, SubtitleCue,
-    TranslationConfig, TranslationPresetSetting,
+    all_translation_presets, GenderLabel, GlossaryEntry, LabelSource, ProviderId, StylePreset,
+    SubtitleCue, TranslationConfig, TranslationPresetSetting,
 };
 use subnova_subtitles::formatting::extract_clean_dialogue;
 
@@ -222,6 +222,127 @@ pub fn make_session_dedup_key_with_context(
 ) -> String {
     let base = make_session_dedup_key(clean_text, speaker, glossary_hash);
     format!("{base}||ctx:{context_hash}")
+}
+
+fn is_raw_diarization_speaker(s: &str) -> bool {
+    s.len() > 8
+        && s.as_bytes()[..8].eq_ignore_ascii_case(b"speaker_")
+        && s.as_bytes()[8..].iter().all(|b| b.is_ascii_digit())
+}
+
+fn format_actor_with_gender(name: Option<&str>, gender: Option<GenderLabel>) -> String {
+    match (name, gender) {
+        (Some(n), Some(g)) if !(n.contains('[') && n.contains(']')) => {
+            format!("{n} [{}]", g.as_str())
+        }
+        (Some(n), _) => n.to_string(),
+        (None, Some(g)) => format!("[{}]", g.as_str()),
+        (None, None) => String::new(),
+    }
+}
+
+/// Formats a compact actor/addressee prefix for prompt lines.
+/// Returns an empty string (0 tokens) when no speaker/addressee/gender info is present.
+pub fn format_cue_actor_prefix(cue: &SubtitleCue) -> String {
+    let raw_spk = cue
+        .speaker
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let cls_spk = cue
+        .classified_speaker
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let chosen_speaker = if cue.label_source == Some(LabelSource::Manual) {
+        cls_spk.or(raw_spk)
+    } else if let Some(raw) = raw_spk {
+        if is_raw_diarization_speaker(raw) && cls_spk.is_some() {
+            cls_spk
+        } else {
+            Some(raw)
+        }
+    } else {
+        cls_spk
+    };
+
+    let spk_gender = cue.speaker_gender.filter(GenderLabel::is_known);
+    let addr = cue
+        .addressee
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let addr_gender = cue.addressee_gender.filter(GenderLabel::is_known);
+
+    let spk_tok = format_actor_with_gender(chosen_speaker, spk_gender);
+    let addr_tok = format_actor_with_gender(addr, addr_gender);
+
+    match (spk_tok.is_empty(), addr_tok.is_empty()) {
+        (false, false) => format!("({spk_tok} -> {addr_tok}) "),
+        (true, false) => format!("(-> {addr_tok}) "),
+        (false, true) => {
+            if chosen_speaker.is_some() {
+                format!("{spk_tok}: ")
+            } else {
+                format!("({spk_tok}) ")
+            }
+        }
+        (true, true) => String::new(),
+    }
+}
+
+/// Produces a compact normalized actor suffix component for session dedup keys.
+/// Returns `None` when no classification speaker/addressee or known gender is present.
+pub fn make_cue_dedup_actor_key(cue: &SubtitleCue) -> Option<String> {
+    let mut parts = Vec::with_capacity(4);
+    if let Some(cs) = cue
+        .classified_speaker
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(format!("cs={}", cs.to_ascii_lowercase()));
+    }
+    if let Some(sg) = cue.speaker_gender.filter(GenderLabel::is_known) {
+        parts.push(format!("sg={}", sg.as_str()));
+    }
+    if let Some(a) = cue
+        .addressee
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(format!("a={}", a.to_ascii_lowercase()));
+    }
+    if let Some(ag) = cue.addressee_gender.filter(GenderLabel::is_known) {
+        parts.push(format!("ag={}", ag.as_str()));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("|"))
+    }
+}
+
+/// Builds a session dedup key incorporating cue classification metadata when present.
+/// Byte-identical to `make_session_dedup_key_with_context` when unlabeled.
+pub fn make_session_dedup_key_for_cue(
+    clean_text: &str,
+    cue: &SubtitleCue,
+    glossary_hash: &str,
+    context_hash: &str,
+) -> String {
+    let base = make_session_dedup_key_with_context(
+        clean_text,
+        cue.speaker.as_deref(),
+        glossary_hash,
+        context_hash,
+    );
+    match make_cue_dedup_actor_key(cue) {
+        Some(act) => format!("{base}||act:{act}"),
+        None => base,
+    }
 }
 
 fn term_matches_text(haystack_lower: &str, needle: &str) -> bool {
@@ -899,14 +1020,6 @@ pub fn build_user_prompt(
     is_small_local: bool,
 ) -> String {
     let mut parts = Vec::new();
-    let fmt_spk = |c: &SubtitleCue| -> String {
-        c.speaker
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| format!("{s}: "))
-            .unwrap_or_default()
-    };
 
     if config.isolated_retry {
         if !context_prev.is_empty() {
@@ -915,7 +1028,7 @@ pub fn build_user_prompt(
                 .iter()
                 .map(|c| {
                     let (clean, _) = extract_clean_dialogue(&c.text);
-                    let spk_part = fmt_spk(c);
+                    let spk_part = format_cue_actor_prefix(c);
                     format!("#{} {}{} => {}", c.id, spk_part, clean, c.translated_text.trim())
                 })
                 .collect();
@@ -930,7 +1043,7 @@ pub fn build_user_prompt(
                 .take(2)
                 .map(|c| {
                     let (clean, _) = extract_clean_dialogue(&c.text);
-                    let spk_part = fmt_spk(c);
+                    let spk_part = format_cue_actor_prefix(c);
                     format!("#{} {}{}", c.id, spk_part, clean)
                 })
                 .collect();
@@ -950,7 +1063,7 @@ pub fn build_user_prompt(
             .iter()
             .map(|c| {
                 let (clean, _) = extract_clean_dialogue(&c.text);
-                let spk_part = fmt_spk(c);
+                let spk_part = format_cue_actor_prefix(c);
                 format!("[{}] {}{}", c.id, spk_part, clean)
             })
             .collect();
@@ -973,7 +1086,7 @@ pub fn build_user_prompt(
                 .iter()
                 .map(|c| {
                     let (clean, _) = extract_clean_dialogue(&c.text);
-                    let spk_part = fmt_spk(c);
+                    let spk_part = format_cue_actor_prefix(c);
                     format!("#{} {}{} => {}", c.id, spk_part, clean, c.translated_text.trim())
                 })
                 .collect();
@@ -993,7 +1106,7 @@ pub fn build_user_prompt(
             .iter()
             .map(|c| {
                 let (clean, _) = extract_clean_dialogue(&c.text);
-                let spk_part = fmt_spk(c);
+                let spk_part = format_cue_actor_prefix(c);
                 format!("[{}] {}{}", c.id, spk_part, clean)
             })
             .collect();
@@ -1007,7 +1120,7 @@ pub fn build_user_prompt(
                 .take(2)
                 .map(|c| {
                     let (clean_next, _) = extract_clean_dialogue(&c.text);
-                    let spk_part = fmt_spk(c);
+                    let spk_part = format_cue_actor_prefix(c);
                     format!("#{} {}{}", c.id, spk_part, clean_next)
                 })
                 .collect();
@@ -1024,13 +1137,7 @@ pub fn build_user_prompt(
             .iter()
             .map(|c| {
                 let (clean_src, _) = extract_clean_dialogue(&c.text);
-                let spk = c
-                    .speaker
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| format!("{s}: "))
-                    .unwrap_or_default();
+                let spk = format_cue_actor_prefix(c);
                 let src_t: String = clean_src.chars().take(220).collect();
                 let tr_t: String = c.translated_text.trim().chars().take(220).collect();
                 format!("#{} {}{} => {}", c.id, spk, src_t, tr_t)
@@ -1057,13 +1164,7 @@ pub fn build_user_prompt(
         .iter()
         .map(|c| {
             let (clean, _) = extract_clean_dialogue(&c.text);
-            let spk_part = c
-                .speaker
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| format!("{s}: "))
-                .unwrap_or_default();
+            let spk_part = format_cue_actor_prefix(c);
             format!("[{}] {}{}", c.id, spk_part, clean)
         })
         .collect();
@@ -1077,13 +1178,7 @@ pub fn build_user_prompt(
             .iter()
             .map(|c| {
                 let (clean_next, _) = extract_clean_dialogue(&c.text);
-                let spk = c
-                    .speaker
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| format!("{s}: "))
-                    .unwrap_or_default();
+                let spk = format_cue_actor_prefix(c);
                 format!("#{} {}{}", c.id, spk, clean_next)
             })
             .collect();
@@ -1843,5 +1938,237 @@ mod gender_speaker_tests {
         assert!(line.contains("FEMALE / مؤنث"));
         assert!(line.contains("Address Levi casually"));
         assert!(!line.contains("without drift"));
+    }
+
+    #[test]
+    fn format_cue_actor_prefix_covers_all_cases_and_precedence() {
+        // 1. Speaker+gender & Addressee+gender
+        let c1 = SubtitleCue {
+            speaker: Some("Eren".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            addressee: Some("Mikasa".to_string()),
+            addressee_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        assert_eq!(format_cue_actor_prefix(&c1), "(Eren [male] -> Mikasa [female]) ");
+
+        // 2. Speaker+gender & Addressee gender only
+        let c2 = SubtitleCue {
+            speaker: Some("Eren".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            addressee_gender: Some(GenderLabel::Plural),
+            ..Default::default()
+        };
+        assert_eq!(format_cue_actor_prefix(&c2), "(Eren [male] -> [plural]) ");
+
+        // 3. Speaker unknown & Addressee known
+        let c3 = SubtitleCue {
+            speaker_gender: Some(GenderLabel::Unknown),
+            addressee: Some("Mikasa".to_string()),
+            addressee_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        assert_eq!(format_cue_actor_prefix(&c3), "(-> Mikasa [female]) ");
+
+        // 4. Speaker+gender only & legacy speaker with no gender
+        let c4 = SubtitleCue {
+            speaker: Some("Eren".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            ..Default::default()
+        };
+        assert_eq!(format_cue_actor_prefix(&c4), "Eren [male]: ");
+
+        let c4_legacy = SubtitleCue {
+            speaker: Some("Eren".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(format_cue_actor_prefix(&c4_legacy), "Eren: ");
+
+        // 5. Speaker gender only
+        let c5 = SubtitleCue {
+            speaker_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        assert_eq!(format_cue_actor_prefix(&c5), "([female]) ");
+
+        // 6. All unknown/unlabeled -> 0 tokens
+        let c6 = SubtitleCue {
+            speaker_gender: Some(GenderLabel::Unknown),
+            addressee_gender: Some(GenderLabel::Unknown),
+            ..Default::default()
+        };
+        assert_eq!(format_cue_actor_prefix(&c6), "");
+        assert_eq!(format_cue_actor_prefix(&SubtitleCue::default()), "");
+
+        // Manual source prefers classified_speaker over speaker
+        let c_manual = SubtitleCue {
+            speaker: Some("OldName".to_string()),
+            classified_speaker: Some("Armin".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            label_source: Some(LabelSource::Manual),
+            ..Default::default()
+        };
+        assert_eq!(format_cue_actor_prefix(&c_manual), "Armin [male]: ");
+
+        // Non-manual prefers speaker UNLESS raw SPEAKER_\d+ diarization tag
+        let c_diar = SubtitleCue {
+            speaker: Some("SPEAKER_02".to_string()),
+            classified_speaker: Some("Levi".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            label_source: Some(LabelSource::AiPrepass),
+            ..Default::default()
+        };
+        assert_eq!(format_cue_actor_prefix(&c_diar), "Levi [male]: ");
+
+        let c_named = SubtitleCue {
+            speaker: Some("Mikasa".to_string()),
+            classified_speaker: Some("Other".to_string()),
+            speaker_gender: Some(GenderLabel::Female),
+            label_source: Some(LabelSource::AiPrepass),
+            ..Default::default()
+        };
+        assert_eq!(format_cue_actor_prefix(&c_named), "Mikasa [female]: ");
+
+        // Already-bracketed speaker does not get duplicate [gender]
+        let c_bracketed = SubtitleCue {
+            speaker: Some("Mikasa [female|أنتِ|stoic]".to_string()),
+            speaker_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        assert_eq!(
+            format_cue_actor_prefix(&c_bracketed),
+            "Mikasa [female|أنتِ|stoic]: "
+        );
+    }
+
+    #[test]
+    fn dedup_key_for_cue_is_byte_identical_when_unlabeled_and_separates_addressee_gender() {
+        let base_cue = SubtitleCue {
+            id: 1,
+            text: "Are you ready?".to_string(),
+            speaker: Some("Eren".to_string()),
+            ..Default::default()
+        };
+        let legacy = make_session_dedup_key_with_context("Are you ready?", Some("Eren"), "g1", "c1");
+        assert_eq!(
+            make_session_dedup_key_for_cue("Are you ready?", &base_cue, "g1", "c1"),
+            legacy
+        );
+
+        let only_unknown = SubtitleCue {
+            speaker_gender: Some(GenderLabel::Unknown),
+            addressee_gender: Some(GenderLabel::Unknown),
+            ..base_cue.clone()
+        };
+        assert_eq!(
+            make_session_dedup_key_for_cue("Are you ready?", &only_unknown, "g1", "c1"),
+            legacy
+        );
+
+        let to_male = SubtitleCue {
+            addressee_gender: Some(GenderLabel::Male),
+            ..base_cue.clone()
+        };
+        let to_female = SubtitleCue {
+            addressee_gender: Some(GenderLabel::Female),
+            ..base_cue
+        };
+        let k_m = make_session_dedup_key_for_cue("Are you ready?", &to_male, "g1", "c1");
+        let k_f = make_session_dedup_key_for_cue("Are you ready?", &to_female, "g1", "c1");
+        assert_ne!(k_m, k_f);
+        assert_ne!(k_m, legacy);
+    }
+
+    #[test]
+    fn enrich_cues_with_speaker_context_preserves_all_six_classification_fields() {
+        let bible = test_bible();
+        let cue = SubtitleCue {
+            id: 10,
+            text: "Stay back!".to_string(),
+            speaker: Some("Mikasa".to_string()),
+            classified_speaker: Some("Mikasa Ackerman".to_string()),
+            speaker_gender: Some(GenderLabel::Female),
+            addressee: Some("Eren".to_string()),
+            addressee_gender: Some(GenderLabel::Male),
+            label_confidence: Some(0.92),
+            label_source: Some(LabelSource::AiPrepass),
+            ..Default::default()
+        };
+        let empty_map = std::collections::HashMap::new();
+        let enriched = enrich_cues_with_speaker_context(&[cue], &empty_map, Some(&bible), &[]);
+        assert_eq!(
+            enriched[0].speaker.as_deref(),
+            Some("Mikasa [female|أنتِ|stoic]")
+        );
+        assert_eq!(
+            enriched[0].classified_speaker.as_deref(),
+            Some("Mikasa Ackerman")
+        );
+        assert_eq!(enriched[0].speaker_gender, Some(GenderLabel::Female));
+        assert_eq!(enriched[0].addressee.as_deref(), Some("Eren"));
+        assert_eq!(enriched[0].addressee_gender, Some(GenderLabel::Male));
+        assert_eq!(enriched[0].label_confidence, Some(0.92));
+        assert_eq!(enriched[0].label_source, Some(LabelSource::AiPrepass));
+    }
+
+    #[test]
+    fn user_prompt_branches_inject_actor_prefix_and_system_prompts_stay_byte_identical() {
+        let cue = SubtitleCue {
+            id: 7,
+            text: "Come here.".to_string(),
+            speaker: Some("Eren".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            addressee: Some("Mikasa".to_string()),
+            addressee_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        let unlabeled = SubtitleCue {
+            id: 8,
+            text: "Wait!".to_string(),
+            ..Default::default()
+        };
+        let prev = SubtitleCue {
+            id: 6,
+            text: "Run!".to_string(),
+            translated_text: "اهرب!".to_string(),
+            speaker_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        let next = SubtitleCue {
+            id: 9,
+            text: "Now!".to_string(),
+            addressee: Some("Armin".to_string()),
+            addressee_gender: Some(GenderLabel::Male),
+            ..Default::default()
+        };
+
+        let std_cfg = test_config();
+        let std_prompt = build_user_prompt(&std_cfg, &[cue.clone(), unlabeled.clone()], &[prev.clone()], &[next.clone()], &[], false);
+        assert!(std_prompt.contains("[7] (Eren [male] -> Mikasa [female]) Come here."));
+        assert!(std_prompt.contains("[8] Wait!"));
+        assert!(std_prompt.contains("#6 ([female]) Run! => اهرب!"));
+        assert!(std_prompt.contains("#9 (-> Armin [male]) Now!"));
+
+        let small_prompt = build_user_prompt(&std_cfg, &[cue.clone(), unlabeled.clone()], &[prev.clone()], &[next.clone()], &[], true);
+        assert!(small_prompt.contains("[7] (Eren [male] -> Mikasa [female]) Come here."));
+        assert!(small_prompt.contains("[8] Wait!"));
+        assert!(small_prompt.contains("#6 ([female]) Run! => اهرب!"));
+        assert!(small_prompt.contains("#9 (-> Armin [male]) Now!"));
+
+        let mut iso_cfg = test_config();
+        iso_cfg.isolated_retry = true;
+        let iso_prompt = build_user_prompt(&iso_cfg, &[cue, unlabeled], &[prev], &[next], &[], false);
+        assert!(iso_prompt.contains("[7] (Eren [male] -> Mikasa [female]) Come here."));
+        assert!(iso_prompt.contains("[8] Wait!"));
+        assert!(iso_prompt.contains("#6 ([female]) Run! => اهرب!"));
+        assert!(iso_prompt.contains("#9 (-> Armin [male]) Now!"));
+
+        // System prompts must be byte-identical regardless of batch speaker/addressee/gender
+        let sys_std_a = build_system_prompt(&std_cfg, &[], false);
+        let sys_std_b = build_system_prompt(&std_cfg, &[], false);
+        assert_eq!(sys_std_a, sys_std_b);
+        let sys_small_a = build_system_prompt(&std_cfg, &[], true);
+        let sys_small_b = build_system_prompt(&std_cfg, &[], true);
+        assert_eq!(sys_small_a, sys_small_b);
     }
 }

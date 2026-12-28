@@ -19,6 +19,7 @@ fn make_cue(id: i64, text: &str, translated_text: &str) -> SubtitleCue {
         raw_tags: String::new(),
         review_status: CueReviewStatus::Draft,
         word_timings: None,
+        ..SubtitleCue::default()
     }
 }
 

@@ -403,6 +403,19 @@ impl BatchRunnerManager {
             .flatten()
     }
 
+    async fn load_speaker_map_for_job(&self, job: &BatchJob) -> HashMap<String, String> {
+        let Some(pid) = job.glossary_project_id.clone() else {
+            return HashMap::new();
+        };
+        self.db
+            .run_blocking(move |db| db.get_project(&pid))
+            .await
+            .ok()
+            .flatten()
+            .map(|p| p.speaker_map)
+            .unwrap_or_default()
+    }
+
     pub async fn start_batch(
         &self,
         batch_id: &str,
@@ -871,6 +884,7 @@ impl BatchRunnerManager {
             }
         }
         let loaded_bible = self.load_series_bible_for_job(job).await;
+        let speaker_map = self.load_speaker_map_for_job(job).await;
         if let Some(ref bible) = loaded_bible {
             let sb_block = crate::continuity::build_compact_series_bible_context(
                 bible,
@@ -998,6 +1012,7 @@ impl BatchRunnerManager {
                         &prev_ctx,
                         &next_ctx,
                         loaded_bible.as_ref(),
+                        &speaker_map,
                     )
                     .await
                 {
@@ -1014,6 +1029,7 @@ impl BatchRunnerManager {
                                     &prev_ctx,
                                     &next_ctx,
                                     loaded_bible.as_ref(),
+                                    &speaker_map,
                                 )
                                 .await
                             {
@@ -1170,6 +1186,7 @@ impl BatchRunnerManager {
                     &prev_ctx,
                     &next_ctx,
                     loaded_bible.as_ref(),
+                    &speaker_map,
                 )
                 .await
             {
@@ -1385,6 +1402,7 @@ impl BatchRunnerManager {
         prev_ctx: &'a [SubtitleCue],
         next_ctx: &'a [SubtitleCue],
         series_bible: Option<&'a SeriesBible>,
+        speaker_map: &'a HashMap<String, String>,
     ) -> BoxedBatchTranslateFuture<'a> {
         Box::pin(async move {
             match self
@@ -1396,6 +1414,7 @@ impl BatchRunnerManager {
                     prev_ctx,
                     next_ctx,
                     series_bible,
+                    speaker_map,
                 )
                 .await
             {
@@ -1411,6 +1430,7 @@ impl BatchRunnerManager {
                             prev_ctx,
                             next_ctx,
                             series_bible,
+                            speaker_map,
                         )
                         .await?;
                     let right = self
@@ -1422,6 +1442,7 @@ impl BatchRunnerManager {
                             prev_ctx,
                             next_ctx,
                             series_bible,
+                            speaker_map,
                         )
                         .await?;
                     let mut merged = left;
@@ -1443,6 +1464,7 @@ impl BatchRunnerManager {
         prev_ctx: &[SubtitleCue],
         next_ctx: &[SubtitleCue],
         series_bible: Option<&SeriesBible>,
+        speaker_map: &HashMap<String, String>,
     ) -> AiResult<HashMap<i64, String>> {
         let mut out = HashMap::new();
         for item in items {
@@ -1456,6 +1478,7 @@ impl BatchRunnerManager {
                     prev_ctx,
                     next_ctx,
                     series_bible,
+                    speaker_map,
                 )
                 .await?;
             out.extend(m);
@@ -1473,6 +1496,7 @@ impl BatchRunnerManager {
         prev_ctx: &[SubtitleCue],
         next_ctx: &[SubtitleCue],
         series_bible: Option<&SeriesBible>,
+        speaker_map: &HashMap<String, String>,
     ) -> AiResult<HashMap<i64, String>> {
         let glossary_terms: Vec<String> = glossary.iter().map(|g| g.term.clone()).collect();
         let raw_cues_for_prompt: Vec<SubtitleCue> = items
@@ -1489,22 +1513,21 @@ impl BatchRunnerManager {
         let use_g4 = !use_tg && should_use_gemma4_profile(&cfg.model, &cfg.gemma4_fast_profile);
         let is_small_local = is_local_provider(&cfg.provider);
         let active_glossary: &[GlossaryEntry] = if cfg.glossary_injection { glossary } else { &[] };
-        let empty_speaker_map: HashMap<String, String> = HashMap::new();
         let cues_for_prompt = enrich_cues_with_speaker_context(
             &raw_cues_for_prompt,
-            &empty_speaker_map,
+            speaker_map,
             series_bible,
             active_glossary,
         );
         let prev_ctx_enriched = enrich_cues_with_speaker_context(
             prev_ctx,
-            &empty_speaker_map,
+            speaker_map,
             series_bible,
             active_glossary,
         );
         let next_ctx_enriched = enrich_cues_with_speaker_context(
             next_ctx,
-            &empty_speaker_map,
+            speaker_map,
             series_bible,
             active_glossary,
         );

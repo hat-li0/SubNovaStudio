@@ -310,6 +310,7 @@ mod tests {
                 translated_text: Some("مرحبا".to_string()),
                 speaker: None,
                 review_status: None,
+                ..Default::default()
             }],
         );
         assert_eq!(seq, 1);

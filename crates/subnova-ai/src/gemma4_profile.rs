@@ -348,13 +348,7 @@ pub fn build_gemma4_user_prompt(
                 let (clean_src, _) = extract_clean_dialogue(&c.text);
                 let src_trunc: String = clean_src.chars().take(120).collect();
                 let tr_trunc: String = c.translated_text.trim().chars().take(120).collect();
-                let spk = c
-                    .speaker
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty())
-                    .map(|v| format!("{v}: "))
-                    .unwrap_or_default();
+                let spk = crate::prompt_builder::format_cue_actor_prefix(c);
                 format!("- {spk}{src_trunc} => {tr_trunc}")
             })
             .collect();
@@ -367,13 +361,7 @@ pub fn build_gemma4_user_prompt(
         .map(|(idx, c)| {
             let (clean, _) = extract_clean_dialogue(&c.text);
             let single_line = clean.replace("\r\n", " \\N ").replace(['\n', '\r'], " \\N ");
-            let spk = c
-                .speaker
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(|v| format!("{v}: "))
-                .unwrap_or_default();
+            let spk = crate::prompt_builder::format_cue_actor_prefix(c);
             format!("[{}] {}{}", idx + 1, spk, single_line)
         })
         .collect();
@@ -414,13 +402,7 @@ pub fn build_gemma4_user_prompt_with_next(
                 let (clean_src, _) = extract_clean_dialogue(&c.text);
                 let src_trunc: String = clean_src.chars().take(120).collect();
                 let tr_trunc: String = c.translated_text.trim().chars().take(120).collect();
-                let spk = c
-                    .speaker
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty())
-                    .map(|v| format!("{v}: "))
-                    .unwrap_or_default();
+                let spk = crate::prompt_builder::format_cue_actor_prefix(c);
                 format!("- {spk}{src_trunc} => {tr_trunc}")
             })
             .collect();
@@ -432,13 +414,7 @@ pub fn build_gemma4_user_prompt_with_next(
         .map(|c| {
             let (clean, _) = extract_clean_dialogue(&c.text);
             let single_line = clean.replace("\r\n", " \\N ").replace(['\n', '\r'], " \\N ");
-            let spk = c
-                .speaker
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(|v| format!("{v}: "))
-                .unwrap_or_default();
+            let spk = crate::prompt_builder::format_cue_actor_prefix(c);
             format!("[{}] {}{}", c.id, spk, single_line)
         })
         .collect();
@@ -451,13 +427,7 @@ pub fn build_gemma4_user_prompt_with_next(
             .map(|c| {
                 let (clean_src, _) = extract_clean_dialogue(&c.text);
                 let src_trunc: String = clean_src.chars().take(120).collect();
-                let spk = c
-                    .speaker
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty())
-                    .map(|v| format!("{v}: "))
-                    .unwrap_or_default();
+                let spk = crate::prompt_builder::format_cue_actor_prefix(c);
                 format!("- {spk}{src_trunc}")
             })
             .collect();
@@ -738,5 +708,63 @@ mod tests {
         );
         assert!(!dialect_prompt.contains("لا عامية"));
         assert!(!dialect_prompt.contains("العربية الفصحى المعاصرة"));
+    }
+
+    #[test]
+    fn gemma4_user_prompts_inject_actor_prefix_and_system_prompt_is_stable() {
+        use subnova_core::GenderLabel;
+
+        let labeled = SubtitleCue {
+            id: 42,
+            text: "Are you hurt?".to_string(),
+            speaker: Some("Eren".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            addressee: Some("Mikasa".to_string()),
+            addressee_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        let unlabeled = SubtitleCue {
+            id: 43,
+            text: "Stop.".to_string(),
+            ..Default::default()
+        };
+        let prev = SubtitleCue {
+            id: 41,
+            text: "Watch out!".to_string(),
+            translated_text: "انتبه!".to_string(),
+            speaker_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        let next = SubtitleCue {
+            id: 44,
+            text: "Go!".to_string(),
+            addressee_gender: Some(GenderLabel::Plural),
+            ..Default::default()
+        };
+
+        let up1 = build_gemma4_user_prompt("gemma4:e4b", &[labeled.clone(), unlabeled.clone()], &[prev.clone()], &[]);
+        assert!(up1.contains("[1] (Eren [male] -> Mikasa [female]) Are you hurt?"));
+        assert!(up1.contains("[2] Stop."));
+        assert!(up1.contains("- ([female]) Watch out! => انتبه!"));
+
+        let up2 = build_gemma4_user_prompt_with_next(
+            "gemma4:12b",
+            &[labeled, unlabeled],
+            &[prev],
+            &[next],
+            &[],
+        );
+        assert!(up2.contains("[42] (Eren [male] -> Mikasa [female]) Are you hurt?"));
+        assert!(up2.contains("[43] Stop."));
+        assert!(up2.contains("- ([female]) Watch out! => انتبه!"));
+        assert!(up2.contains("- (-> [plural]) Go!"));
+
+        let sys_edge_a = build_gemma4_system_prompt("gemma4:e4b", "English", "Arabic", &[], None);
+        let sys_edge_b = build_gemma4_system_prompt("gemma4:e4b", "English", "Arabic", &[], None);
+        assert_eq!(sys_edge_a, sys_edge_b);
+
+        let sys_12b_a = build_gemma4_system_prompt("gemma4:12b", "English", "Arabic", &[], None);
+        let sys_12b_b = build_gemma4_system_prompt("gemma4:12b", "English", "Arabic", &[], None);
+        assert_eq!(sys_12b_a, sys_12b_b);
     }
 }

@@ -11,7 +11,7 @@ use crate::prompt_builder::{
     build_alternatives_user_prompt, build_condense_system_prompt, build_condense_user_prompt,
     build_system_prompt, build_user_prompt, compute_condense_char_budget, compute_glossary_hash,
     compute_prompt_context_hash, enrich_cues_with_speaker_context, is_local_provider,
-    make_session_dedup_key_with_context, match_batch_glossary, merge_series_bible_into_glossary,
+    make_session_dedup_key_for_cue, match_batch_glossary, merge_series_bible_into_glossary,
     parse_alternatives_response, CondenseCueInput, CueAlternative,
 };
 use crate::session_cache::{InflightClaim, SessionTranslationCache};
@@ -1977,9 +1977,9 @@ impl TranslationQueueManager {
         let claims_held = cfg.use_translation_cache && !env.bypass_cache_reads;
         let mut candidates: Vec<(SubtitleCue, String, FormatMetadata, String)> = Vec::new();
         let dedup_key_for = |clean: &str, cue: &SubtitleCue| {
-            make_session_dedup_key_with_context(
+            make_session_dedup_key_for_cue(
                 clean,
-                cue.speaker.as_deref(),
+                cue,
                 env.glossary_hash,
                 env.context_hash,
             )

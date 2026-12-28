@@ -288,6 +288,7 @@ pub async fn update_cue(
         translated_text: req.translated_text.clone(),
         speaker: req.speaker.clone().flatten(),
         review_status: req.review_status,
+        ..Default::default()
     };
     let patch = CueUpdate {
         start_ms: req.start_ms,

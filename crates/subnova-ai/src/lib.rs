@@ -9,6 +9,7 @@ pub mod json_repairer;
 pub mod local;
 pub mod prompt_builder;
 pub mod session_cache;
+pub mod speaker_classifier;
 pub mod translategemma_profile;
 pub mod translation_queue;
 pub mod verifier;

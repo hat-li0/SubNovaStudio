@@ -53,6 +53,10 @@ export interface WordTiming {
   probability?: number | null;
 }
 
+export type GenderLabel = 'male' | 'female' | 'plural' | 'unknown';
+
+export type LabelSource = 'ass_name' | 'diarization' | 'ai_prepass' | 'manual';
+
 export interface SubtitleCue {
   id: number;
   start_ms: number;
@@ -69,6 +73,12 @@ export interface SubtitleCue {
   raw_tags?: string;
   review_status?: CueReviewStatus;
   word_timings?: WordTiming[] | null;
+  classified_speaker?: string | null;
+  speaker_gender?: GenderLabel | null;
+  addressee?: string | null;
+  addressee_gender?: GenderLabel | null;
+  label_confidence?: number | null;
+  label_source?: LabelSource | null;
 }
 
 export interface MediaTrack {
@@ -363,6 +373,13 @@ export interface CueDeltaPatch {
   translated_text?: string;
   speaker?: string;
   review_status?: CueReviewStatus;
+  clear_classification?: boolean;
+  classified_speaker?: string | null;
+  speaker_gender?: GenderLabel | null;
+  addressee?: string | null;
+  addressee_gender?: GenderLabel | null;
+  label_confidence?: number | null;
+  label_source?: LabelSource | null;
 }
 
 export interface CueDeltaEvent {
@@ -755,4 +772,80 @@ export interface DiarizationResponse {
   clusters: DiarizationClusterSummary[];
   assigned_cues: number;
   cues: SubtitleCue[];
+}
+
+export interface SpeakerClassifyModelOverride {
+  provider?: string;
+  model?: string;
+  endpoint_url?: string;
+  api_key?: string;
+  temperature?: number;
+  local_num_ctx?: number;
+  local_num_batch?: number;
+  gpu_yield_ms?: number;
+}
+
+export interface SpeakerClassifyStartRequest {
+  task_id?: string;
+  chunk_size?: number;
+  confidence_threshold?: number;
+  overwrite_existing?: boolean;
+  overwrite_manual?: boolean;
+  skip_songs?: boolean;
+  skip_signs?: boolean;
+  cue_ids?: number[];
+  model_override?: SpeakerClassifyModelOverride;
+}
+
+export interface SpeakerClassifyStartResponse {
+  project_id: string;
+  task_id: string;
+  status: string;
+  total_cues: number;
+  eligible_cues: number;
+  total_chunks: number;
+  snapshot_id?: string | null;
+}
+
+export interface SpeakerClassifyCancelRequest {
+  task_id?: string;
+}
+
+export interface SpeakerClassifyProgressEvent {
+  project_id: string;
+  task_id: string;
+  status: string;
+  completed_chunks: number;
+  total_chunks: number;
+  classified_cues: number;
+  eligible_cues: number;
+  skipped_locked: number;
+  progress: number;
+  error?: string;
+}
+
+export interface CueLabelPatchItem {
+  cue_id: number;
+  classified_speaker?: string | null;
+  speaker_gender?: GenderLabel | null;
+  addressee?: string | null;
+  addressee_gender?: GenderLabel | null;
+  label_confidence?: number | null;
+  label_source?: LabelSource | null;
+}
+
+export interface BulkCueLabelsPatchRequest {
+  patches: CueLabelPatchItem[];
+  mark_manual?: boolean;
+}
+
+export interface ClearCueLabelsRequest {
+  ai_only?: boolean;
+  cue_ids?: number[];
+}
+
+export interface CueLabelUpdateResult {
+  project_id: string;
+  updated_count: number;
+  skipped_locked_ids: number[];
 }

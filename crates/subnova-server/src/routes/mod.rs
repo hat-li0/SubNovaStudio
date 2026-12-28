@@ -8,5 +8,6 @@ pub mod qa_sync;
 pub mod research_subs;
 pub mod series_bible;
 pub mod sessions;
+pub mod speaker_classify;
 pub mod translate;
 pub mod works;

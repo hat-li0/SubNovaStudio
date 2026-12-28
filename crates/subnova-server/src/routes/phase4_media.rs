@@ -211,6 +211,7 @@ pub async fn patch_cue_timing(
             translated_text: None,
             speaker: None,
             review_status: None,
+            ..Default::default()
         }],
     );
 

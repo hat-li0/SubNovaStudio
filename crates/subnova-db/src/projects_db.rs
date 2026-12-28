@@ -1,10 +1,84 @@
 use crate::{backup_database_if_exists, Database, DbResult, SQLITE_IN_CHUNK_SIZE};
 use rusqlite::{params, types::Value, OptionalExtension};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use subnova_core::{
-    now_unix_secs, CueReviewStatus, GlossaryEntry, Project, ProjectSummary, SubtitleCue,
+    now_unix_secs, CueLabelPatchItem, CueReviewStatus, GenderLabel, GlossaryEntry, LabelSource,
+    Project, ProjectSummary, SubtitleCue,
 };
+
+const CUE_SELECT_COLUMNS: &str = "id, start_ms, end_ms, text, translated_text, speaker, style,
+                   layer, margin_l, margin_r, margin_v, effect, raw_tags, review_status,
+                   word_timings_json,
+                   classified_speaker, speaker_gender, addressee, addressee_gender,
+                   label_confidence, label_source";
+
+fn map_cue_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SubtitleCue> {
+    let word_timings = row
+        .get::<_, Option<String>>(14)?
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let speaker_gender = row
+        .get::<_, Option<String>>(16)?
+        .and_then(|s| GenderLabel::parse_opt(&s));
+    let addressee_gender = row
+        .get::<_, Option<String>>(18)?
+        .and_then(|s| GenderLabel::parse_opt(&s));
+    let label_confidence = row.get::<_, Option<f64>>(19)?.map(|v| v as f32);
+    let label_source = row
+        .get::<_, Option<String>>(20)?
+        .and_then(|s| LabelSource::parse(&s));
+    Ok(SubtitleCue {
+        id: row.get(0)?,
+        start_ms: row.get(1)?,
+        end_ms: row.get(2)?,
+        text: row.get(3)?,
+        translated_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        speaker: row.get(5)?,
+        style: row.get(6)?,
+        layer: row.get::<_, Option<i64>>(7)?.unwrap_or(0),
+        margin_l: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
+        margin_r: row.get::<_, Option<i64>>(9)?.unwrap_or(0),
+        margin_v: row.get::<_, Option<i64>>(10)?.unwrap_or(0),
+        effect: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+        raw_tags: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
+        review_status: CueReviewStatus::parse(
+            &row.get::<_, Option<String>>(13)?.unwrap_or_default(),
+        ),
+        word_timings,
+        classified_speaker: row.get(15)?,
+        speaker_gender,
+        addressee: row.get(17)?,
+        addressee_gender,
+        label_confidence,
+        label_source,
+    })
+}
+
+fn merge_opt_string(existing: Option<String>, patch: &Option<Option<String>>) -> Option<String> {
+    match patch {
+        None => existing,
+        Some(None) => None,
+        Some(Some(v)) => {
+            let t = v.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        }
+    }
+}
+
+fn merge_opt_gender(
+    existing: Option<GenderLabel>,
+    patch: &Option<Option<GenderLabel>>,
+) -> Option<GenderLabel> {
+    match patch {
+        None => existing,
+        Some(None) => None,
+        Some(Some(g)) => Some(*g),
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct CueUpdate {
@@ -124,40 +198,11 @@ impl Database {
             return Ok(None);
         };
 
-        let mut cue_stmt = conn.prepare(
-            "
-            SELECT id, start_ms, end_ms, text, translated_text, speaker, style,
-                   layer, margin_l, margin_r, margin_v, effect, raw_tags, review_status,
-                   word_timings_json
-            FROM cues
-            WHERE project_id = ?1
-            ORDER BY start_ms ASC, id ASC
-            ",
-        )?;
-        let cue_rows = cue_stmt.query_map([project_id], |row| {
-            let word_timings = row
-                .get::<_, Option<String>>(14)?
-                .and_then(|s| serde_json::from_str(&s).ok());
-            Ok(SubtitleCue {
-                id: row.get(0)?,
-                start_ms: row.get(1)?,
-                end_ms: row.get(2)?,
-                text: row.get(3)?,
-                translated_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                speaker: row.get(5)?,
-                style: row.get(6)?,
-                layer: row.get::<_, Option<i64>>(7)?.unwrap_or(0),
-                margin_l: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
-                margin_r: row.get::<_, Option<i64>>(9)?.unwrap_or(0),
-                margin_v: row.get::<_, Option<i64>>(10)?.unwrap_or(0),
-                effect: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
-                raw_tags: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
-                review_status: CueReviewStatus::parse(
-                    &row.get::<_, Option<String>>(13)?.unwrap_or_default(),
-                ),
-                word_timings,
-            })
-        })?;
+        let cue_sql = format!(
+            "SELECT {CUE_SELECT_COLUMNS} FROM cues WHERE project_id = ?1 ORDER BY start_ms ASC, id ASC"
+        );
+        let mut cue_stmt = conn.prepare(&cue_sql)?;
+        let cue_rows = cue_stmt.query_map([project_id], map_cue_row)?;
         for c in cue_rows {
             project.cues.push(c?);
         }
@@ -246,8 +291,10 @@ impl Database {
                 INSERT INTO cues (
                     id, project_id, start_ms, end_ms, text, translated_text,
                     speaker, style, layer, margin_l, margin_r, margin_v, effect, raw_tags,
-                    review_status, word_timings_json
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                    review_status, word_timings_json,
+                    classified_speaker, speaker_gender, addressee, addressee_gender,
+                    label_confidence, label_source
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
                 ",
             )?;
             for cue in &project.cues {
@@ -273,6 +320,12 @@ impl Database {
                     norm.raw_tags,
                     norm.review_status.as_str(),
                     word_timings_json,
+                    norm.classified_speaker,
+                    norm.speaker_gender.map(|g| g.as_str()),
+                    norm.addressee,
+                    norm.addressee_gender.map(|g| g.as_str()),
+                    norm.label_confidence.map(|v| v as f64),
+                    norm.label_source.map(|s| s.as_str()),
                 ])?;
             }
         }
@@ -331,37 +384,9 @@ impl Database {
     ) -> DbResult<Option<SubtitleCue>> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let select_sql = format!("SELECT {CUE_SELECT_COLUMNS} FROM cues WHERE project_id = ?1 AND id = ?2");
         let existing = tx
-            .query_row(
-                "
-                SELECT id, start_ms, end_ms, text, translated_text, speaker, style,
-                       layer, margin_l, margin_r, margin_v, effect, raw_tags, review_status
-                FROM cues
-                WHERE project_id = ?1 AND id = ?2
-                ",
-                params![project_id, cue_id],
-                |row| {
-                    Ok(SubtitleCue {
-                        id: row.get(0)?,
-                        start_ms: row.get(1)?,
-                        end_ms: row.get(2)?,
-                        text: row.get(3)?,
-                        translated_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                        speaker: row.get(5)?,
-                        style: row.get(6)?,
-                        layer: row.get::<_, Option<i64>>(7)?.unwrap_or(0),
-                        margin_l: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
-                        margin_r: row.get::<_, Option<i64>>(9)?.unwrap_or(0),
-                        margin_v: row.get::<_, Option<i64>>(10)?.unwrap_or(0),
-                        effect: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
-                        raw_tags: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
-                        review_status: CueReviewStatus::parse(
-                            &row.get::<_, Option<String>>(13)?.unwrap_or_default(),
-                        ),
-                        word_timings: None,
-                    })
-                },
-            )
+            .query_row(&select_sql, params![project_id, cue_id], map_cue_row)
             .optional()?;
 
         let Some(mut cue) = existing else {
@@ -415,6 +440,252 @@ impl Database {
         Ok(Some(cue))
     }
 
+    pub fn get_cues_by_ids(
+        &self,
+        project_id: &str,
+        cue_ids: &[i64],
+    ) -> DbResult<Vec<SubtitleCue>> {
+        let mut out = Vec::new();
+        if cue_ids.is_empty() {
+            return Ok(out);
+        }
+        let conn = self.conn()?;
+        for chunk in cue_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT {CUE_SELECT_COLUMNS} FROM cues WHERE project_id = ? AND id IN ({placeholders}) ORDER BY start_ms ASC, id ASC"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let mut params_vec = Vec::with_capacity(chunk.len() + 1);
+            params_vec.push(Value::Text(project_id.to_string()));
+            for id in chunk {
+                params_vec.push(Value::Integer(*id));
+            }
+            let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), map_cue_row)?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        out.sort_by_key(|c| (c.start_ms, c.id));
+        Ok(out)
+    }
+
+    pub fn update_cue_labels_immediate(
+        &self,
+        project_id: &str,
+        patches: &[CueLabelPatchItem],
+        mark_manual: bool,
+    ) -> DbResult<(usize, Vec<i64>)> {
+        if patches.is_empty() {
+            return Ok((0, Vec::new()));
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut updated_count = 0usize;
+        let mut skipped_locked_ids = Vec::new();
+        {
+            let mut select_stmt = tx.prepare_cached(
+                "
+                SELECT review_status, classified_speaker, speaker_gender, addressee,
+                       addressee_gender, label_confidence, label_source
+                FROM cues
+                WHERE project_id = ?1 AND id = ?2
+                ",
+            )?;
+            let mut update_stmt = tx.prepare_cached(
+                "
+                UPDATE cues
+                SET classified_speaker = ?1,
+                    speaker_gender = ?2,
+                    addressee = ?3,
+                    addressee_gender = ?4,
+                    label_confidence = ?5,
+                    label_source = ?6
+                WHERE project_id = ?7 AND id = ?8
+                ",
+            )?;
+            for patch in patches {
+                let row = select_stmt
+                    .query_row(params![project_id, patch.cue_id], |r| {
+                        Ok((
+                            CueReviewStatus::parse(
+                                &r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                            ),
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, Option<String>>(2)?
+                                .and_then(|s| GenderLabel::parse_opt(&s)),
+                            r.get::<_, Option<String>>(3)?,
+                            r.get::<_, Option<String>>(4)?
+                                .and_then(|s| GenderLabel::parse_opt(&s)),
+                            r.get::<_, Option<f64>>(5)?,
+                            r.get::<_, Option<String>>(6)?
+                                .and_then(|s| LabelSource::parse(&s)),
+                        ))
+                    })
+                    .optional()?;
+                let Some((
+                    review_status,
+                    cur_speaker,
+                    cur_speaker_gender,
+                    cur_addressee,
+                    cur_addressee_gender,
+                    cur_confidence,
+                    cur_source,
+                )) = row
+                else {
+                    continue;
+                };
+                if review_status.is_locked() {
+                    skipped_locked_ids.push(patch.cue_id);
+                    continue;
+                }
+
+                let next_speaker = merge_opt_string(cur_speaker, &patch.classified_speaker);
+                let next_speaker_gender =
+                    merge_opt_gender(cur_speaker_gender, &patch.speaker_gender);
+                let next_addressee = merge_opt_string(cur_addressee, &patch.addressee);
+                let next_addressee_gender =
+                    merge_opt_gender(cur_addressee_gender, &patch.addressee_gender);
+                let next_confidence = match &patch.label_confidence {
+                    None => cur_confidence,
+                    Some(None) => None,
+                    Some(Some(v)) => {
+                        if v.is_finite() {
+                            Some((*v as f64).clamp(0.0, 1.0))
+                        } else {
+                            None
+                        }
+                    }
+                };
+                let all_semantic_none = next_speaker.is_none()
+                    && next_speaker_gender.is_none()
+                    && next_addressee.is_none()
+                    && next_addressee_gender.is_none()
+                    && next_confidence.is_none();
+                let explicit_clear_source = matches!(patch.label_source, Some(None));
+                let next_source = if mark_manual && !(all_semantic_none && explicit_clear_source) {
+                    Some(LabelSource::Manual)
+                } else {
+                    match &patch.label_source {
+                        None => cur_source,
+                        Some(None) => None,
+                        Some(Some(s)) => Some(*s),
+                    }
+                };
+
+                update_stmt.execute(params![
+                    next_speaker,
+                    next_speaker_gender.map(|g| g.as_str()),
+                    next_addressee,
+                    next_addressee_gender.map(|g| g.as_str()),
+                    next_confidence,
+                    next_source.map(|s| s.as_str()),
+                    project_id,
+                    patch.cue_id,
+                ])?;
+                updated_count += 1;
+            }
+        }
+        if updated_count > 0 {
+            tx.execute(
+                "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+                params![now_unix_secs(), project_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok((updated_count, skipped_locked_ids))
+    }
+
+    pub fn clear_cue_labels_immediate(
+        &self,
+        project_id: &str,
+        ai_only: bool,
+        cue_ids: Option<&[i64]>,
+    ) -> DbResult<(Vec<i64>, Vec<i64>)> {
+        let filter_set: Option<HashSet<i64>> = cue_ids.map(|ids| ids.iter().copied().collect());
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut cleared_ids = Vec::new();
+        let mut skipped_locked_ids = Vec::new();
+        {
+            let mut select_stmt = tx.prepare(
+                "
+                SELECT id, review_status, classified_speaker, speaker_gender, addressee,
+                       addressee_gender, label_confidence, label_source
+                FROM cues
+                WHERE project_id = ?1
+                ORDER BY start_ms ASC, id ASC
+                ",
+            )?;
+            let rows = select_stmt.query_map([project_id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    CueReviewStatus::parse(&r.get::<_, Option<String>>(1)?.unwrap_or_default()),
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<f64>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                ))
+            })?;
+            let mut to_clear = Vec::new();
+            for item in rows {
+                let (id, review_status, cs, sg, ad, ag, lc, ls) = item?;
+                if let Some(ref set) = filter_set {
+                    if !set.contains(&id) {
+                        continue;
+                    }
+                }
+                if review_status.is_locked() {
+                    skipped_locked_ids.push(id);
+                    continue;
+                }
+                if cs.is_none()
+                    && sg.is_none()
+                    && ad.is_none()
+                    && ag.is_none()
+                    && lc.is_none()
+                    && ls.is_none()
+                {
+                    continue;
+                }
+                if ai_only && ls.as_deref() != Some("ai_prepass") {
+                    continue;
+                }
+                to_clear.push(id);
+            }
+            drop(select_stmt);
+
+            let mut clear_stmt = tx.prepare_cached(
+                "
+                UPDATE cues
+                SET classified_speaker = NULL,
+                    speaker_gender = NULL,
+                    addressee = NULL,
+                    addressee_gender = NULL,
+                    label_confidence = NULL,
+                    label_source = NULL
+                WHERE project_id = ?1 AND id = ?2
+                ",
+            )?;
+            for id in to_clear {
+                clear_stmt.execute(params![project_id, id])?;
+                cleared_ids.push(id);
+            }
+        }
+        if !cleared_ids.is_empty() {
+            tx.execute(
+                "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+                params![now_unix_secs(), project_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok((cleared_ids, skipped_locked_ids))
+    }
+
     pub fn update_project_speaker_map(
         &self,
         project_id: &str,
@@ -444,37 +715,9 @@ impl Database {
         const MIN_CUE_DURATION_MS: i64 = 50;
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let select_sql = format!("SELECT {CUE_SELECT_COLUMNS} FROM cues WHERE project_id = ?1 AND id = ?2");
         let existing = tx
-            .query_row(
-                "
-                SELECT id, start_ms, end_ms, text, translated_text, speaker, style,
-                       layer, margin_l, margin_r, margin_v, effect, raw_tags, review_status
-                FROM cues
-                WHERE project_id = ?1 AND id = ?2
-                ",
-                params![project_id, cue_id],
-                |row| {
-                    Ok(SubtitleCue {
-                        id: row.get(0)?,
-                        start_ms: row.get(1)?,
-                        end_ms: row.get(2)?,
-                        text: row.get(3)?,
-                        translated_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                        speaker: row.get(5)?,
-                        style: row.get(6)?,
-                        layer: row.get::<_, Option<i64>>(7)?.unwrap_or(0),
-                        margin_l: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
-                        margin_r: row.get::<_, Option<i64>>(9)?.unwrap_or(0),
-                        margin_v: row.get::<_, Option<i64>>(10)?.unwrap_or(0),
-                        effect: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
-                        raw_tags: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
-                        review_status: CueReviewStatus::parse(
-                            &row.get::<_, Option<String>>(13)?.unwrap_or_default(),
-                        ),
-                        word_timings: None,
-                    })
-                },
-            )
+            .query_row(&select_sql, params![project_id, cue_id], map_cue_row)
             .optional()?;
 
         let Some(mut cue) = existing else {
@@ -925,7 +1168,10 @@ impl Database {
 
         let entries: Vec<SnapshotCueEntry> = {
             let mut stmt = tx.prepare(
-                "SELECT id, translated_text, review_status FROM cues WHERE project_id = ?1 ORDER BY start_ms ASC, id ASC",
+                "SELECT id, translated_text, review_status,
+                        classified_speaker, speaker_gender, addressee,
+                        addressee_gender, label_confidence, label_source
+                 FROM cues WHERE project_id = ?1 ORDER BY start_ms ASC, id ASC",
             )?;
             let rows = stmt.query_map([project_id], |row| {
                 Ok(SnapshotCueEntry {
@@ -934,6 +1180,18 @@ impl Database {
                     review_status: CueReviewStatus::parse(
                         &row.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     ),
+                    classified_speaker: row.get(3)?,
+                    speaker_gender: row
+                        .get::<_, Option<String>>(4)?
+                        .and_then(|s| GenderLabel::parse_opt(&s)),
+                    addressee: row.get(5)?,
+                    addressee_gender: row
+                        .get::<_, Option<String>>(6)?
+                        .and_then(|s| GenderLabel::parse_opt(&s)),
+                    label_confidence: row.get::<_, Option<f64>>(7)?.map(|v| v as f32),
+                    label_source: row
+                        .get::<_, Option<String>>(8)?
+                        .and_then(|s| LabelSource::parse(&s)),
                 })
             })?;
             let mut out = Vec::new();
@@ -1104,19 +1362,50 @@ impl Database {
 
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let mut status_map: HashMap<i64, CueReviewStatus> = HashMap::new();
+        struct CurrentCueState {
+            review_status: CueReviewStatus,
+            translated_text: String,
+            classified_speaker: Option<String>,
+            speaker_gender: Option<GenderLabel>,
+            addressee: Option<String>,
+            addressee_gender: Option<GenderLabel>,
+            label_confidence: Option<f64>,
+            label_source: Option<LabelSource>,
+        }
+        let mut current_map: HashMap<i64, CurrentCueState> = HashMap::new();
         {
-            let mut stmt =
-                tx.prepare("SELECT id, review_status FROM cues WHERE project_id = ?1")?;
+            let mut stmt = tx.prepare(
+                "SELECT id, review_status, translated_text,
+                        classified_speaker, speaker_gender, addressee,
+                        addressee_gender, label_confidence, label_source
+                 FROM cues WHERE project_id = ?1",
+            )?;
             let rows = stmt.query_map([project_id], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
-                    CueReviewStatus::parse(&r.get::<_, Option<String>>(1)?.unwrap_or_default()),
+                    CurrentCueState {
+                        review_status: CueReviewStatus::parse(
+                            &r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                        ),
+                        translated_text: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                        classified_speaker: r.get(3)?,
+                        speaker_gender: r
+                            .get::<_, Option<String>>(4)?
+                            .and_then(|s| GenderLabel::parse_opt(&s)),
+                        addressee: r.get(5)?,
+                        addressee_gender: r
+                            .get::<_, Option<String>>(6)?
+                            .and_then(|s| GenderLabel::parse_opt(&s)),
+                        label_confidence: r.get(7)?,
+                        label_source: r
+                            .get::<_, Option<String>>(8)?
+                            .and_then(|s| LabelSource::parse(&s)),
+                    },
                 ))
             })?;
             for item in rows {
                 let (id, st) = item?;
-                status_map.insert(id, st);
+                current_map.insert(id, st);
             }
         }
 
@@ -1124,7 +1413,16 @@ impl Database {
         let mut skipped_locked_ids = Vec::new();
         {
             let mut upd = tx.prepare_cached(
-                "UPDATE cues SET translated_text = ?1 WHERE project_id = ?2 AND id = ?3 AND COALESCE(review_status, 'draft') != 'locked' AND COALESCE(translated_text, '') != ?1",
+                "UPDATE cues
+                 SET translated_text = ?1,
+                     classified_speaker = ?2,
+                     speaker_gender = ?3,
+                     addressee = ?4,
+                     addressee_gender = ?5,
+                     label_confidence = ?6,
+                     label_source = ?7
+                 WHERE project_id = ?8 AND id = ?9
+                   AND COALESCE(review_status, 'draft') != 'locked'",
             )?;
             for entry in &snapshot.cues {
                 if let Some(ref set) = filter_set {
@@ -1132,17 +1430,38 @@ impl Database {
                         continue;
                     }
                 }
-                let Some(&cur_status) = status_map.get(&entry.cue_id) else {
+                let Some(cur) = current_map.get(&entry.cue_id) else {
                     continue;
                 };
-                if cur_status.is_locked() {
+                if cur.review_status.is_locked() {
                     skipped_locked_ids.push(entry.cue_id);
+                    continue;
+                }
+                let conf_same = match (cur.label_confidence, entry.label_confidence) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => (a as f32 - b).abs() < 1e-6,
+                    _ => false,
+                };
+                let unchanged = cur.translated_text == entry.translated_text
+                    && cur.classified_speaker == entry.classified_speaker
+                    && cur.speaker_gender == entry.speaker_gender
+                    && cur.addressee == entry.addressee
+                    && cur.addressee_gender == entry.addressee_gender
+                    && conf_same
+                    && cur.label_source == entry.label_source;
+                if unchanged {
                     continue;
                 }
                 restored_count += upd.execute(params![
                     entry.translated_text,
+                    entry.classified_speaker,
+                    entry.speaker_gender.map(|g| g.as_str()),
+                    entry.addressee,
+                    entry.addressee_gender.map(|g| g.as_str()),
+                    entry.label_confidence.map(|v| v as f64),
+                    entry.label_source.map(|s| s.as_str()),
                     project_id,
-                    entry.cue_id
+                    entry.cue_id,
                 ])?;
             }
         }
@@ -1337,12 +1656,24 @@ pub struct WorkTmHit {
 
 pub const MAX_SNAPSHOTS_PER_PROJECT: usize = 10;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct SnapshotCueEntry {
     pub cue_id: i64,
     pub translated_text: String,
     #[serde(default)]
     pub review_status: CueReviewStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classified_speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_gender: Option<GenderLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addressee: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addressee_gender: Option<GenderLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_confidence: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_source: Option<LabelSource>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

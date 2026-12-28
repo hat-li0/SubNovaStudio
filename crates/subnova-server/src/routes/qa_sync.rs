@@ -206,6 +206,7 @@ pub async fn auto_fix_project(
                     translated_text: Some(c.translated_text),
                     speaker: None,
                     review_status: None,
+                    ..Default::default()
                 })
                 .collect();
             Ok(Some((summary, patches, cues_count)))
@@ -502,6 +503,7 @@ pub async fn snap_project_to_scenes(
                     translated_text: None,
                     speaker: None,
                     review_status: None,
+                    ..Default::default()
                 })
                 .collect();
 
@@ -674,6 +676,7 @@ pub async fn audio_auto_sync_project(
                     translated_text: None,
                     speaker: None,
                     review_status: None,
+                    ..Default::default()
                 })
                 .collect();
 

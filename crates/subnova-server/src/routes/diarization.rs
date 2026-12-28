@@ -160,6 +160,7 @@ pub async fn diarize_project(
                     translated_text: None,
                     speaker: c.speaker,
                     review_status: None,
+                    ..Default::default()
                 })
                 .collect();
 

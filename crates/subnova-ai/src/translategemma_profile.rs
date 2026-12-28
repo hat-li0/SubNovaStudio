@@ -112,13 +112,7 @@ pub fn build_translategemma_user_prompt(
         .map(|c| {
             let (clean, _) = extract_clean_dialogue(&c.text);
             let single_line = clean.replace("\r\n", " \\N ").replace(['\n', '\r'], " \\N ");
-            let spk = c
-                .speaker
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(|v| format!("{v}: "))
-                .unwrap_or_default();
+            let spk = crate::prompt_builder::format_cue_actor_prefix(c);
             format!("[{}] {}{}", c.id, spk, single_line)
         })
         .collect();
@@ -220,5 +214,37 @@ mod tests {
         for forbidden in ["Moses", "Hannes", "All hands", "Titans"] {
             assert!(!prefix.contains(forbidden), "prefix contains {forbidden}");
         }
+    }
+
+    #[test]
+    fn translategemma_user_prompt_injects_actor_prefix_and_prefix_is_stable() {
+        use subnova_core::GenderLabel;
+
+        let labeled = SubtitleCue {
+            id: 5,
+            text: "Follow me.".to_string(),
+            speaker: Some("Eren".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            addressee_gender: Some(GenderLabel::Plural),
+            ..Default::default()
+        };
+        let unlabeled = SubtitleCue {
+            id: 6,
+            text: "Quiet!".to_string(),
+            ..Default::default()
+        };
+
+        let prompt = build_translategemma_user_prompt(
+            "English",
+            "Arabic",
+            &[labeled, unlabeled],
+            &[],
+        );
+        assert!(prompt.contains("[5] (Eren [male] -> [plural]) Follow me."));
+        assert!(prompt.contains("[6] Quiet!"));
+
+        let p1 = build_static_translategemma_prefix("English", "Arabic");
+        let p2 = build_static_translategemma_prefix("English", "Arabic");
+        assert_eq!(p1, p2);
     }
 }

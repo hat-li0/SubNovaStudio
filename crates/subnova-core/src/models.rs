@@ -156,6 +156,78 @@ pub struct WordTiming {
     pub probability: Option<f32>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GenderLabel {
+    Male,
+    Female,
+    Plural,
+    #[default]
+    Unknown,
+}
+
+impl GenderLabel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Male => "male",
+            Self::Female => "female",
+            Self::Plural => "plural",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "male" => Self::Male,
+            "female" => Self::Female,
+            "plural" => Self::Plural,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn parse_opt(raw: &str) -> Option<Self> {
+        if raw.trim().is_empty() {
+            None
+        } else {
+            Some(Self::parse(raw))
+        }
+    }
+
+    pub fn is_known(&self) -> bool {
+        !matches!(self, Self::Unknown)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelSource {
+    AssName,
+    Diarization,
+    AiPrepass,
+    Manual,
+}
+
+impl LabelSource {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::AssName => "ass_name",
+            Self::Diarization => "diarization",
+            Self::AiPrepass => "ai_prepass",
+            Self::Manual => "manual",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "ass_name" => Some(Self::AssName),
+            "diarization" => Some(Self::Diarization),
+            "ai_prepass" => Some(Self::AiPrepass),
+            "manual" => Some(Self::Manual),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct SubtitleCue {
     pub id: i64,
@@ -184,6 +256,18 @@ pub struct SubtitleCue {
     pub review_status: CueReviewStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word_timings: Option<Vec<WordTiming>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classified_speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_gender: Option<GenderLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addressee: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addressee_gender: Option<GenderLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_confidence: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_source: Option<LabelSource>,
 }
 
 fn default_style() -> Option<String> {
@@ -514,7 +598,7 @@ pub struct ProjectSummary {
 // Connection Test Diagnostics, and Support Bundle Report
 // ============================================================================
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct CueDeltaPatch {
     pub cue_id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -529,9 +613,23 @@ pub struct CueDeltaPatch {
     pub speaker: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_status: Option<CueReviewStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_classification: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classified_speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_gender: Option<GenderLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addressee: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addressee_gender: Option<GenderLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_confidence: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_source: Option<LabelSource>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CueDeltaEvent {
     pub project_id: String,
     pub seq: u64,
@@ -1131,4 +1229,166 @@ pub struct DiarizationResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpeakerMapUpdateRequest {
     pub speaker_map: HashMap<String, String>,
+}
+
+fn deserialize_some<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SpeakerClassifyModelOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_num_ctx: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_num_batch: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_yield_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeakerClassifyStartRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_size: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence_threshold: Option<f32>,
+    #[serde(default)]
+    pub overwrite_existing: bool,
+    #[serde(default)]
+    pub overwrite_manual: bool,
+    #[serde(default = "default_true_flag")]
+    pub skip_songs: bool,
+    #[serde(default = "default_true_flag")]
+    pub skip_signs: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue_ids: Option<Vec<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_override: Option<SpeakerClassifyModelOverride>,
+}
+
+impl Default for SpeakerClassifyStartRequest {
+    fn default() -> Self {
+        Self {
+            task_id: None,
+            chunk_size: None,
+            confidence_threshold: None,
+            overwrite_existing: false,
+            overwrite_manual: false,
+            skip_songs: true,
+            skip_signs: true,
+            cue_ids: None,
+            model_override: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeakerClassifyStartResponse {
+    pub project_id: String,
+    pub task_id: String,
+    pub status: String,
+    pub total_cues: usize,
+    pub eligible_cues: usize,
+    pub total_chunks: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SpeakerClassifyCancelRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeakerClassifyProgressEvent {
+    pub project_id: String,
+    pub task_id: String,
+    pub status: String,
+    pub completed_chunks: usize,
+    pub total_chunks: usize,
+    pub classified_cues: usize,
+    pub eligible_cues: usize,
+    pub skipped_locked: usize,
+    pub progress: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CueLabelPatchItem {
+    pub cue_id: i64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub classified_speaker: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub speaker_gender: Option<Option<GenderLabel>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub addressee: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub addressee_gender: Option<Option<GenderLabel>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub label_confidence: Option<Option<f32>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub label_source: Option<Option<LabelSource>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BulkCueLabelsPatchRequest {
+    pub patches: Vec<CueLabelPatchItem>,
+    #[serde(default)]
+    pub mark_manual: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ClearCueLabelsRequest {
+    #[serde(default)]
+    pub ai_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue_ids: Option<Vec<i64>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CueLabelUpdateResult {
+    pub project_id: String,
+    pub updated_count: usize,
+    pub skipped_locked_ids: Vec<i64>,
 }
