@@ -501,7 +501,7 @@ export const QAInspector: React.FC = () => {
             className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold border transition-colors disabled:opacity-40 ${
               isReviewMode
                 ? 'bg-amber-600/25 border-amber-500/60 text-status-warning hover:bg-amber-600/35'
-                : 'bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-white hover:border-indigo-500/50'
+                : 'bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-studio-primary hover:border-indigo-500/50'
             }`}
           >
             <Keyboard className="w-3 h-3" />
@@ -701,7 +701,7 @@ export const QAInspector: React.FC = () => {
       {errorMessage && (
         <div className="p-2.5 rounded bg-rose-950/70 border border-rose-800/50 text-rose-300 text-[11px] flex items-center justify-between">
           <span>{errorMessage}</span>
-          <button onClick={() => setErrorMessage(null)} className="text-rose-400 hover:text-white">✕</button>
+          <button onClick={() => setErrorMessage(null)} className="text-rose-400 hover:text-rose-100">✕</button>
         </div>
       )}
       <div className="grid grid-cols-3 gap-2">
@@ -745,7 +745,7 @@ export const QAInspector: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setLastFixSummary(null)}
-                className="text-emerald-400 hover:text-white"
+                className="text-emerald-400 hover:text-emerald-100"
               >
                 ✕
               </button>
@@ -946,7 +946,7 @@ export const QAInspector: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setVisibleLimit((v) => v + 120)}
-                className="py-2 rounded bg-obsidian-hover border border-obsidian-border text-indigo-300 hover:text-white text-[11px] font-medium transition-colors"
+                className="py-2 rounded bg-obsidian-hover border border-obsidian-border text-accent-indigo hover:text-studio-primary text-[11px] font-medium transition-colors"
               >
                 {t('qaShowMore', { count: qaWarnings.length - visibleLimit })}
               </button>

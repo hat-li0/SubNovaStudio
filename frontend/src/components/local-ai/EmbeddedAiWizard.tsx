@@ -31,26 +31,8 @@ import {
 } from './EngineSetupProgress';
 import { ModelManagerPanel } from './ModelManagerPanel';
 import { useI18nStore } from '../../store/i18nStore';
-import { useSettingsStore, type EmbeddedBackendPref } from '../../store/settingsStore';
+import { useSettingsStore, resolveBackendParams } from '../../store/settingsStore';
 import type { BackendKind } from '../../core/localAiTypes';
-
-function resolveBackendParams(
-  pref: EmbeddedBackendPref,
-  hw: HardwareCapabilities | null
-): { preferCuda: boolean; backend?: BackendKind } {
-  if (pref === 'cuda') {
-    return { preferCuda: true, backend: 'cuda' };
-  }
-  if (pref === 'vulkan') {
-    return { preferCuda: false, backend: 'vulkan' };
-  }
-  if (pref === 'cpu') {
-    const cpuBackend: BackendKind = hw?.has_avx2 ? 'cpu_avx2' : 'cpu_no_avx';
-    return { preferCuda: false, backend: cpuBackend };
-  }
-  // Auto: let Rust choose CUDA for NVIDIA, Vulkan for AMD/Intel, CPU otherwise
-  return { preferCuda: Boolean(hw?.cuda_available), backend: undefined };
-}
 
 export interface EmbeddedAiWizardProps {
   onSwitchToCloud?: () => void;
@@ -71,9 +53,18 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   const embeddedBackendPref = useSettingsStore((s) => s.embeddedBackendPref);
   const setEmbeddedBackendPref = useSettingsStore((s) => s.setEmbeddedBackendPref);
-  const preferCuda =
-    embeddedBackendPref === 'cuda' ||
-    (embeddedBackendPref === 'auto' && Boolean(hardware?.cuda_available));
+  const { backend: resolvedOverrideBackend, preferCuda: resolvedPreferCuda } =
+    resolveBackendParams(embeddedBackendPref, hardware);
+  const activeBackend: BackendKind =
+    resolvedOverrideBackend ??
+    (hardware
+      ? resolvedPreferCuda && hardware.cuda_available
+        ? 'cuda'
+        : !resolvedPreferCuda && hardware.recommended_backend === 'cuda'
+          ? 'vulkan'
+          : hardware.recommended_backend
+      : 'cpu_avx2');
+  const preferCuda = resolvedPreferCuda;
   const setPreferCuda = useCallback(
     (enabled: boolean) => {
       setEmbeddedBackendPref(enabled ? 'cuda' : 'vulkan');
@@ -436,6 +427,7 @@ export const EmbeddedAiWizard: React.FC<EmbeddedAiWizardProps> = ({
                 hardware={hardware}
                 loading={loadingHardware}
                 preferCuda={preferCuda}
+                activeBackend={activeBackend}
                 onToggleCuda={setPreferCuda}
                 onRefresh={() => void loadInitialState()}
                 cudaToggleDisabled={isBusy || isDownloadRunning}

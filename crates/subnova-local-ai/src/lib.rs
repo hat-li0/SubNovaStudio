@@ -28,6 +28,7 @@ pub const EVENT_DOWNLOAD_PROGRESS: &str = "local_ai:download_progress";
 pub const EVENT_ENGINE_STATUS: &str = "local_ai:engine_status";
 pub const EVENT_ENGINE_NOTICE: &str = "local_ai:engine_notice";
 pub const EVENT_TOKEN_TELEMETRY: &str = "local-ai:token-telemetry";
+pub const RUNTIME_PREFS_FILENAME: &str = "runtime_prefs.json";
 
 /// Framework-agnostic event sink so `LocalAiRuntime` stays decoupled from
 /// the Tauri frontend bridge in `subnova-studio`.
@@ -407,9 +408,92 @@ fn find_exe_in_dir(dir: &PathBuf, exe_name: &str) -> Option<PathBuf> {
     None
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbeddedBackendPref {
+    #[default]
+    Auto,
+    Cuda,
+    Vulkan,
+    Cpu,
+}
+
+impl EmbeddedBackendPref {
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "cuda" => Self::Cuda,
+            "vulkan" => Self::Vulkan,
+            "cpu" | "cpu_avx2" | "cpu_no_avx" => Self::Cpu,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Cuda => "cuda",
+            Self::Vulkan => "vulkan",
+            Self::Cpu => "cpu",
+        }
+    }
+
+    pub fn to_launch_overrides(&self, hw: &HardwareCapabilities) -> (bool, Option<BackendKind>) {
+        match self {
+            Self::Auto => (hw.cuda_available, None),
+            Self::Cuda => (true, Some(BackendKind::Cuda)),
+            Self::Vulkan => (false, Some(BackendKind::Vulkan)),
+            Self::Cpu => (
+                false,
+                Some(if hw.has_avx2 {
+                    BackendKind::CpuAvx2
+                } else {
+                    BackendKind::CpuNoAvx
+                }),
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct PersistedLocalAiPrefs {
+    #[serde(default)]
+    embedded_backend_pref: EmbeddedBackendPref,
+}
+
+fn load_persisted_prefs(path: &std::path::Path) -> PersistedLocalAiPrefs {
+    let Ok(bytes) = std::fs::read(path) else {
+        return PersistedLocalAiPrefs::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn save_persisted_prefs(path: &std::path::Path, prefs: &PersistedLocalAiPrefs) -> LocalAiResult<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_vec_pretty(prefs)?;
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(".tmp");
+    let tmp_path = PathBuf::from(tmp_os);
+    {
+        let mut file = std::fs::File::create(&tmp_path)?;
+        file.write_all(&json)?;
+        file.flush()?;
+    }
+    if std::fs::rename(&tmp_path, path).is_err() {
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+        std::fs::rename(&tmp_path, path)?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default)]
 struct ActiveLaunchPrefs {
     model_id: Option<String>,
+    backend_pref: EmbeddedBackendPref,
     prefer_cuda: bool,
     backend: Option<BackendKind>,
     ngl_override: Option<i32>,
@@ -472,6 +556,18 @@ impl LocalAiRuntime {
             .connect_timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
+        let persisted = load_persisted_prefs(&config.local_ai_dir().join(RUNTIME_PREFS_FILENAME));
+        let initial_prefs = ActiveLaunchPrefs {
+            model_id: None,
+            backend_pref: persisted.embedded_backend_pref,
+            prefer_cuda: matches!(persisted.embedded_backend_pref, EmbeddedBackendPref::Cuda),
+            backend: match persisted.embedded_backend_pref {
+                EmbeddedBackendPref::Cuda => Some(BackendKind::Cuda),
+                EmbeddedBackendPref::Vulkan => Some(BackendKind::Vulkan),
+                EmbeddedBackendPref::Auto | EmbeddedBackendPref::Cpu => None,
+            },
+            ngl_override: None,
+        };
         Self {
             config,
             http_client,
@@ -482,9 +578,24 @@ impl LocalAiRuntime {
             lifecycle_lock: Arc::new(AsyncMutex::new(())),
             cached_hardware: Arc::new(AsyncMutex::new(None)),
             active_launch_cfg: Arc::new(AsyncMutex::new(None)),
-            active_prefs: Arc::new(AsyncMutex::new(ActiveLaunchPrefs::default())),
+            active_prefs: Arc::new(AsyncMutex::new(initial_prefs)),
             event_sink: Arc::new(Mutex::new(None)),
         }
+    }
+
+    fn prefs_path(&self) -> PathBuf {
+        self.config.local_ai_dir().join(RUNTIME_PREFS_FILENAME)
+    }
+
+    fn resolve_prefs_launch(
+        &self,
+        hw: &HardwareCapabilities,
+        prefs: &ActiveLaunchPrefs,
+    ) -> (bool, Option<BackendKind>) {
+        if prefs.backend_pref != EmbeddedBackendPref::Auto {
+            return prefs.backend_pref.to_launch_overrides(hw);
+        }
+        (prefs.prefer_cuda || hw.cuda_available, prefs.backend)
     }
 
     fn registry_path(&self) -> PathBuf {
@@ -813,8 +924,10 @@ impl LocalAiRuntime {
             }
             {
                 let mut prefs = self.active_prefs.lock().await;
+                let backend_pref = prefs.backend_pref;
                 *prefs = ActiveLaunchPrefs {
                     model_id: Some(model.id.clone()),
+                    backend_pref,
                     prefer_cuda,
                     backend: Some(active_backend),
                     ngl_override,
@@ -891,7 +1004,17 @@ impl LocalAiRuntime {
         let (model_path, resolved_id, calc_ngl, extra_args) =
             model_manager::resolve_launch_model(&models_dir, &registry_path, &hw, &cat, &target_id)?;
 
-        let initial_backend = Self::resolve_backend(&hw, prefer_cuda, backend_override);
+        let (effective_prefer_cuda, effective_override) = if backend_override.is_none() {
+            let backend_pref = self.active_prefs.lock().await.backend_pref;
+            if backend_pref != EmbeddedBackendPref::Auto {
+                backend_pref.to_launch_overrides(&hw)
+            } else {
+                (prefer_cuda, backend_override)
+            }
+        } else {
+            (prefer_cuda, backend_override)
+        };
+        let initial_backend = Self::resolve_backend(&hw, effective_prefer_cuda, effective_override);
         let fast_path_exe = find_engine_release(&cat, initial_backend)
             .ok()
             .and_then(|rel| {
@@ -941,9 +1064,11 @@ impl LocalAiRuntime {
         }
         {
             let mut prefs = self.active_prefs.lock().await;
+            let backend_pref = prefs.backend_pref;
             *prefs = ActiveLaunchPrefs {
                 model_id: Some(resolved_id),
-                prefer_cuda,
+                backend_pref,
+                prefer_cuda: effective_prefer_cuda,
                 backend: Some(backend),
                 ngl_override,
             };
@@ -1003,9 +1128,58 @@ impl LocalAiRuntime {
 
     pub async fn select_model(&self, model_id: String) -> LocalAiResult<EngineStatusEvent> {
         let _lifecycle = self.lifecycle_lock.lock().await;
+        let hw = self.get_or_probe_hardware().await;
         let prefs = self.active_prefs.lock().await.clone();
-        self.start_engine_locked(Some(model_id), prefs.prefer_cuda, prefs.backend, None)
-            .await
+        let (prefer_cuda, backend_override) = self.resolve_prefs_launch(&hw, &prefs);
+        self.start_engine_locked(
+            Some(model_id),
+            prefer_cuda,
+            backend_override,
+            prefs.ngl_override,
+        )
+        .await
+    }
+
+    pub async fn set_backend_preference(&self, pref: &str) -> EngineStatusEvent {
+        let _lifecycle = self.lifecycle_lock.lock().await;
+        let parsed = EmbeddedBackendPref::from_str_lossy(pref);
+        let persisted = PersistedLocalAiPrefs {
+            embedded_backend_pref: parsed,
+        };
+        if let Err(err) = save_persisted_prefs(&self.prefs_path(), &persisted) {
+            tracing::warn!("Failed to persist embedded backend preference: {err}");
+        }
+        {
+            let mut prefs = self.active_prefs.lock().await;
+            prefs.backend_pref = parsed;
+            prefs.prefer_cuda = matches!(parsed, EmbeddedBackendPref::Cuda);
+            prefs.backend = match parsed {
+                EmbeddedBackendPref::Cuda => Some(BackendKind::Cuda),
+                EmbeddedBackendPref::Vulkan => Some(BackendKind::Vulkan),
+                EmbeddedBackendPref::Auto | EmbeddedBackendPref::Cpu => None,
+            };
+        }
+        let snap = self.engine.status_snapshot();
+        let is_active = self.engine.active_connection().await.is_some()
+            || matches!(
+                snap.state,
+                EngineLifecycleState::Ready
+                    | EngineLifecycleState::AutoRecovered
+                    | EngineLifecycleState::Loading
+            );
+        if is_active {
+            let hw = self.get_or_probe_hardware().await;
+            let (pref_cuda, pref_override) = parsed.to_launch_overrides(&hw);
+            let target_backend = Self::resolve_backend(&hw, pref_cuda, pref_override);
+            if snap.backend != Some(target_backend) {
+                self.engine.stop().await;
+                *self.active_launch_cfg.lock().await = None;
+                let updated = self.engine.status_snapshot();
+                self.emit_engine_status(updated.clone());
+                return updated;
+            }
+        }
+        self.engine.status_snapshot()
     }
 
     pub fn get_token_telemetry(&self) -> TokenTelemetrySnapshot {
@@ -1032,6 +1206,7 @@ impl EmbeddedAiRuntime for LocalAiRuntime {
                 );
             }
 
+            let prefs = self.active_prefs.lock().await.clone();
             let reload_needed = self.gpu_coordinator.consume_reload_needed();
             if !reload_needed {
                 if let Some((port, api_key, active_model)) = self.engine.active_connection().await {
@@ -1039,7 +1214,15 @@ impl EmbeddedAiRuntime for LocalAiRuntime {
                         .as_deref()
                         .map(|m| m.is_empty() || m == active_model)
                         .unwrap_or(true);
-                    if matches_model {
+                    let matches_backend = if prefs.backend_pref != EmbeddedBackendPref::Auto {
+                        let hw = self.get_or_probe_hardware().await;
+                        let (pref_cuda, pref_override) = prefs.backend_pref.to_launch_overrides(&hw);
+                        let target_backend = Self::resolve_backend(&hw, pref_cuda, pref_override);
+                        self.engine.status_snapshot().backend == Some(target_backend)
+                    } else {
+                        true
+                    };
+                    if matches_model && matches_backend {
                         self.engine.touch_activity();
                         return Ok(EmbeddedEndpoint {
                             base_url: format!("http://127.0.0.1:{port}/v1"),
@@ -1049,12 +1232,24 @@ impl EmbeddedAiRuntime for LocalAiRuntime {
                     }
                 } else {
                     self.engine.wait_for_start_in_flight().await;
-                    if let Some((port, api_key, active_model)) = self.engine.active_connection().await {
+                    if let Some((port, api_key, active_model)) =
+                        self.engine.active_connection().await
+                    {
                         let matches_model = model_id
                             .as_deref()
                             .map(|m| m.is_empty() || m == active_model)
                             .unwrap_or(true);
-                        if matches_model {
+                        let matches_backend = if prefs.backend_pref != EmbeddedBackendPref::Auto {
+                            let hw = self.get_or_probe_hardware().await;
+                            let (pref_cuda, pref_override) =
+                                prefs.backend_pref.to_launch_overrides(&hw);
+                            let target_backend =
+                                Self::resolve_backend(&hw, pref_cuda, pref_override);
+                            self.engine.status_snapshot().backend == Some(target_backend)
+                        } else {
+                            true
+                        };
+                        if matches_model && matches_backend {
                             self.engine.touch_activity();
                             return Ok(EmbeddedEndpoint {
                                 base_url: format!("http://127.0.0.1:{port}/v1"),
@@ -1066,9 +1261,10 @@ impl EmbeddedAiRuntime for LocalAiRuntime {
                 }
             }
 
-            let prefs = self.active_prefs.lock().await.clone();
+            let hw = self.get_or_probe_hardware().await;
+            let (prefer_cuda, backend_override) = self.resolve_prefs_launch(&hw, &prefs);
             let target_model = model_id.or(prefs.model_id);
-            self.start_engine(target_model, prefs.prefer_cuda, prefs.backend, prefs.ngl_override)
+            self.start_engine(target_model, prefer_cuda, backend_override, prefs.ngl_override)
                 .await
                 .map_err(|e| e.to_string())?;
 
@@ -1358,5 +1554,163 @@ mod tests {
             LocalAiRuntime::resolve_backend(&cpu_avx2, false, Some(BackendKind::Cuda)),
             BackendKind::Cuda
         );
+    }
+
+    #[tokio::test]
+    async fn backend_preference_persists_across_runtime_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        for (raw, expected) in [
+            ("vulkan", EmbeddedBackendPref::Vulkan),
+            ("cpu", EmbeddedBackendPref::Cpu),
+            ("auto", EmbeddedBackendPref::Auto),
+        ] {
+            let rt = LocalAiRuntime::new(AppConfig::for_test(dir.path(), None));
+            let _ = rt.set_backend_preference(raw).await;
+            drop(rt);
+
+            let reloaded = LocalAiRuntime::new(AppConfig::for_test(dir.path(), None));
+            let prefs = reloaded.active_prefs.lock().await.clone();
+            assert_eq!(prefs.backend_pref, expected);
+            assert_eq!(
+                prefs.prefer_cuda,
+                matches!(expected, EmbeddedBackendPref::Cuda)
+            );
+            assert_eq!(
+                prefs.backend,
+                match expected {
+                    EmbeddedBackendPref::Cuda => Some(BackendKind::Cuda),
+                    EmbeddedBackendPref::Vulkan => Some(BackendKind::Vulkan),
+                    EmbeddedBackendPref::Auto | EmbeddedBackendPref::Cpu => None,
+                }
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn persisted_prefs_override_nvidia_cuda_default_for_select_and_ensure() {
+        let dir = tempfile::tempdir().unwrap();
+        let nvidia_avx2 = hardware::build_hardware_capabilities(
+            vec![make_gpu("RTX 4070", GpuVendor::Nvidia, 0x10DE, 12288, true)],
+            32768,
+            24000,
+            100000,
+            16,
+            true,
+        );
+        let nvidia_no_avx = hardware::build_hardware_capabilities(
+            vec![make_gpu("RTX 4070", GpuVendor::Nvidia, 0x10DE, 12288, true)],
+            32768,
+            24000,
+            100000,
+            16,
+            false,
+        );
+
+        let rt = LocalAiRuntime::new(AppConfig::for_test(dir.path(), None));
+        let _ = rt.set_backend_preference("vulkan").await;
+        let reloaded = LocalAiRuntime::new(AppConfig::for_test(dir.path(), None));
+        let prefs = reloaded.active_prefs.lock().await.clone();
+        let (prefer_cuda, backend_override) = reloaded.resolve_prefs_launch(&nvidia_avx2, &prefs);
+        assert!(!prefer_cuda);
+        assert_eq!(backend_override, Some(BackendKind::Vulkan));
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&nvidia_avx2, prefer_cuda, backend_override),
+            BackendKind::Vulkan
+        );
+
+        let _ = reloaded.set_backend_preference("cpu").await;
+        let reloaded_cpu = LocalAiRuntime::new(AppConfig::for_test(dir.path(), None));
+        let cpu_prefs = reloaded_cpu.active_prefs.lock().await.clone();
+
+        let (prefer_cuda_avx2, override_avx2) =
+            reloaded_cpu.resolve_prefs_launch(&nvidia_avx2, &cpu_prefs);
+        assert!(!prefer_cuda_avx2);
+        assert_eq!(override_avx2, Some(BackendKind::CpuAvx2));
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&nvidia_avx2, prefer_cuda_avx2, override_avx2),
+            BackendKind::CpuAvx2
+        );
+
+        let (prefer_cuda_no_avx, override_no_avx) =
+            reloaded_cpu.resolve_prefs_launch(&nvidia_no_avx, &cpu_prefs);
+        assert!(!prefer_cuda_no_avx);
+        assert_eq!(override_no_avx, Some(BackendKind::CpuNoAvx));
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&nvidia_no_avx, prefer_cuda_no_avx, override_no_avx),
+            BackendKind::CpuNoAvx
+        );
+    }
+
+    #[tokio::test]
+    async fn auto_preference_resolves_cuda_on_nvidia_and_vulkan_on_non_nvidia() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = LocalAiRuntime::new(AppConfig::for_test(dir.path(), None));
+        let _ = rt.set_backend_preference("auto").await;
+        let prefs = rt.active_prefs.lock().await.clone();
+
+        let nvidia = hardware::build_hardware_capabilities(
+            vec![make_gpu("RTX 4060", GpuVendor::Nvidia, 0x10DE, 8192, true)],
+            16384,
+            12000,
+            50000,
+            16,
+            true,
+        );
+        let (cuda_pref, cuda_ovr) = rt.resolve_prefs_launch(&nvidia, &prefs);
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&nvidia, cuda_pref, cuda_ovr),
+            BackendKind::Cuda
+        );
+
+        let amd = hardware::build_hardware_capabilities(
+            vec![make_gpu("RX 7800 XT", GpuVendor::Amd, 0x1002, 16384, true)],
+            16384,
+            12000,
+            50000,
+            16,
+            true,
+        );
+        let (amd_pref, amd_ovr) = rt.resolve_prefs_launch(&amd, &prefs);
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&amd, amd_pref, amd_ovr),
+            BackendKind::Vulkan
+        );
+
+        let intel = hardware::build_hardware_capabilities(
+            vec![make_gpu("Intel Arc A750", GpuVendor::Intel, 0x8086, 8192, true)],
+            16384,
+            12000,
+            50000,
+            16,
+            true,
+        );
+        let (intel_pref, intel_ovr) = rt.resolve_prefs_launch(&intel, &prefs);
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&intel, intel_pref, intel_ovr),
+            BackendKind::Vulkan
+        );
+
+        let cpu_only =
+            hardware::build_hardware_capabilities(Vec::new(), 8192, 5000, 10000, 8, true);
+        let (cpu_pref, cpu_ovr) = rt.resolve_prefs_launch(&cpu_only, &prefs);
+        assert_eq!(
+            LocalAiRuntime::resolve_backend(&cpu_only, cpu_pref, cpu_ovr),
+            BackendKind::CpuAvx2
+        );
+    }
+
+    #[tokio::test]
+    async fn corrupt_prefs_file_defaults_to_auto_without_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = AppConfig::for_test(dir.path(), None);
+        let prefs_path = cfg.local_ai_dir().join(RUNTIME_PREFS_FILENAME);
+        std::fs::create_dir_all(prefs_path.parent().unwrap()).unwrap();
+        std::fs::write(&prefs_path, b"{not valid json!!!").unwrap();
+
+        let rt = LocalAiRuntime::new(cfg);
+        let prefs = rt.active_prefs.lock().await.clone();
+        assert_eq!(prefs.backend_pref, EmbeddedBackendPref::Auto);
+        assert!(!prefs.prefer_cuda);
+        assert_eq!(prefs.backend, None);
     }
 }

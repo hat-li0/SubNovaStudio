@@ -699,7 +699,7 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
                 type="button"
                 onClick={() => handleScaleStep(-10)}
                 aria-label={`${t('visualAssScaleLabel')} -10%`}
-                className="p-0.5 rounded hover:bg-studio-hover/70 text-studio-secondary hover:text-white transition-colors"
+                className="p-0.5 rounded hover:bg-studio-hover/70 text-studio-secondary hover:text-studio-primary transition-colors"
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -713,7 +713,7 @@ export const AssCanvasOverlay: React.FC<AssCanvasOverlayProps> = ({
                 type="button"
                 onClick={() => handleScaleStep(10)}
                 aria-label={`${t('visualAssScaleLabel')} +10%`}
-                className="p-0.5 rounded hover:bg-studio-hover/70 text-studio-secondary hover:text-white transition-colors"
+                className="p-0.5 rounded hover:bg-studio-hover/70 text-studio-secondary hover:text-studio-primary transition-colors"
               >
                 <Plus className="w-3 h-3" />
               </button>

@@ -18,6 +18,7 @@ export interface HardwareSummaryCardProps {
   hardware: HardwareCapabilities | null;
   loading?: boolean;
   preferCuda: boolean;
+  activeBackend?: BackendKind;
   onToggleCuda?: (enabled: boolean) => void;
   onRefresh?: () => void;
   cudaToggleDisabled?: boolean;
@@ -66,6 +67,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
   hardware,
   loading = false,
   preferCuda,
+  activeBackend,
   onToggleCuda,
   onRefresh,
   cudaToggleDisabled = false,
@@ -73,13 +75,17 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
 }) => {
   const { locale } = useI18nStore();
   const isAr = locale === 'ar';
-  const activeBackend: BackendKind = hardware
-    ? preferCuda && hardware.cuda_available
-      ? 'cuda'
-      : hardware.recommended_backend
-    : 'cpu_avx2';
+  const resolvedActiveBackend: BackendKind =
+    activeBackend ??
+    (hardware
+      ? preferCuda && hardware.cuda_available
+        ? 'cuda'
+        : !preferCuda && hardware.recommended_backend === 'cuda'
+          ? 'vulkan'
+          : hardware.recommended_backend
+      : 'cpu_avx2');
 
-  const backendMeta = getBackendMeta(activeBackend);
+  const backendMeta = getBackendMeta(resolvedActiveBackend);
   const primaryGpu = hardware?.primary_gpu ?? null;
   const isCpuOnly = !hardware || hardware.is_cpu_only || !primaryGpu;
   const lowDisk = hardware ? hardware.free_disk_mb < 8192 : false;

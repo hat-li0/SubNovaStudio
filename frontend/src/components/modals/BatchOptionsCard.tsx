@@ -176,7 +176,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
                   className={`px-1.5 py-0.5 rounded font-mono border ${
                     (overrides.context_prev_count ?? 4) === cnt
                       ? 'bg-brand-primary/20 border-brand-primary text-brand-primary font-bold'
-                      : 'bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-white'
+                      : 'bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-studio-primary'
                   }`}
                 >
                   {cnt}
@@ -280,7 +280,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
               onClick={() => setOutputMode(mode)}
               className={`p-2.5 rounded-lg border text-start flex flex-col gap-1 transition-all ${
                 outputMode === mode
-                  ? 'bg-brand-primary/15 border-brand-primary text-white'
+                  ? 'bg-brand-primary/15 border-brand-primary text-studio-primary'
                   : 'bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-studio-primary'
               }`}
             >

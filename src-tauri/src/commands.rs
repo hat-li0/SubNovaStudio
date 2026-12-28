@@ -781,6 +781,14 @@ pub async fn local_ai_reset_token_telemetry(
 }
 
 #[tauri::command]
+pub async fn set_embedded_backend_pref(
+    state: State<'_, DesktopServerInfo>,
+    pref: String,
+) -> Result<crate::local_ai::EngineStatusEvent, String> {
+    Ok(state.local_ai.set_backend_preference(&pref).await)
+}
+
+#[tauri::command]
 pub fn mpv_status(
     mpv: State<'_, std::sync::Arc<crate::mpv::MpvManager>>,
 ) -> crate::mpv::MpvStatusPayload {

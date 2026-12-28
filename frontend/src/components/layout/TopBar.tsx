@@ -89,22 +89,31 @@ export const TopBar: React.FC<Props> = ({
   const [themeMenuPos, setThemeMenuPos] = useState<{ top: number; left: number } | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const themeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const themeItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  const toggleThemeMenu = () => {
-    setIsThemeMenuOpen((prev) => {
-      const next = !prev;
-      if (next && themeButtonRef.current) {
-        const rect = themeButtonRef.current.getBoundingClientRect();
-        const menuWidth = 224; // w-56
-        const clampedLeft = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth));
-        setThemeMenuPos({ top: rect.bottom + 6, left: clampedLeft });
-      }
-      return next;
-    });
-  };
+  const toggleThemeMenu = () => setIsThemeMenuOpen((prev) => !prev);
 
   useEffect(() => {
     if (!isThemeMenuOpen) return;
+
+    const updatePosition = () => {
+      if (!themeButtonRef.current) return;
+      const rect = themeButtonRef.current.getBoundingClientRect();
+      const menuWidth = 224;
+      const isRtl = document.documentElement.dir === 'rtl' || locale === 'ar';
+      const rawLeft = isRtl ? rect.left : rect.right - menuWidth;
+      const clampedLeft = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rawLeft));
+      setThemeMenuPos({ top: rect.bottom + 6, left: clampedLeft });
+    };
+
+    updatePosition();
+
+    const rafId = requestAnimationFrame(() => {
+      const activeIdx = APP_THEMES.findIndex((item) => item.id === theme);
+      const targetIdx = activeIdx >= 0 ? activeIdx : 0;
+      themeItemRefs.current[targetIdx]?.focus();
+    });
+
     const onPointerDown = (e: MouseEvent) => {
       if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
         setIsThemeMenuOpen(false);
@@ -112,16 +121,47 @@ export const TopBar: React.FC<Props> = ({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         setIsThemeMenuOpen(false);
+        themeButtonRef.current?.focus();
+        return;
+      }
+      if (
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowUp' ||
+        e.key === 'Home' ||
+        e.key === 'End'
+      ) {
+        e.preventDefault();
+        const items = themeItemRefs.current;
+        const count = APP_THEMES.length;
+        if (count === 0) return;
+        const currentIdx = items.findIndex((el) => el === document.activeElement);
+        let nextIdx = 0;
+        if (e.key === 'ArrowDown') {
+          nextIdx = currentIdx >= 0 ? (currentIdx + 1) % count : 0;
+        } else if (e.key === 'ArrowUp') {
+          nextIdx = currentIdx >= 0 ? (currentIdx - 1 + count) % count : count - 1;
+        } else if (e.key === 'Home') {
+          nextIdx = 0;
+        } else if (e.key === 'End') {
+          nextIdx = count - 1;
+        }
+        items[nextIdx]?.focus();
       }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
     return () => {
+      cancelAnimationFrame(rafId);
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
     };
-  }, [isThemeMenuOpen]);
+  }, [isThemeMenuOpen, locale, theme]);
 
   useEffect(() => {
     const fetchHealth = () => {
@@ -534,31 +574,31 @@ export const TopBar: React.FC<Props> = ({
             <Palette className="w-4 h-4" />
           </button>
 
-          {isThemeMenuOpen && (
+          {isThemeMenuOpen && themeMenuPos && (
             <div
               role="menu"
               aria-label={locale === 'ar' ? 'اختيار المظهر' : 'Select theme'}
-              style={
-                themeMenuPos
-                  ? { top: `${themeMenuPos.top}px`, left: `${themeMenuPos.left}px` }
-                  : undefined
-              }
+              style={{ top: `${themeMenuPos.top}px`, left: `${themeMenuPos.left}px` }}
               className="fixed z-50 w-56 rounded-panel bg-studio-elevated border border-studio-border shadow-2xl p-1.5"
             >
               <div className="px-2 py-1 text-[10px] font-semibold text-studio-muted uppercase tracking-wide">
                 {locale === 'ar' ? 'المظهر' : 'Theme'}
               </div>
-              {APP_THEMES.map((item) => {
+              {APP_THEMES.map((item, idx) => {
                 const active = theme === item.id;
                 return (
                   <button
                     key={item.id}
+                    ref={(el) => {
+                      themeItemRefs.current[idx] = el;
+                    }}
                     type="button"
                     role="menuitemradio"
                     aria-checked={active}
                     onClick={() => {
                       setTheme(item.id);
                       setIsThemeMenuOpen(false);
+                      themeButtonRef.current?.focus();
                     }}
                     className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-control text-xs transition-colors ${
                       active

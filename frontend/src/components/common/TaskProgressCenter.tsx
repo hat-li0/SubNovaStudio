@@ -291,7 +291,7 @@ export const TaskProgressCenter: React.FC = () => {
                       type="button"
                       onClick={() => expandTask(task.id)}
                       title={t('expandTask')}
-                      className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white transition-colors"
+                      className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary transition-colors"
                     >
                       <Maximize2 className="w-3 h-3" />
                     </button>
@@ -310,7 +310,7 @@ export const TaskProgressCenter: React.FC = () => {
                         type="button"
                         onClick={() => dismissTask(task.id)}
                         title={t('closeBtn')}
-                        className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white transition-colors"
+                        className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary transition-colors"
                       >
                         <X className="w-3 h-3" />
                       </button>

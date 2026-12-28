@@ -195,7 +195,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-obsidian-border bg-obsidian-hover/50">
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
+          <div className="flex items-center gap-2 font-bold text-sm text-studio-primary">
             <Globe className="w-4 h-4 text-brand-primary" />
             <span>{targetWorkId ? t('researchModalEnrichTitle') : t('researchModalNewTitle')}</span>
           </div>
@@ -203,7 +203,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
             type="button"
             onClick={onClose}
             disabled={isResearching || isSaving}
-            className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated disabled:opacity-40"
+            className="p-1 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-studio-elevated disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>
@@ -310,7 +310,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
                 <div>
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    <h4 className="font-bold text-sm text-white">
+                    <h4 className="font-bold text-sm text-studio-primary">
                       {previewWork.arabic_title || previewWork.canonical_title}
                     </h4>
                   </div>

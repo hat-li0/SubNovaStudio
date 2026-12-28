@@ -40,7 +40,11 @@ import {
   probeHardware,
   setupEngineAndModel,
 } from '../local-ai/localAiIpc';
-import { DEFAULT_PROVIDER_ENDPOINTS, useSettingsStore } from '../../store/settingsStore';
+import {
+  DEFAULT_PROVIDER_ENDPOINTS,
+  resolveBackendParams,
+  useSettingsStore,
+} from '../../store/settingsStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { useToastStore } from '../../store/toastStore';
 import {
@@ -411,9 +415,11 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
     }
 
     try {
+      const { backend, preferCuda } = resolveBackendParams(store.embeddedBackendPref, localHw);
       const status = await setupEngineAndModel({
         modelId: recommendedModel.id,
-        backend: localHw?.recommended_backend,
+        backend,
+        preferCuda,
         ngl: localRec?.suggested_ngl,
       });
       if (status) {

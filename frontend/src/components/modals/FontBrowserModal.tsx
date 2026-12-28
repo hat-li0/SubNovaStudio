@@ -124,7 +124,7 @@ export const FontBrowserModal: React.FC<FontBrowserModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated transition-colors"
+            className="p-1.5 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-studio-elevated transition-colors"
             title={t('fontBrowserClose')}
           >
             <X className="w-4 h-4" />

@@ -131,7 +131,7 @@ export const ExportMuxModal: React.FC<Props> = ({ isOpen, onClose }) => {
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated"
+            className="p-1 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-studio-elevated"
             title={isBusy ? t('runInBackground') : t('closeBtn')}
           >
             <X className="w-4 h-4" />
@@ -143,7 +143,7 @@ export const ExportMuxModal: React.FC<Props> = ({ isOpen, onClose }) => {
           <button
             onClick={() => setActiveTab('subtitle')}
             className={`py-1.5 rounded-md font-medium transition-colors flex items-center justify-center gap-1.5 ${
-              activeTab === 'subtitle' ? 'bg-obsidian-hover text-white shadow-sm' : 'text-studio-secondary hover:text-studio-primary'
+              activeTab === 'subtitle' ? 'bg-obsidian-hover text-studio-primary shadow-sm' : 'text-studio-secondary hover:text-studio-primary'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
@@ -152,7 +152,7 @@ export const ExportMuxModal: React.FC<Props> = ({ isOpen, onClose }) => {
           <button
             onClick={() => setActiveTab('video')}
             className={`py-1.5 rounded-md font-medium transition-colors flex items-center justify-center gap-1.5 ${
-              activeTab === 'video' ? 'bg-obsidian-hover text-white shadow-sm' : 'text-studio-secondary hover:text-studio-primary'
+              activeTab === 'video' ? 'bg-obsidian-hover text-studio-primary shadow-sm' : 'text-studio-secondary hover:text-studio-primary'
             }`}
           >
             <Film className="w-3.5 h-3.5" />

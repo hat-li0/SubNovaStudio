@@ -377,7 +377,7 @@ export const ProjectsHub: React.FC<Props> = ({
             <FolderOpen className="w-5 h-5 text-indigo-400" />
             <span>{t('projectsHubTitle')}</span>
           </div>
-          <button onClick={onClose} className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated">
+          <button onClick={onClose} className="p-1 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-studio-elevated">
             <X className="w-4 h-4" />
           </button>
         </div>

@@ -1,7 +1,28 @@
 import { create } from 'zustand';
-import { ProviderModelInfo, TranslationConfig, TranslationPresetId, TranslationPresetSpec } from '../core/types';
+import { ProviderModelInfo, StylePreset, TranslationConfig, TranslationPresetId, TranslationPresetSpec } from '../core/types';
+import type { BackendKind, HardwareCapabilities } from '../core/localAiTypes';
+import {
+  isTauriRuntime,
+  setEmbeddedBackendPref as syncEmbeddedBackendPrefToRuntime,
+} from '../components/local-ai/localAiIpc';
 import { DEFAULT_ARABIC_FONT, normalizeStoredArabicFont } from '../core/arabicFonts';
 import { api } from '../services/api';
+
+export const VALID_STYLE_PRESETS: ReadonlyArray<StylePreset> = [
+  'faithful_source',
+  'modern_standard_arabic',
+  'cinematic',
+  'anime_casual',
+  'documentary',
+  'custom',
+];
+
+export function sanitizeStylePreset(value: unknown): StylePreset {
+  if (typeof value === 'string' && (VALID_STYLE_PRESETS as readonly string[]).includes(value)) {
+    return value as StylePreset;
+  }
+  return 'modern_standard_arabic';
+}
 
 export const DEFAULT_TRANSLATION_PRESETS: TranslationPresetSpec[] = [
   {
@@ -83,6 +104,23 @@ export const DEFAULT_TRANSLATION_PRESETS: TranslationPresetSpec[] = [
 
 export type AppTheme = 'default' | 'light' | 'dark' | 'oled';
 export type EmbeddedBackendPref = 'auto' | 'cuda' | 'vulkan' | 'cpu';
+
+export function resolveBackendParams(
+  pref: EmbeddedBackendPref,
+  hw?: HardwareCapabilities | null
+): { backend?: BackendKind; preferCuda: boolean } {
+  if (pref === 'cuda') {
+    return { preferCuda: true, backend: 'cuda' };
+  }
+  if (pref === 'vulkan') {
+    return { preferCuda: false, backend: 'vulkan' };
+  }
+  if (pref === 'cpu') {
+    const cpuBackend: BackendKind = hw?.has_avx2 ? 'cpu_avx2' : 'cpu_no_avx';
+    return { preferCuda: false, backend: cpuBackend };
+  }
+  return { preferCuda: Boolean(hw?.cuda_available), backend: undefined };
+}
 
 const THEME_STORAGE_KEY = 'subnova_theme_v1';
 const EMBEDDED_BACKEND_STORAGE_KEY = 'subnova_embedded_backend_v1';
@@ -463,12 +501,20 @@ if (storedConfig.bidi_rlm_anchor === undefined || storedConfig.bidi_rlm_anchor =
   initialBidiRlmAnchor = storedConfig.bidi_rlm_anchor;
 }
 
+const initialStylePreset =
+  storedConfig.style_preset !== undefined
+    ? sanitizeStylePreset(storedConfig.style_preset)
+    : defaultConfig.style_preset;
+const shouldPersistStylePresetSanitization =
+  storedConfig.style_preset !== undefined && initialStylePreset !== storedConfig.style_preset;
+
 const initialConfig: TranslationConfig = {
   ...defaultConfig,
   ...storedConfig,
   provider: initialProvider,
   api_key: initialApiKey,
   endpoint_url: initialEndpoint,
+  style_preset: initialStylePreset,
   batch_size: initialBatchSize,
   concurrency: initialConcurrency,
   gpu_yield_ms: initialGpuYieldMs,
@@ -479,12 +525,17 @@ const initialConfig: TranslationConfig = {
   arabic_font_name: normalizeStoredArabicFont(storedConfig.arabic_font_name),
 };
 
-if (shouldPersistBidiMigration) {
+if (shouldPersistBidiMigration || shouldPersistStylePresetSanitization) {
   saveConfigToStorage(initialConfig);
 }
 
 const initialTheme = getStoredTheme();
 applyThemeToDocument(initialTheme);
+
+const initialEmbeddedBackendPref = getStoredEmbeddedBackendPref();
+if (isTauriRuntime()) {
+  void syncEmbeddedBackendPrefToRuntime(initialEmbeddedBackendPref).catch(() => {});
+}
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   config: initialConfig,
@@ -502,7 +553,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   isLoadingModels: false,
   reducedVisualEffects: getStoredReducedVisualEffects(),
   theme: initialTheme,
-  embeddedBackendPref: getStoredEmbeddedBackendPref(),
+  embeddedBackendPref: initialEmbeddedBackendPref,
 
   setTheme: (theme) => {
     const safeTheme: AppTheme = isValidAppTheme(theme) ? theme : 'default';
@@ -514,6 +565,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setEmbeddedBackendPref: (embeddedBackendPref) => {
     saveEmbeddedBackendPref(embeddedBackendPref);
     set({ embeddedBackendPref });
+    if (isTauriRuntime()) {
+      void syncEmbeddedBackendPrefToRuntime(embeddedBackendPref).catch(() => {});
+    }
   },
 
   setProvider: (provider) => {
@@ -719,6 +773,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   hydratePresetsAndSettings: async () => {
+    if (isTauriRuntime()) {
+      void syncEmbeddedBackendPrefToRuntime(get().embeddedBackendPref).catch(() => {});
+    }
     try {
       const [presetRes, settingsRes] = await Promise.all([
         api.getTranslationPresets().catch(() => null),
@@ -914,7 +971,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   setStylePreset: (style_preset) => {
-    const updated = { ...get().config, style_preset };
+    const safeStylePreset = sanitizeStylePreset(style_preset);
+    const updated = { ...get().config, style_preset: safeStylePreset };
     saveConfigToStorage(updated);
     set({ config: updated });
   },

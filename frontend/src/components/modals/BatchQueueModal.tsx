@@ -343,7 +343,7 @@ export const BatchQueueModal: React.FC = () => {
                 type="button"
                 onClick={() => setActiveTab('queue')}
                 className={`px-3 py-1 rounded-md font-medium transition-colors ${
-                  activeTab === 'queue' ? 'bg-brand-primary text-slate-950 font-bold' : 'text-studio-secondary hover:text-white'
+                  activeTab === 'queue' ? 'bg-brand-primary text-slate-950 font-bold' : 'text-studio-secondary hover:text-studio-primary'
                 }`}
               >
                 {t('batchTabQueue')}
@@ -355,7 +355,7 @@ export const BatchQueueModal: React.FC = () => {
                   loadBatchHistory();
                 }}
                 className={`px-3 py-1 rounded-md font-medium flex items-center gap-1.5 transition-colors ${
-                  activeTab === 'history' ? 'bg-brand-primary text-slate-950 font-bold' : 'text-studio-secondary hover:text-white'
+                  activeTab === 'history' ? 'bg-brand-primary text-slate-950 font-bold' : 'text-studio-secondary hover:text-studio-primary'
                 }`}
               >
                 <History className="w-3.5 h-3.5" />
@@ -367,7 +367,7 @@ export const BatchQueueModal: React.FC = () => {
               type="button"
               onClick={closeModal}
               aria-label="Close"
-              className="p-1.5 rounded-md text-studio-secondary hover:text-white hover:bg-obsidian-hover"
+              className="p-1.5 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-obsidian-hover"
             >
               <X className="w-5 h-5" />
             </button>
@@ -382,7 +382,7 @@ export const BatchQueueModal: React.FC = () => {
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>{errorMessage}</span>
               </div>
-              <button type="button" onClick={clearError} className="text-rose-300 hover:text-white px-1.5">
+              <button type="button" onClick={clearError} className="text-rose-300 hover:text-rose-100 px-1.5">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -678,7 +678,7 @@ export const BatchQueueModal: React.FC = () => {
                       <button type="button" onClick={selectAllFiles} className="text-brand-primary hover:underline text-[11px]">
                         {t('batchSelectAll')}
                       </button>
-                      <button type="button" onClick={deselectAllFiles} className="text-studio-secondary hover:text-white text-[11px]">
+                      <button type="button" onClick={deselectAllFiles} className="text-studio-secondary hover:text-studio-primary text-[11px]">
                         {t('batchDeselectAll')}
                       </button>
                     </div>
@@ -757,7 +757,7 @@ export const BatchQueueModal: React.FC = () => {
                               className={`px-2.5 py-2 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 shrink-0 transition-colors ${
                                 isActiveFetch
                                   ? 'bg-indigo-950/80 border-indigo-500/60 text-accent-indigo'
-                                  : 'bg-obsidian-card hover:bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-white'
+                                  : 'bg-obsidian-card hover:bg-obsidian-hover border-obsidian-border text-studio-secondary hover:text-studio-primary'
                               }`}
                             >
                               <Subtitles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
@@ -798,7 +798,7 @@ export const BatchQueueModal: React.FC = () => {
                           onClick={() => handleOpenSubFetch(subFetchTarget)}
                           disabled={isSearchingSubs}
                           aria-label="Retry search"
-                          className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white disabled:opacity-40"
+                          className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary disabled:opacity-40"
                         >
                           <RotateCcw className={`w-3.5 h-3.5 ${isSearchingSubs ? 'animate-spin' : ''}`} />
                         </button>
@@ -810,7 +810,7 @@ export const BatchQueueModal: React.FC = () => {
                             setSubFetchError(null);
                           }}
                           aria-label="Close"
-                          className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white"
+                          className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>

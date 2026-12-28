@@ -152,14 +152,14 @@ export const CharacterEditorModal: React.FC<Props> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-obsidian-border bg-obsidian-hover/50">
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
+          <div className="flex items-center gap-2 font-bold text-sm text-studio-primary">
             <UserCheck className="w-4 h-4 text-brand-primary" />
             <span>{initialCharacter ? t('charModalEditTitle') : t('charModalAddTitle')}</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated"
+            className="p-1 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-studio-elevated"
           >
             <X className="w-4 h-4" />
           </button>

@@ -162,6 +162,14 @@ export function stopEngine(): Promise<EngineStatusEvent | null> {
   return invokeLocalAi<EngineStatusEvent | null>(LOCAL_AI_COMMANDS.stopEngine);
 }
 
+export function setEmbeddedBackendPref(
+  pref: string
+): Promise<EngineStatusEvent | null> {
+  return invokeLocalAi<EngineStatusEvent | null>('set_embedded_backend_pref', {
+    pref,
+  });
+}
+
 export function onDownloadProgress(
   handler: (payload: DownloadProgressEvent) => void
 ): Promise<UnlistenFn> {

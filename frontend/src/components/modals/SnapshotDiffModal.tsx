@@ -232,7 +232,7 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
             type="button"
             onClick={onClose}
             aria-label={t('snapCloseAria')}
-            className="p-1.5 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white"
+            className="p-1.5 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary"
           >
             <X className="w-4 h-4" />
           </button>
@@ -244,7 +244,7 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
               <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
               {error}
             </span>
-            <button type="button" onClick={() => setError(null)} className="text-rose-300 hover:text-white">
+            <button type="button" onClick={() => setError(null)} className="text-rose-300 hover:text-rose-100">
               ✕
             </button>
           </div>
@@ -450,7 +450,7 @@ export const SnapshotDiffModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     <button
                       type="button"
                       onClick={() => setVisibleLimit((v) => v + 150)}
-                      className="py-2 rounded bg-obsidian-hover border border-obsidian-border text-indigo-300 hover:text-white text-[11px]"
+                      className="py-2 rounded bg-obsidian-hover border border-obsidian-border text-accent-indigo hover:text-studio-primary text-[11px]"
                     >
                       {t('snapShowMore', { count: displayedRows.length - visibleLimit })}
                     </button>

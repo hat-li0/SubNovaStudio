@@ -240,7 +240,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
               onClick={onMoveUp}
               disabled={index === 0}
               aria-label="Move up"
-              className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white disabled:opacity-25"
+              className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary disabled:opacity-25"
             >
               <ArrowUp className="w-3.5 h-3.5" />
             </button>
@@ -249,7 +249,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
               onClick={onMoveDown}
               disabled={index === total - 1}
               aria-label="Move down"
-              className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white disabled:opacity-25"
+              className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary disabled:opacity-25"
             >
               <ArrowDown className="w-3.5 h-3.5" />
             </button>

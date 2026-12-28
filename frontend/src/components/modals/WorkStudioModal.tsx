@@ -279,7 +279,7 @@ export const WorkStudioModal: React.FC = () => {
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-obsidian-border bg-obsidian-hover/50 shrink-0">
           <div className="flex items-center gap-2.5">
             <BookMarked className="w-5 h-5 text-brand-primary" />
-            <h2 className="font-bold text-base text-white">{t('wsModalTitle')}</h2>
+            <h2 className="font-bold text-base text-studio-primary">{t('wsModalTitle')}</h2>
           </div>
           <div className="flex items-center gap-2">
             {activeWork && (
@@ -321,7 +321,7 @@ export const WorkStudioModal: React.FC = () => {
             <button
               type="button"
               onClick={closeStudio}
-              className="p-1.5 rounded-lg text-studio-secondary hover:text-white hover:bg-studio-elevated"
+              className="p-1.5 rounded-lg text-studio-secondary hover:text-studio-primary hover:bg-studio-elevated"
             >
               <X className="w-4 h-4" />
             </button>
@@ -366,7 +366,7 @@ export const WorkStudioModal: React.FC = () => {
                     onClick={() => selectWork(w.id).catch((err: any) => addToast('error', err?.message || t('wsLoadWorkFailed')))}
                     className={`w-full text-start p-2.5 rounded-lg border transition-colors flex flex-col gap-1 ${
                       isSelected
-                        ? 'bg-brand-primary/15 border-brand-primary text-white'
+                        ? 'bg-brand-primary/15 border-brand-primary text-studio-primary'
                         : 'bg-obsidian-card border-obsidian-border text-studio-secondary hover:border-studio-border'
                     }`}
                   >
@@ -395,7 +395,7 @@ export const WorkStudioModal: React.FC = () => {
               <div className="px-5 pt-4 pb-0 border-b border-obsidian-border bg-obsidian-card flex flex-col gap-3 shrink-0">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <h3 className="text-base font-bold text-white truncate">
+                    <h3 className="text-base font-bold text-studio-primary truncate">
                       {activeWork.arabic_title || activeWork.canonical_title}
                     </h3>
                     <p className="text-[11px] text-studio-secondary truncate ltr-isolated">{activeWork.canonical_title}</p>
@@ -512,7 +512,7 @@ export const WorkStudioModal: React.FC = () => {
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-bold text-sm text-white font-arabic">{ch.arabic_name}</span>
+                                <span className="font-bold text-sm text-studio-primary font-arabic">{ch.arabic_name}</span>
                                 <span className="text-[11px] text-studio-secondary ltr-isolated">({ch.source_name})</span>
                                 <span
                                   className={`px-1.5 py-0.2 rounded text-[10px] border ${

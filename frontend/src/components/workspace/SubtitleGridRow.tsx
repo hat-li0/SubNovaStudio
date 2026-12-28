@@ -392,7 +392,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
           : isSelected
           ? 'border-s-accent-primary/60 bg-studio-hover/70'
           : isLocked
-          ? 'border-s-transparent bg-accent-soft/30 hover:bg-accent-soft/50'
+          ? 'border-s-transparent bg-accent-primary/15 hover:bg-accent-primary/20'
           : isFlagged
           ? 'border-s-transparent bg-status-warning/5 hover:bg-status-warning/10'
           : 'border-s-transparent hover:bg-studio-hover/60'

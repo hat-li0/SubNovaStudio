@@ -18,8 +18,9 @@ use commands::{
     mpv_browse_dll, mpv_command_play_pause, mpv_install, mpv_load, mpv_seek, mpv_set_bounds,
     mpv_set_rate, mpv_set_visible, mpv_set_volume, mpv_status, mpv_sync_ass, mpv_unload,
     open_external_url, pick_file, pick_folder, pick_save_file, resolve_startup_subtitle_file,
-    reveal_in_explorer, scan_project_qc, take_pending_open_file, transcribe_with_whisper,
-    update_cue_timing, update_series_bible, upsert_character_card, DesktopServerInfo,
+    reveal_in_explorer, scan_project_qc, set_embedded_backend_pref, take_pending_open_file,
+    transcribe_with_whisper, update_cue_timing, update_series_bible, upsert_character_card,
+    DesktopServerInfo,
 };
 use serde::Serialize;
 use std::fs::{self, File, OpenOptions};
@@ -340,6 +341,7 @@ fn main() {
             local_ai_select_model,
             local_ai_get_token_telemetry,
             local_ai_reset_token_telemetry,
+            set_embedded_backend_pref,
             mpv_status,
             mpv_install,
             mpv_browse_dll,

@@ -86,7 +86,7 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
             <Layers className="w-5 h-5 text-indigo-400" />
             <span>{t('trackInspectorTitle')}</span>
           </div>
-          <button onClick={onClose} className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-studio-elevated">
+          <button onClick={onClose} className="p-1 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-studio-elevated">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -98,7 +98,7 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               <span>{errorMessage}</span>
             </div>
-            <button onClick={() => setErrorMessage(null)} className="text-rose-400 hover:text-white">✕</button>
+            <button onClick={() => setErrorMessage(null)} className="text-rose-400 hover:text-rose-100">✕</button>
           </div>
         )}
 
@@ -139,7 +139,7 @@ export const TrackExtractorModal: React.FC<Props> = ({ isOpen, onClose, mediaPat
                       isBitmap
                         ? 'bg-obsidian-canvas/60 border-obsidian-border opacity-50 cursor-not-allowed text-studio-muted'
                         : isSelected
-                        ? 'bg-indigo-950/40 border-indigo-500 text-white cursor-pointer'
+                        ? 'bg-accent-indigo/15 border-accent-indigo text-studio-primary cursor-pointer'
                         : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:border-studio-border cursor-pointer'
                     }`}
                   >

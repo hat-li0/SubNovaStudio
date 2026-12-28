@@ -158,7 +158,7 @@ export const CueAlternativesPopover: React.FC<Props> = ({
             type="button"
             onClick={onClose}
             aria-label={t('altCloseAria')}
-            className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-white transition-colors"
+            className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary transition-colors"
           >
             <X className="w-3.5 h-3.5" />
           </button>

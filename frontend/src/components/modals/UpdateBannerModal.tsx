@@ -54,7 +54,7 @@ export const UpdateBannerModal: React.FC = () => {
               <Sparkles className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h2 id="update-banner-modal-title" className="text-sm font-semibold text-white truncate">
+              <h2 id="update-banner-modal-title" className="text-sm font-semibold text-studio-primary truncate">
                 {t('updaterAvailableTitle')}
               </h2>
               <p className="text-xs text-studio-secondary truncate tabular-nums">
@@ -66,7 +66,7 @@ export const UpdateBannerModal: React.FC = () => {
             type="button"
             disabled={isInstalling}
             onClick={dismissUpdateModal}
-            className="p-1.5 rounded-md text-studio-secondary hover:text-white hover:bg-obsidian-hover disabled:opacity-40 transition-colors"
+            className="p-1.5 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-obsidian-hover disabled:opacity-40 transition-colors"
             aria-label="Close"
           >
             <X className="w-4 h-4" />

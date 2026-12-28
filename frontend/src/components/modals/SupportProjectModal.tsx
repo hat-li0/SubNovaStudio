@@ -93,7 +93,7 @@ export const SupportProjectModal: React.FC = () => {
             type="button"
             onClick={handleDismiss}
             aria-label={t('closeBtn')}
-            className="p-1 rounded-md text-studio-secondary hover:text-white hover:bg-obsidian-hover transition-colors shrink-0"
+            className="p-1 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-obsidian-hover transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>

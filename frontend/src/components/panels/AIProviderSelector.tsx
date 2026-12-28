@@ -1,15 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { DEFAULT_PROVIDER_ENDPOINTS, useSettingsStore } from '../../store/settingsStore';
+import {
+  DEFAULT_PROVIDER_ENDPOINTS,
+  resolveBackendParams,
+  useSettingsStore,
+} from '../../store/settingsStore';
 import { useToastStore } from '../../store/toastStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { api } from '../../services/api';
-import type { EngineStatusEvent, InstalledModelEntry } from '../../core/localAiTypes';
+import type {
+  EngineStatusEvent,
+  HardwareCapabilities,
+  InstalledModelEntry,
+} from '../../core/localAiTypes';
 import {
   formatLocalAiError,
   getEngineStatus,
   isTauriRuntime,
   listInstalledModels,
   onEngineStatus,
+  probeHardware,
   startEngine,
   stopEngine,
 } from '../local-ai/localAiIpc';
@@ -23,6 +32,7 @@ interface Props {
 export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
   const {
     config,
+    embeddedBackendPref,
     setProvider,
     setModel,
     setEndpointUrl,
@@ -37,6 +47,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
 
   const [engineStatus, setEngineStatus] = useState<EngineStatusEvent | null>(null);
   const [installedModels, setInstalledModels] = useState<InstalledModelEntry[]>([]);
+  const [localHw, setLocalHw] = useState<HardwareCapabilities | null>(null);
   const [isTogglingEngine, setIsTogglingEngine] = useState(false);
 
   const detailById = React.useMemo(() => {
@@ -50,12 +61,16 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
   const hydrateEmbeddedState = useCallback(async () => {
     if (!isTauriRuntime()) return;
     try {
-      const [status, models] = await Promise.all([
+      const [status, models, hw] = await Promise.all([
         getEngineStatus().catch(() => null),
         listInstalledModels().catch(() => [] as InstalledModelEntry[]),
+        probeHardware().catch(() => null),
       ]);
       if (status) {
         setEngineStatus(status);
+      }
+      if (hw) {
+        setLocalHw(hw);
       }
       setInstalledModels(models);
 
@@ -142,8 +157,11 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
         setEngineStatus(status ?? { state: 'stopped' });
       } else {
         const targetId = activeInstalledModel?.id ?? engineStatus?.model_id ?? config.model;
+        const { backend, preferCuda } = resolveBackendParams(embeddedBackendPref, localHw);
         const status = await startEngine({
           modelId: targetId || undefined,
+          backend,
+          preferCuda,
         });
         setEngineStatus(status);
         onRefreshModels();

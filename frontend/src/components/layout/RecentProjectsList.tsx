@@ -45,7 +45,7 @@ export const RecentProjectsList: React.FC<Props> = ({
                 onClick={() => onSelectProject(proj.id)}
                 className={`flex items-center justify-between p-3 rounded-lg border cursor-pointer transition-all ${
                   isCurrent
-                    ? 'bg-brand-primary/10 border-brand-primary/60 text-white'
+                    ? 'bg-brand-primary/10 border-brand-primary/60 text-studio-primary'
                     : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:border-obsidian-subtle'
                 }`}
               >

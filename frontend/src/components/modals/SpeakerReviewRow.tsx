@@ -217,7 +217,7 @@ const SpeakerReviewRowInner: React.FC<SpeakerReviewRowProps> = ({
         isFocused
           ? 'border-s-accent-primary bg-studio-elevated/90'
           : isSelected
-            ? 'border-s-accent-primary/60 bg-accent-soft/30'
+            ? 'border-s-accent-primary/60 bg-accent-primary/15'
             : isLocked
               ? 'border-s-transparent bg-studio-canvas/60 opacity-80'
               : bibleConflict

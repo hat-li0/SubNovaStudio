@@ -25,8 +25,11 @@
 
   /* Borders — Subtle Slate Hairlines */
   --border-subtle: rgba(30, 41, 59, 0.80);
+  --border-subtle-rgb: 30 41 59;
   --border-default: rgba(51, 65, 85, 0.72);
+  --border-default-rgb: 51 65 85;
   --border-strong: rgba(71, 85, 105, 0.85);
+  --border-strong-rgb: 71 85 105;
 
   /* Text */
   --text-primary: #F1F5F9;
@@ -71,8 +74,11 @@
 
   /* Borders — Crisp Slate */
   --border-subtle: rgba(203, 213, 225, 0.72);
+  --border-subtle-rgb: 203 213 225;
   --border-default: rgba(148, 163, 184, 0.55);
+  --border-default-rgb: 148 163 184;
   --border-strong: rgba(100, 116, 139, 0.60);
+  --border-strong-rgb: 100 116 139;
 
   /* Text — High Contrast Ink */
   --text-primary: #0F172A;
@@ -117,8 +123,11 @@
 
   /* Borders — Neutral Graphite */
   --border-subtle: rgba(44, 48, 58, 0.72);
+  --border-subtle-rgb: 44 48 58;
   --border-default: rgba(58, 63, 75, 0.78);
+  --border-default-rgb: 58 63 75;
   --border-strong: rgba(82, 88, 102, 0.85);
+  --border-strong-rgb: 82 88 102;
 
   /* Text */
   --text-primary: #F3F4F6;
@@ -163,8 +172,11 @@
 
   /* Borders — Crisp Hairlines for OLED Separation */
   --border-subtle: rgba(31, 36, 48, 0.72);
+  --border-subtle-rgb: 31 36 48;
   --border-default: rgba(31, 36, 48, 0.95);
+  --border-default-rgb: 31 36 48;
   --border-strong: rgba(56, 65, 82, 0.95);
+  --border-strong-rgb: 56 65 82;
 
   /* Text */
   --text-primary: #F8FAFC;

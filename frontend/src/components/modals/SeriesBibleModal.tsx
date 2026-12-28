@@ -455,7 +455,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-md text-studio-secondary hover:text-white hover:bg-obsidian-hover transition-colors"
+              className="p-1.5 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-obsidian-hover transition-colors"
               aria-label={t('closeBtn')}
             >
               <X className="w-4 h-4" />
@@ -935,7 +935,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                               <button
                                 type="button"
                                 onClick={() => handleEditCharacter(card)}
-                                className="px-1.5 py-0.5 rounded text-[10px] bg-obsidian-hover text-studio-secondary hover:text-white"
+                                className="px-1.5 py-0.5 rounded text-[10px] bg-obsidian-hover text-studio-secondary hover:text-studio-primary"
                               >
                                 {t('glossaryEditTitle')}
                               </button>

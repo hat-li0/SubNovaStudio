@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   DEFAULT_PROVIDER_ENDPOINTS,
+  sanitizeStylePreset,
   useSettingsStore,
   type EmbeddedBackendPref,
 } from '../../store/settingsStore';
@@ -9,7 +10,13 @@ import { useTaskStore, createTaskId } from '../../store/taskStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { api } from '../../services/api';
 import { getCurrentAppVersion, checkForAppUpdate, UNKNOWN_APP_VERSION } from '../../services/updater';
-import { SupportBundleReport, SystemHealth, TranslationConfig, TranslationPresetId } from '../../core/types';
+import {
+  StylePreset,
+  SupportBundleReport,
+  SystemHealth,
+  TranslationConfig,
+  TranslationPresetId,
+} from '../../core/types';
 import { SUPPORT_LINKS, openExternalLink } from '../../core/links';
 import { APP_THEMES } from '../../core/themes';
 import { ARABIC_FONTS } from '../../core/arabicFonts';
@@ -74,6 +81,23 @@ interface Props {
   onOpenOnboarding?: () => void;
   onOpenSupportModal?: () => void;
 }
+
+const STYLE_PRESET_CHOICES: ReadonlyArray<{
+  value: StylePreset;
+  labelAr: string;
+  labelEn: string;
+}> = [
+  { value: 'faithful_source', labelAr: 'أمين للنص الأصلي', labelEn: 'Faithful to Source' },
+  {
+    value: 'modern_standard_arabic',
+    labelAr: 'عربية فصحى معاصرة',
+    labelEn: 'Modern Standard Arabic',
+  },
+  { value: 'cinematic', labelAr: 'سينمائي ودرامي', labelEn: 'Cinematic' },
+  { value: 'anime_casual', labelAr: 'أنمي وحوار طبيعي', labelEn: 'Anime & Casual' },
+  { value: 'documentary', labelAr: 'وثائقي وموجز', labelEn: 'Documentary' },
+  { value: 'custom', labelAr: 'مخصص', labelEn: 'Custom' },
+];
 
 const PROVIDER_OPTIONS: Array<{ id: TranslationConfig['provider']; label: string; local: boolean }> = [
   { id: 'embedded', label: 'Embedded AI (Built-in)', local: true },
@@ -553,7 +577,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
   ];
 
   const isLocalProvider = ['ollama', 'lmstudio', 'llamacpp', 'vllm', 'embedded'].includes(
-    config.provider
+    draftProvider
   );
 
   return (
@@ -687,7 +711,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                         aria-pressed={selected}
                         className={`text-start rounded-panel border p-3.5 transition-colors flex flex-col gap-3 ${
                           selected
-                            ? 'border-accent-primary bg-accent-soft/60 ring-1 ring-accent-primary/30'
+                            ? 'border-accent-primary bg-accent-primary/15 ring-1 ring-accent-primary/30'
                             : 'border-studio-border bg-studio-canvas hover:border-studio-border-strong'
                         }`}
                       >
@@ -1162,24 +1186,15 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     </label>
                     <select
                       id="settings-style-preset"
-                      value={config.style_preset || 'faithful_source'}
-                      onChange={(e) =>
-                        setStylePreset(e.target.value as TranslationConfig['style_preset'])
-                      }
+                      value={sanitizeStylePreset(config.style_preset)}
+                      onChange={(e) => setStylePreset(sanitizeStylePreset(e.target.value))}
                       className="w-full bg-studio-elevated border border-studio-border rounded-control px-3 py-2 text-xs text-studio-primary outline-none focus:border-accent-primary"
                     >
-                      <option value="faithful_source">
-                        {isAr ? 'أمين للنص الأصلي' : 'Faithful to Source'}
-                      </option>
-                      <option value="modern_standard">
-                        {isAr ? 'عربية فصحى معاصرة' : 'Modern Standard Arabic'}
-                      </option>
-                      <option value="anime_dramatic">
-                        {isAr ? 'أنمي ودراما' : 'Anime & Dramatic'}
-                      </option>
-                      <option value="concise_netflix">
-                        {isAr ? 'موجز (أسلوب المنصات)' : 'Concise Streaming'}
-                      </option>
+                      {STYLE_PRESET_CHOICES.map((preset) => (
+                        <option key={preset.value} value={preset.value}>
+                          {isAr ? preset.labelAr : preset.labelEn}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>

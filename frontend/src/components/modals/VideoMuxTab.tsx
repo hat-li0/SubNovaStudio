@@ -292,7 +292,7 @@ export const VideoMuxTab: React.FC<Props> = ({
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>{errorMessage}</span>
           </div>
-          <button onClick={() => setErrorMessage(null)} className="text-rose-400 hover:text-white">✕</button>
+          <button onClick={() => setErrorMessage(null)} className="text-rose-400 hover:text-rose-100">✕</button>
         </div>
       )}
 
@@ -304,7 +304,7 @@ export const VideoMuxTab: React.FC<Props> = ({
             onClick={() => setMuxType('soft')}
             className={`p-3 rounded border text-start flex flex-col gap-1 transition-all ${
               muxType === 'soft'
-                ? 'bg-indigo-950/40 border-indigo-500 text-white'
+                ? 'bg-accent-indigo/15 border-accent-indigo text-studio-primary'
                 : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:border-studio-border'
             }`}
           >
@@ -318,7 +318,7 @@ export const VideoMuxTab: React.FC<Props> = ({
             onClick={() => setMuxType('hard')}
             className={`p-3 rounded border text-start flex flex-col gap-1 transition-all ${
               muxType === 'hard'
-                ? 'bg-indigo-950/40 border-indigo-500 text-white'
+                ? 'bg-accent-indigo/15 border-accent-indigo text-studio-primary'
                 : 'bg-obsidian-canvas border-obsidian-border text-studio-secondary hover:border-studio-border'
             }`}
           >
