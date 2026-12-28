@@ -68,6 +68,9 @@ const DeepResearchModal = React.lazy(() =>
 const SnapshotDiffModal = React.lazy(() =>
   import('../modals/SnapshotDiffModal').then((m) => ({ default: m.SnapshotDiffModal }))
 );
+const ReviewDiffModal = React.lazy(() =>
+  import('../modals/ReviewDiffModal').then((m) => ({ default: m.ReviewDiffModal }))
+);
 const WhisperModal = React.lazy(() =>
   import('../modals/WhisperModal').then((m) => ({ default: m.WhisperModal }))
 );
@@ -84,6 +87,9 @@ export const AppShell: React.FC = () => {
   const applyBatchCompleted = useProjectStore((s) => s.applyBatchCompleted);
   const setActiveJob = useProjectStore((s) => s.setActiveJob);
   const setTranslatingCueIds = useProjectStore((s) => s.setTranslatingCueIds);
+  const isReviewDiffModalOpen = useProjectStore((s) => s.isReviewDiffModalOpen);
+  const setReviewDiffModalOpen = useProjectStore((s) => s.setReviewDiffModalOpen);
+  const setLastReviewSummary = useProjectStore((s) => s.setLastReviewSummary);
   const setVideoSrc = usePlayerStore((s) => s.setVideoSrc);
   const reducedVisualEffects = useSettingsStore((s) => s.reducedVisualEffects);
   const dir = useI18nStore((s) => s.dir);
@@ -698,7 +704,22 @@ export const AppShell: React.FC = () => {
                   msg.data.status === 'failed' || (msg.data.status === 'completed' && hasFailed)
                     ? (msg.data.message || null)
                     : null,
+                review_summary: msg.data.review_summary ?? sameJob?.review_summary ?? null,
               });
+              if (msg.data.status === 'completed' && msg.data.review_summary) {
+                setLastReviewSummary(msg.data.review_summary);
+                if ((msg.data.review_summary.patched_cues ?? 0) > 0) {
+                  useToastStore.getState().addToast(
+                    'info',
+                    useI18nStore.getState().t('reviewPassToastComplete', { count: msg.data.review_summary.patched_cues }),
+                    {
+                      actionLabel: useI18nStore.getState().t('reviewPassToastViewDiff'),
+                      onAction: () => useProjectStore.getState().setReviewDiffModalOpen(true),
+                      durationMs: 9000,
+                    }
+                  );
+                }
+              }
               if (msg.data.status === 'completed' && !hasFailed) {
                 const completedJobId = typeof msg.data.job_id === 'string' ? msg.data.job_id : '';
                 if (completedJobId && !completedTranslationJobIdsRef.current.has(completedJobId)) {
@@ -1075,6 +1096,16 @@ export const AppShell: React.FC = () => {
       {isSnapshotsModalOpen && (
         <Suspense fallback={null}>
           <SnapshotDiffModal isOpen={isSnapshotsModalOpen} onClose={() => setIsSnapshotsModalOpen(false)} />
+        </Suspense>
+      )}
+
+      {isReviewDiffModalOpen && (
+        <Suspense fallback={null}>
+          <ReviewDiffModal
+            isOpen={isReviewDiffModalOpen}
+            onClose={() => setReviewDiffModalOpen(false)}
+            onOpenSnapshots={() => setIsSnapshotsModalOpen(true)}
+          />
         </Suspense>
       )}
 

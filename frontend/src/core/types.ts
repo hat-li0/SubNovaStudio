@@ -79,6 +79,7 @@ export interface SubtitleCue {
   addressee_gender?: GenderLabel | null;
   label_confidence?: number | null;
   label_source?: LabelSource | null;
+  manually_edited?: boolean;
 }
 
 export interface MediaTrack {
@@ -160,6 +161,46 @@ export interface TranslationConfig {
   arabic_font_name?: string;
   enable_vlm_context?: boolean;
   vlm_max_cue_chars?: number;
+  second_pass_review?: SecondPassReviewConfig;
+}
+
+export interface ReviewModelOverride {
+  provider?: TranslationConfig['provider'];
+  model?: string;
+  endpoint_url?: string;
+  api_key?: string;
+  temperature?: number;
+  local_num_ctx?: number;
+  local_num_batch?: number;
+  gpu_yield_ms?: number;
+}
+
+export interface SecondPassReviewConfig {
+  enabled: boolean;
+  chunk_size: number;
+  model_override?: ReviewModelOverride | null;
+}
+
+export interface ReviewPatchDiff {
+  cue_id: number;
+  source_text: string;
+  before: string;
+  after: string;
+  reason: string;
+  applied: boolean;
+  rejected_reason?: string | null;
+}
+
+export interface SecondPassReviewSummary {
+  enabled: boolean;
+  chunks_total: number;
+  chunks_completed: number;
+  reviewed_cues: number;
+  patched_cues: number;
+  rejected_patches: number;
+  skipped_protected_cues: number;
+  snapshot_id?: string | null;
+  diffs: ReviewPatchDiff[];
 }
 
 export interface ProviderModelInfo {
@@ -191,6 +232,7 @@ export interface TranslationJob {
   current_batch: number;
   total_batches: number;
   error_message?: string | null;
+  review_summary?: SecondPassReviewSummary | null;
 }
 
 export interface Project {

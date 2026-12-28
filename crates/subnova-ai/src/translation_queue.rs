@@ -20,6 +20,10 @@ use crate::translategemma_profile::{
     should_use_translategemma_fast_profile, TRANSLATEGEMMA_OPTIMAL_CHUNK_SIZE,
 };
 use crate::glossary_normalizer::normalize_glossary_terms;
+use crate::review_pass::{
+    collect_neighbor_cues, is_cue_protected_from_review, is_cue_review_eligible,
+    validate_and_finalize_review_patch, ResolvedReviewModel, SecondPassReviewEngine,
+};
 use crate::verifier::{
     detect_untranslated_reason_with_dialect, has_leaked_actor_prefix, is_dialect_selected,
     postprocess_translation, strip_leaked_actor_prefixes, UntranslatedReason,
@@ -32,7 +36,8 @@ use std::sync::Arc;
 use subnova_core::{
     build_subtitle_filename, compile_work_context, is_dir_writable, is_internal_project_dir,
     resolve_unique_output_path, AppConfig, CueReviewStatus, GlossaryEntry, JobStatus, Project,
-    ProviderId, SecretVault, SubtitleCue, TranslationConfig, TranslationJob,
+    ProviderId, ReviewPatchDiff, SecondPassReviewSummary, SecretVault, SubtitleCue,
+    TranslationConfig, TranslationJob,
 };
 use subnova_db::Database;
 use subnova_subtitles::formatting::{
@@ -881,6 +886,7 @@ impl TranslationQueueManager {
             current_batch: 0,
             total_batches,
             error_message: None,
+            review_summary: None,
         };
 
         let ctrl = JobControl {
@@ -912,6 +918,7 @@ impl TranslationQueueManager {
                 current_batch: 0,
                 total_batches: 0,
                 error_message: Some(DUPLICATE_JOB_ERROR.to_string()),
+                review_summary: None,
             };
         }
 
@@ -934,6 +941,7 @@ impl TranslationQueueManager {
                     current_batch: 0,
                     total_batches,
                     error_message: Some(message.clone()),
+                    review_summary: None,
                 };
                 self.jobs.write().await.insert(job_id.clone(), failed_job.clone());
                 self.record_finished_job(&job_id).await;
@@ -991,6 +999,7 @@ impl TranslationQueueManager {
                 current_batch: 0,
                 total_batches: 0,
                 error_message: Some(DUPLICATE_JOB_ERROR.to_string()),
+                review_summary: None,
             };
         }
 
@@ -1562,6 +1571,279 @@ impl TranslationQueueManager {
                 .await;
         }
 
+        let mut review_summary: Option<SecondPassReviewSummary> = None;
+        if cfg.second_pass_review.enabled {
+            drop(local_adapter);
+
+            // Re-read latest cue states from SQLite so concurrent user edits, approvals, or locks
+            // made during Pass 1 are strictly protected before building review chunks.
+            let pid_reload = project.id.clone();
+            if let Ok(Some(fresh_project)) = self
+                .db
+                .run_blocking(move |db| db.get_project(&pid_reload))
+                .await
+            {
+                project.cues = fresh_project.cues;
+                for cue in &project.cues {
+                    all_cues_map.insert(cue.id, cue.clone());
+                }
+            }
+
+            let target_id_set: HashSet<i64> = target_cues.iter().map(|c| c.id).collect();
+            let mut skipped_protected_cues = 0usize;
+            let mut eligible_cues: Vec<SubtitleCue> = Vec::new();
+            for cue in &project.cues {
+                if !target_id_set.contains(&cue.id) {
+                    if is_cue_protected_from_review(cue) {
+                        skipped_protected_cues += 1;
+                    }
+                    continue;
+                }
+                if is_cue_protected_from_review(cue) {
+                    skipped_protected_cues += 1;
+                    continue;
+                }
+                if is_cue_review_eligible(cue, cfg.skip_songs, cfg.skip_signs) {
+                    eligible_cues.push(cue.clone());
+                }
+            }
+
+            let chunk_size = cfg.second_pass_review.clamped_chunk_size();
+            let review_chunks: Vec<Vec<SubtitleCue>> = eligible_cues
+                .chunks(chunk_size)
+                .map(|c| c.to_vec())
+                .collect();
+            let total_review_chunks = review_chunks.len();
+
+            let mut summary = SecondPassReviewSummary {
+                enabled: true,
+                chunks_total: total_review_chunks,
+                chunks_completed: 0,
+                reviewed_cues: eligible_cues.len(),
+                patched_cues: 0,
+                rejected_patches: 0,
+                skipped_protected_cues,
+                snapshot_id: None,
+                diffs: Vec::new(),
+            };
+
+            if !review_chunks.is_empty() {
+                let resolved_model = ResolvedReviewModel::from_config(
+                    &cfg,
+                    cfg.second_pass_review.model_override.as_ref(),
+                );
+                let pid_snap = project.id.clone();
+                let snap_label = format!(
+                    "Before second-pass review ({})",
+                    resolved_model.model
+                );
+                let snap_model = resolved_model.label();
+                if let Ok(Some(snap)) = self
+                    .db
+                    .run_blocking(move |db| {
+                        db.create_project_snapshot(&pid_snap, &snap_label, "auto_review", &snap_model)
+                    })
+                    .await
+                {
+                    summary.snapshot_id = Some(snap.id);
+                }
+
+                let mut engine = SecondPassReviewEngine::new(self.vault.clone());
+                if let Some(ref rt) = self.embedded_ai {
+                    engine = engine.with_embedded_ai(rt.clone());
+                }
+
+                let mut cancelled_in_review = false;
+                for (chunk_idx, chunk) in review_chunks.iter().enumerate() {
+                    if !self.wait_if_paused(&ctrl).await {
+                        cancelled_in_review = true;
+                        break;
+                    }
+
+                    ws_broadcast(
+                        "translation_progress",
+                        serde_json::json!({
+                            "project_id": project.id,
+                            "job_id": job_id,
+                            "completed": completed,
+                            "total": target_cues.len(),
+                            "percent": 100,
+                            "current_batch": total_batches,
+                            "total_batches": total_batches,
+                            "status": "running",
+                            "phase": "reviewing",
+                            "review_chunk": chunk_idx + 1,
+                            "review_total_chunks": total_review_chunks,
+                            "message": format!("Reviewing chunk {}/{total_review_chunks}...", chunk_idx + 1),
+                        }),
+                    );
+
+                    let first_id = chunk.first().map(|c| c.id).unwrap_or(0);
+                    let last_id = chunk.last().map(|c| c.id).unwrap_or(first_id);
+                    let (prev_neighbors, next_neighbors) =
+                        collect_neighbor_cues(&project.cues, first_id, last_id);
+
+                    let chunk_result = engine
+                        .review_chunk(
+                            &resolved_model,
+                            &cfg.target_lang,
+                            allow_dialect,
+                            &project,
+                            chunk,
+                            &prev_neighbors,
+                            &next_neighbors,
+                            loaded_series_bible.as_ref(),
+                            &ctrl.cancel,
+                        )
+                        .await;
+
+                    let raw_patches = match chunk_result {
+                        Ok(p) => p,
+                        Err(AiError::Cancelled) => {
+                            cancelled_in_review = true;
+                            break;
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                "Second-pass review chunk {}/{} failed ({err}); keeping Pass 1 drafts",
+                                chunk_idx + 1,
+                                total_review_chunks
+                            );
+                            summary.chunks_completed += 1;
+                            continue;
+                        }
+                    };
+
+                    let chunk_cue_map: HashMap<i64, &SubtitleCue> =
+                        chunk.iter().map(|c| (c.id, c)).collect();
+                    let mut seen_patch_ids = HashSet::new();
+                    let mut valid_updates: Vec<(i64, String)> = Vec::new();
+                    let mut candidate_meta: HashMap<i64, (String, String, String, String)> =
+                        HashMap::new();
+
+                    for patch in raw_patches {
+                        if !seen_patch_ids.insert(patch.id) {
+                            summary.rejected_patches += 1;
+                            continue;
+                        }
+                        let Some(&cue) = chunk_cue_map.get(&patch.id) else {
+                            summary.rejected_patches += 1;
+                            continue;
+                        };
+                        match validate_and_finalize_review_patch(
+                            cue,
+                            &patch.translation,
+                            &cfg.target_lang,
+                            cfg.bidi_rlm_anchor,
+                            &project.glossary,
+                            loaded_series_bible.as_ref(),
+                            allow_dialect,
+                        ) {
+                            Ok(final_tr) => {
+                                if final_tr == cue.translated_text {
+                                    continue;
+                                }
+                                candidate_meta.insert(
+                                    cue.id,
+                                    (
+                                        cue.text.clone(),
+                                        cue.translated_text.clone(),
+                                        final_tr.clone(),
+                                        patch.reason,
+                                    ),
+                                );
+                                valid_updates.push((cue.id, final_tr));
+                            }
+                            Err(reason) => {
+                                summary.rejected_patches += 1;
+                                summary.diffs.push(ReviewPatchDiff {
+                                    cue_id: cue.id,
+                                    source_text: cue.text.clone(),
+                                    before: cue.translated_text.clone(),
+                                    after: patch.translation,
+                                    reason: patch.reason,
+                                    applied: false,
+                                    rejected_reason: Some(reason),
+                                });
+                            }
+                        }
+                    }
+
+                    if !valid_updates.is_empty() {
+                        let pid_apply = project.id.clone();
+                        let updates_for_db = valid_updates.clone();
+                        let applied_ids = self
+                            .db
+                            .run_blocking(move |db| {
+                                db.apply_review_pass_patches(&pid_apply, &updates_for_db)
+                            })
+                            .await
+                            .unwrap_or_default();
+                        let applied_set: HashSet<i64> = applied_ids.iter().copied().collect();
+                        let mut applied_json = Vec::new();
+
+                        for (cid, final_tr) in valid_updates {
+                            let Some((src, before, after, reason)) = candidate_meta.remove(&cid)
+                            else {
+                                continue;
+                            };
+                            if applied_set.contains(&cid) {
+                                if let Some(c) = all_cues_map.get_mut(&cid) {
+                                    c.translated_text = final_tr.clone();
+                                }
+                                summary.patched_cues += 1;
+                                applied_json.push(serde_json::json!({
+                                    "id": cid,
+                                    "translation": final_tr,
+                                }));
+                                summary.diffs.push(ReviewPatchDiff {
+                                    cue_id: cid,
+                                    source_text: src,
+                                    before,
+                                    after,
+                                    reason,
+                                    applied: true,
+                                    rejected_reason: None,
+                                });
+                            } else {
+                                summary.rejected_patches += 1;
+                                summary.diffs.push(ReviewPatchDiff {
+                                    cue_id: cid,
+                                    source_text: src,
+                                    before,
+                                    after,
+                                    reason,
+                                    applied: false,
+                                    rejected_reason: Some("protected_by_db_guard".to_string()),
+                                });
+                            }
+                        }
+
+                        if !applied_json.is_empty() {
+                            ws_broadcast(
+                                "translation_batch_complete",
+                                serde_json::json!({
+                                    "project_id": project.id,
+                                    "job_id": job_id,
+                                    "phase": "reviewing",
+                                    "results": applied_json,
+                                }),
+                            );
+                        }
+                    }
+
+                    summary.chunks_completed += 1;
+                }
+
+                if cancelled_in_review {
+                    self.mark_cancelled(&job_id, &project.id, &ws_broadcast).await;
+                    return;
+                }
+            }
+
+            review_summary = Some(summary);
+        }
+
         let auto_saved_path = self.try_auto_save(&project, &cfg, &all_cues_map).await;
 
         let pid_cp = project.id.clone();
@@ -1583,6 +1865,7 @@ impl TranslationQueueManager {
             j.untranslated_cues = still_untranslated_ids.len();
             j.untranslated_cue_ids = still_untranslated_ids.clone();
             j.current_batch = total_batches;
+            j.review_summary = review_summary.clone();
         }
         self.controls.write().await.remove(&job_id);
         self.record_finished_job(&job_id).await;
@@ -1606,6 +1889,7 @@ impl TranslationQueueManager {
                 "untranslated_cues": still_untranslated_ids.len(),
                 "untranslated_cue_ids": still_untranslated_ids,
                 "auto_saved_path": auto_saved_path,
+                "review_summary": review_summary,
             }),
         );
     }
@@ -2533,6 +2817,202 @@ mod tests {
         cfg
     }
 
+    #[tokio::test]
+    async fn run_job_second_pass_review_off_by_default_makes_no_review_calls() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let pass1_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": { "content": "[{\"id\": 1, \"translation\": \"مرحباً بك\"}]" }
+            })))
+            .mount(&pass1_server)
+            .await;
+
+        let review_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": { "content": "[{\"id\": 1, \"translation\": \"أهلاً بك\", \"reason\": \"meaning\"}]" }
+            })))
+            .expect(0)
+            .mount(&review_server)
+            .await;
+
+        let (_dir, mgr) = make_manager();
+        let project = test_project(
+            "p-rev-off",
+            vec![SubtitleCue {
+                id: 1,
+                start_ms: 0,
+                end_ms: 1500,
+                text: "Hello there".to_string(),
+                ..Default::default()
+            }],
+        );
+        mgr.db.save_project(&project).expect("save project");
+
+        let mut cfg = test_config(None);
+        cfg.provider = ProviderId::Ollama;
+        cfg.endpoint_url = Some(pass1_server.uri());
+        cfg.model = "qwen2.5:7b".to_string();
+        cfg.use_translation_cache = false;
+        cfg.bidi_rlm_anchor = false;
+        cfg.second_pass_review.model_override = Some(subnova_core::ReviewModelOverride {
+            provider: Some(ProviderId::Ollama),
+            model: Some("reviewer:26b".to_string()),
+            endpoint_url: Some(review_server.uri()),
+            ..Default::default()
+        });
+        assert!(!cfg.second_pass_review.enabled);
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+        for _ in 0..100 {
+            if let Some(j) = mgr.jobs.read().await.get(&job.id).cloned() {
+                if matches!(j.status, JobStatus::Completed | JobStatus::Failed) {
+                    assert_eq!(j.status, JobStatus::Completed);
+                    assert!(j.review_summary.is_none());
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let reloaded = mgr.db.get_project("p-rev-off").expect("db").expect("proj");
+        assert_eq!(reloaded.cues[0].translated_text, "مرحباً بك");
+    }
+
+    #[tokio::test]
+    async fn run_job_second_pass_review_uses_separate_model_protects_cues_and_snapshots() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let pass1_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": {
+                    "content": "[{\"id\": 1, \"translation\": \"{\\\\i1}ساعدا كيل!{\\\\i0}\"},{\"id\": 5, \"translation\": \"انتبه الآن\"}]"
+                }
+            })))
+            .mount(&pass1_server)
+            .await;
+
+        let review_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": {
+                    "content": "[{\"id\": 1, \"translation\": \"{\\\\i1}ساعد كايل!{\\\\i0}\", \"reason\": \"gender\"},{\"id\": 2, \"translation\": \"تغيير مرفوض\", \"reason\": \"meaning\"},{\"id\": 3, \"translation\": \"تغيير مقفل\", \"reason\": \"meaning\"},{\"id\": 4, \"translation\": \"تغيير يدوي\", \"reason\": \"meaning\"},{\"id\": 5, \"translation\": \"وقف هون\", \"reason\": \"grammar\"}]"
+                }
+            })))
+            .expect(1)
+            .mount(&review_server)
+            .await;
+
+        let (_dir, mgr) = make_manager();
+        let project = test_project(
+            "p-rev-on",
+            vec![
+                SubtitleCue {
+                    id: 1,
+                    start_ms: 0,
+                    end_ms: 1500,
+                    text: "{\\i1}Help Kael!{\\i0}".to_string(),
+                    review_status: CueReviewStatus::Draft,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 2,
+                    start_ms: 1500,
+                    end_ms: 3000,
+                    text: "Reviewed cue".to_string(),
+                    translated_text: "نص مراجع لا يمس".to_string(),
+                    review_status: CueReviewStatus::Reviewed,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 3,
+                    start_ms: 3000,
+                    end_ms: 4500,
+                    text: "Locked cue".to_string(),
+                    translated_text: "نص مقفل لا يمس".to_string(),
+                    review_status: CueReviewStatus::Locked,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 4,
+                    start_ms: 4500,
+                    end_ms: 6000,
+                    text: "Manual cue".to_string(),
+                    translated_text: "نص يدوي لا يمس".to_string(),
+                    review_status: CueReviewStatus::Draft,
+                    manually_edited: true,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 5,
+                    start_ms: 6000,
+                    end_ms: 7500,
+                    text: "Watch out now".to_string(),
+                    review_status: CueReviewStatus::Draft,
+                    ..Default::default()
+                },
+            ],
+        );
+        mgr.db.save_project(&project).expect("save project");
+
+        let mut cfg = test_config(None);
+        cfg.provider = ProviderId::Ollama;
+        cfg.endpoint_url = Some(pass1_server.uri());
+        cfg.model = "draft-model:e4b".to_string();
+        cfg.use_translation_cache = false;
+        cfg.bidi_rlm_anchor = false;
+        cfg.second_pass_review = subnova_core::SecondPassReviewConfig {
+            enabled: true,
+            chunk_size: 25,
+            model_override: Some(subnova_core::ReviewModelOverride {
+                provider: Some(ProviderId::Ollama),
+                model: Some("review-model:26b".to_string()),
+                endpoint_url: Some(review_server.uri()),
+                ..Default::default()
+            }),
+        };
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+        let mut final_summary = None;
+        for _ in 0..120 {
+            if let Some(j) = mgr.jobs.read().await.get(&job.id).cloned() {
+                if matches!(j.status, JobStatus::Completed | JobStatus::Failed) {
+                    assert_eq!(j.status, JobStatus::Completed);
+                    final_summary = j.review_summary;
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+
+        let summary = final_summary.expect("review summary present");
+        assert!(summary.enabled);
+        assert_eq!(summary.patched_cues, 1);
+        assert!(summary.rejected_patches >= 4);
+        assert!(summary.skipped_protected_cues >= 3);
+        assert!(summary.snapshot_id.is_some());
+
+        let reloaded = mgr.db.get_project("p-rev-on").expect("db").expect("proj");
+        assert_eq!(reloaded.cues[0].translated_text, "{\\i1}ساعد كايل!{\\i0}");
+        assert_eq!(reloaded.cues[1].translated_text, "نص مراجع لا يمس");
+        assert_eq!(reloaded.cues[2].translated_text, "نص مقفل لا يمس");
+        assert_eq!(reloaded.cues[3].translated_text, "نص يدوي لا يمس");
+        // Dialect patch on cue 5 was rejected by gate, so Pass 1 draft stays verbatim.
+        assert_eq!(reloaded.cues[4].translated_text, "انتبه الآن");
+        let snaps = mgr.db.list_project_snapshots("p-rev-on").expect("snaps");
+        assert!(snaps.iter().any(|s| s.trigger_type == "auto_review"));
+    }
+
     #[test]
     fn estimate_tokens_cost_excludes_locked_cues() {
         let (_dir, mgr) = make_manager();
@@ -3019,6 +3499,7 @@ mod tests {
             current_batch: 1,
             total_batches: 1,
             error_message: None,
+            review_summary: None,
         };
         mgr.jobs.write().await.insert("active-1".to_string(), active_job);
 
@@ -3067,6 +3548,7 @@ mod tests {
                 current_batch: 0,
                 total_batches: 1,
                 error_message: None,
+                review_summary: None,
             },
         );
         mgr.controls.write().await.insert(
@@ -3093,6 +3575,7 @@ mod tests {
                 current_batch: 0,
                 total_batches: 1,
                 error_message: None,
+                review_summary: None,
             },
         );
 
@@ -3119,6 +3602,7 @@ mod tests {
                     current_batch: 1,
                     total_batches: 1,
                     error_message: None,
+                    review_summary: None,
                 },
             );
             mgr.controls.write().await.insert(
@@ -3465,6 +3949,7 @@ mod parallel_wave_tests {
                 current_batch: 2,
                 total_batches: 5,
                 error_message: None,
+                review_summary: None,
             },
         );
 

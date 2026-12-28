@@ -294,6 +294,7 @@ pub async fn update_cue(
         start_ms: req.start_ms,
         end_ms: req.end_ms,
         text: req.text,
+        manually_edited: req.translated_text.as_ref().map(|_| true),
         translated_text: req.translated_text,
         speaker: req.speaker,
         review_status: req.review_status,

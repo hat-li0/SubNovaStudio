@@ -48,6 +48,9 @@ export const AIProviderPanel: React.FC = () => {
   const setUseTranslationCache = useSettingsStore((s) => s.setUseTranslationCache);
   const setEnableVlmContext = useSettingsStore((s) => s.setEnableVlmContext);
   const setVlmMaxCueChars = useSettingsStore((s) => s.setVlmMaxCueChars);
+  const setSecondPassReview = useSettingsStore((s) => s.setSecondPassReview);
+  const storedEndpoints = useSettingsStore((s) => s.endpoints);
+  const storedApiKeys = useSettingsStore((s) => s.apiKeys);
   const setArabicFontName = useSettingsStore((s) => s.setArabicFontName);
   const linkedWork = useWorksStore((s) => s.linkedWork);
   const openStudio = useWorksStore((s) => s.openStudio);
@@ -66,6 +69,8 @@ export const AIProviderPanel: React.FC = () => {
   const setGridFilterMode = useProjectStore((s) => s.setGridFilterMode);
   const speakerClassifyProgress = useProjectStore((s) => s.speakerClassifyProgress);
   const openSpeakerReviewModal = useProjectStore((s) => s.openSpeakerReviewModal);
+  const lastReviewSummary = useProjectStore((s) => s.lastReviewSummary);
+  const setReviewDiffModalOpen = useProjectStore((s) => s.setReviewDiffModalOpen);
   const speakerStats = useMemo(() => computeCueLabelStats(cues), [cues]);
   const isSpeakerClassifyRunning = Boolean(
     currentProject &&
@@ -608,6 +613,130 @@ export const AIProviderPanel: React.FC = () => {
               sourceHeaderFonts={listAssHeaderFonts(currentProject?.raw_ass_header)}
             />
           </Suspense>
+        )}
+      </div>
+
+      {/* Second-Pass Review (Off by Default) */}
+      <div className="flex flex-col gap-2 bg-studio-canvas p-2.5 rounded-panel border border-studio-border">
+        <label className="flex items-center justify-between gap-2 cursor-pointer">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Sparkles className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+            <span className="text-xs font-semibold text-studio-primary truncate">
+              {t('reviewPassTitle')}
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            disabled={isTranslating}
+            checked={Boolean(config.second_pass_review?.enabled)}
+            onChange={(e) => setSecondPassReview({ enabled: e.target.checked })}
+            className="rounded border-studio-border bg-studio-elevated accent-violet-500 cursor-pointer w-4 h-4 shrink-0 disabled:opacity-50"
+          />
+        </label>
+        <p className="text-[11px] text-studio-secondary leading-relaxed">
+          {t('reviewPassDesc')}
+        </p>
+        {config.second_pass_review?.enabled && (
+          <div className="flex flex-col gap-2 pt-1.5 border-t border-studio-border-subtle text-xs">
+            <label className="flex items-center justify-between gap-2">
+              <span className="text-studio-secondary">{t('reviewPassChunkSize')}</span>
+              <input
+                type="number"
+                min={20}
+                max={30}
+                disabled={isTranslating}
+                value={config.second_pass_review.chunk_size ?? 25}
+                onChange={(e) => setSecondPassReview({ chunk_size: Number(e.target.value) })}
+                className="w-20 bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-xs text-studio-primary font-mono text-center outline-none focus:border-violet-500"
+              />
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={isTranslating}
+                checked={Boolean(config.second_pass_review.model_override)}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    const p = config.provider;
+                    setSecondPassReview({
+                      model_override: {
+                        provider: p,
+                        model: config.model,
+                        endpoint_url: (storedEndpoints[p] || config.endpoint_url || '').trim() || undefined,
+                        api_key: (storedApiKeys[p] || config.api_key || '').trim() || undefined,
+                      },
+                    });
+                  } else {
+                    setSecondPassReview({ model_override: null });
+                  }
+                }}
+                className="accent-violet-500"
+              />
+              <span className="text-studio-primary">{t('reviewPassSeparateModel')}</span>
+            </label>
+            {config.second_pass_review.model_override && (
+              <div className="grid grid-cols-1 gap-1.5 pt-1">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-studio-secondary">{t('reviewPassProvider')}</span>
+                  <select
+                    disabled={isTranslating}
+                    value={config.second_pass_review.model_override.provider || config.provider}
+                    onChange={(e) => {
+                      const nextProvider = e.target.value as typeof config.provider;
+                      setSecondPassReview({
+                        model_override: {
+                          ...config.second_pass_review?.model_override,
+                          provider: nextProvider,
+                          endpoint_url: (storedEndpoints[nextProvider] || '').trim() || undefined,
+                          api_key: (storedApiKeys[nextProvider] || '').trim() || undefined,
+                        },
+                      });
+                    }}
+                    className="bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-xs text-studio-primary outline-none focus:border-violet-500"
+                  >
+                    <option value="ollama">Ollama</option>
+                    <option value="lmstudio">LM Studio</option>
+                    <option value="llamacpp">llama.cpp</option>
+                    <option value="vllm">vLLM</option>
+                    <option value="embedded">Embedded</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="claude">Claude</option>
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="groq">Groq</option>
+                    <option value="openrouter">OpenRouter</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-studio-secondary">{t('reviewPassModel')}</span>
+                  <input
+                    type="text"
+                    disabled={isTranslating}
+                    value={config.second_pass_review.model_override.model || ''}
+                    onChange={(e) =>
+                      setSecondPassReview({
+                        model_override: {
+                          ...config.second_pass_review?.model_override,
+                          model: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder={config.model}
+                    className="bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-xs text-studio-primary font-mono outline-none focus:border-violet-500"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+        {lastReviewSummary && lastReviewSummary.patched_cues > 0 && (
+          <button
+            type="button"
+            onClick={() => setReviewDiffModalOpen(true)}
+            className="w-full py-1.5 rounded-control text-xs font-medium border border-violet-700/60 bg-violet-950/40 text-violet-200 hover:bg-violet-900/50 transition-colors"
+          >
+            {t('reviewPassOpenDiff', { count: lastReviewSummary.patched_cues })}
+          </button>
         )}
       </div>
 

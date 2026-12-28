@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Project, SubtitleCue, QAWarning, TranslationJob, GlossaryEntry, CueReviewStatus, CueDeltaEvent, CueDeltaPatch, GenderLabel, LabelSource, SpeakerClassifyProgressEvent } from '../core/types';
+import { Project, SubtitleCue, QAWarning, TranslationJob, GlossaryEntry, CueReviewStatus, CueDeltaEvent, CueDeltaPatch, GenderLabel, LabelSource, SpeakerClassifyProgressEvent, SecondPassReviewSummary } from '../core/types';
 import { api } from '../services/api';
 import { useHistoryStore } from './historyStore';
 import { useToastStore } from './toastStore';
@@ -16,6 +16,8 @@ interface ProjectState {
   activeJob: TranslationJob | null;
   speakerClassifyProgress: SpeakerClassifyProgressEvent | null;
   isSpeakerReviewModalOpen: boolean;
+  lastReviewSummary: SecondPassReviewSummary | null;
+  isReviewDiffModalOpen: boolean;
   qaWarnings: QAWarning[];
   isSaving: boolean;
   isDirty: boolean;
@@ -47,6 +49,8 @@ interface ProjectState {
   setSpeakerClassifyProgress: (progress: SpeakerClassifyProgressEvent | null) => void;
   openSpeakerReviewModal: () => void;
   closeSpeakerReviewModal: () => void;
+  setLastReviewSummary: (summary: SecondPassReviewSummary | null) => void;
+  setReviewDiffModalOpen: (open: boolean) => void;
   setSearchTerm: (term: string) => void;
   setReplaceTerm: (term: string) => void;
   setGridFilterMode: (mode: GridFilterMode) => void;
@@ -114,6 +118,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   activeJob: null,
   speakerClassifyProgress: null,
   isSpeakerReviewModalOpen: false,
+  lastReviewSummary: null,
+  isReviewDiffModalOpen: false,
   qaWarnings: [],
   isSaving: false,
   isDirty: false,
@@ -144,6 +150,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       qaWarnings: [],
       activeJob: null,
       speakerClassifyProgress: null,
+      lastReviewSummary: null,
+      isReviewDiffModalOpen: false,
       saveError: null,
       isDirty: false,
       lastCueSeq: 0,
@@ -579,6 +587,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   setSpeakerClassifyProgress: (speakerClassifyProgress) => set({ speakerClassifyProgress }),
   openSpeakerReviewModal: () => set({ isSpeakerReviewModalOpen: true }),
   closeSpeakerReviewModal: () => set({ isSpeakerReviewModalOpen: false }),
+  setLastReviewSummary: (lastReviewSummary) => set({ lastReviewSummary }),
+  setReviewDiffModalOpen: (isReviewDiffModalOpen) => set({ isReviewDiffModalOpen }),
   setSearchTerm: (searchTerm) => set({ searchTerm }),
   setReplaceTerm: (replaceTerm) => set({ replaceTerm }),
   setGridFilterMode: (gridFilterMode) => set({ gridFilterMode }),

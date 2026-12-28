@@ -55,6 +55,7 @@ fn make_test_config(endpoint: &str) -> TranslationConfig {
         isolated_retry: false,
         enable_vlm_context: false,
         vlm_max_cue_chars: None,
+        second_pass_review: subnova_core::SecondPassReviewConfig::default(),
     }
 }
 

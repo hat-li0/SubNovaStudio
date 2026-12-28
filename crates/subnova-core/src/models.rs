@@ -268,6 +268,8 @@ pub struct SubtitleCue {
     pub label_confidence: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_source: Option<LabelSource>,
+    #[serde(default)]
+    pub manually_edited: bool,
 }
 
 fn default_style() -> Option<String> {
@@ -444,6 +446,8 @@ pub struct TranslationConfig {
     pub enable_vlm_context: bool,
     #[serde(default)]
     pub vlm_max_cue_chars: Option<usize>,
+    #[serde(default)]
+    pub second_pass_review: SecondPassReviewConfig,
 }
 
 fn default_model() -> String {
@@ -512,6 +516,8 @@ pub struct TranslationJob {
     pub total_batches: usize,
     #[serde(default)]
     pub error_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_summary: Option<SecondPassReviewSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1237,6 +1243,97 @@ where
     D: serde::Deserializer<'de>,
 {
     Deserialize::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ReviewModelOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_num_ctx: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_num_batch: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_yield_ms: Option<u64>,
+}
+
+pub const REVIEW_CHUNK_SIZE_MIN: usize = 20;
+pub const REVIEW_CHUNK_SIZE_MAX: usize = 30;
+pub const REVIEW_CHUNK_SIZE_DEFAULT: usize = 25;
+
+fn default_review_chunk_size() -> usize {
+    REVIEW_CHUNK_SIZE_DEFAULT
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SecondPassReviewConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_review_chunk_size")]
+    pub chunk_size: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_override: Option<ReviewModelOverride>,
+}
+
+impl Default for SecondPassReviewConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            chunk_size: REVIEW_CHUNK_SIZE_DEFAULT,
+            model_override: None,
+        }
+    }
+}
+
+impl SecondPassReviewConfig {
+    pub fn clamped_chunk_size(&self) -> usize {
+        self.chunk_size
+            .clamp(REVIEW_CHUNK_SIZE_MIN, REVIEW_CHUNK_SIZE_MAX)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReviewPatchDiff {
+    pub cue_id: i64,
+    pub source_text: String,
+    pub before: String,
+    pub after: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub applied: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct SecondPassReviewSummary {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub chunks_total: usize,
+    #[serde(default)]
+    pub chunks_completed: usize,
+    #[serde(default)]
+    pub reviewed_cues: usize,
+    #[serde(default)]
+    pub patched_cues: usize,
+    #[serde(default)]
+    pub rejected_patches: usize,
+    #[serde(default)]
+    pub skipped_protected_cues: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<String>,
+    #[serde(default)]
+    pub diffs: Vec<ReviewPatchDiff>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

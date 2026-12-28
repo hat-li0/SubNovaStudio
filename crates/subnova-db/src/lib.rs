@@ -15,11 +15,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 pub const SQLITE_IN_CHUNK_SIZE: usize = 400;
-pub const CURRENT_SCHEMA_VERSION: i64 = 4;
+pub const CURRENT_SCHEMA_VERSION: i64 = 5;
 const V1_BASELINE_NAME: &str = "baseline_v1";
 const V2_SERIES_BIBLE_NAME: &str = "series_bible_v2";
 const V3_STUDIO_MULTIMODAL_NAME: &str = "studio_v21_to_v23_v3";
 const V4_SPEAKER_CLASSIFICATION_NAME: &str = "speaker_classification_v4";
+const V5_MANUAL_EDIT_TRACKING_NAME: &str = "manual_edit_tracking_v5";
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -135,6 +136,8 @@ impl Database {
         if needs_projects_migration || needs_v2_migration {
             let tag = if needs_projects_migration {
                 "projects_migration"
+            } else if get_user_version(&conn)? >= 4 {
+                "manual_edit_tracking_v5_migration"
             } else if get_user_version(&conn)? >= 3 {
                 "speaker_classification_v4_migration"
             } else {
@@ -159,6 +162,7 @@ impl Database {
         apply_v2_series_bible(conn)?;
         apply_v3_multimodal(conn)?;
         apply_v4_speaker_classification(conn)?;
+        apply_v5_manual_edit_tracking(conn)?;
         Ok(())
     }
 }
@@ -609,6 +613,27 @@ fn apply_v4_speaker_classification(conn: &Connection) -> DbResult<()> {
         rusqlite::params![4i64, V4_SPEAKER_CLASSIFICATION_NAME, unix_timestamp_secs()],
     )?;
 
+    if get_user_version(conn)? < 4 {
+        conn.pragma_update(None, "user_version", 4i64)?;
+    }
+
+    Ok(())
+}
+
+fn apply_v5_manual_edit_tracking(conn: &Connection) -> DbResult<()> {
+    let cue_cols = table_columns(conn, "cues")?;
+    if !cue_cols.contains("manually_edited") {
+        conn.execute(
+            "ALTER TABLE cues ADD COLUMN manually_edited INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params![5i64, V5_MANUAL_EDIT_TRACKING_NAME, unix_timestamp_secs()],
+    )?;
+
     if get_user_version(conn)? < CURRENT_SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     }
@@ -742,6 +767,7 @@ mod tests {
             assert!(cue_cols.contains("addressee_gender"));
             assert!(cue_cols.contains("label_confidence"));
             assert!(cue_cols.contains("label_source"));
+            assert!(cue_cols.contains("manually_edited"));
             let proj_cols = table_columns(&conn, "projects").unwrap();
             assert!(proj_cols.contains("speaker_map_json"));
         }
@@ -752,5 +778,47 @@ mod tests {
             let conn = db.conn().unwrap();
             assert_eq!(get_user_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
         }
+    }
+
+    #[test]
+    fn v4_database_upgrades_cleanly_to_v5_with_manually_edited() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test_v4_upgrade.sqlite3");
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            ensure_schema_migrations_table(&conn).unwrap();
+            apply_v1_baseline(&conn).unwrap();
+            apply_v2_series_bible(&conn).unwrap();
+            apply_v3_multimodal(&conn).unwrap();
+            apply_v4_speaker_classification(&conn).unwrap();
+            assert_eq!(get_user_version(&conn).unwrap(), 4);
+            conn.execute(
+                "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p1', 'Proj', 0, 0)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO cues (id, project_id, start_ms, end_ms, text, translated_text) VALUES (1, 'p1', 0, 1000, 'Hi', 'مرحبا')",
+                [],
+            )
+            .unwrap();
+            let cue_cols = table_columns(&conn, "cues").unwrap();
+            assert!(!cue_cols.contains("manually_edited"));
+        }
+
+        let db = Database::open(&db_path).unwrap();
+        let conn = db.conn().unwrap();
+        assert_eq!(get_user_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+        let cue_cols = table_columns(&conn, "cues").unwrap();
+        assert!(cue_cols.contains("manually_edited"));
+        let manually_edited: i64 = conn
+            .query_row(
+                "SELECT manually_edited FROM cues WHERE project_id = 'p1' AND id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(manually_edited, 0);
     }
 }

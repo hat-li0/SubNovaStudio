@@ -195,7 +195,6 @@ fn v3_to_v4_migration_backs_up_and_adds_nullable_columns() {
         .query_row("PRAGMA user_version;", [], |r| r.get(0))
         .unwrap();
     assert_eq!(version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(version, 4);
 
     let cols = column_names(&conn, "cues");
     for col in [
@@ -205,6 +204,7 @@ fn v3_to_v4_migration_backs_up_and_adds_nullable_columns() {
         "addressee_gender",
         "label_confidence",
         "label_source",
+        "manually_edited",
     ] {
         assert!(cols.contains(col), "missing column {col}");
     }

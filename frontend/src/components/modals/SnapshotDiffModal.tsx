@@ -16,6 +16,7 @@ const TRIGGER_LABELS: Record<string, { labelKey: TranslationKey; cls: string }> 
   manual: { labelKey: 'snapTriggerManual', cls: 'bg-studio-elevated text-studio-primary border-studio-border-strong/50' },
   auto_translate: { labelKey: 'snapTriggerTranslate', cls: 'bg-cyan-950/80 text-cyan-300 border-cyan-700/60' },
   auto_condense: { labelKey: 'snapTriggerCondense', cls: 'bg-indigo-950/80 text-indigo-300 border-indigo-700/60' },
+  auto_review: { labelKey: 'snapTriggerReview', cls: 'bg-violet-950/80 text-violet-300 border-violet-700/60' },
   auto_qa_fix: { labelKey: 'snapTriggerQaFix', cls: 'bg-amber-950/80 text-amber-300 border-amber-700/60' },
   auto_glossary: { labelKey: 'snapTriggerGlossary', cls: 'bg-emerald-950/80 text-emerald-300 border-emerald-700/60' },
 };

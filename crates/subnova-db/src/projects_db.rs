@@ -11,7 +11,7 @@ const CUE_SELECT_COLUMNS: &str = "id, start_ms, end_ms, text, translated_text, s
                    layer, margin_l, margin_r, margin_v, effect, raw_tags, review_status,
                    word_timings_json,
                    classified_speaker, speaker_gender, addressee, addressee_gender,
-                   label_confidence, label_source";
+                   label_confidence, label_source, manually_edited";
 
 fn map_cue_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SubtitleCue> {
     let word_timings = row
@@ -27,6 +27,7 @@ fn map_cue_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SubtitleCue> {
     let label_source = row
         .get::<_, Option<String>>(20)?
         .and_then(|s| LabelSource::parse(&s));
+    let manually_edited = row.get::<_, Option<i64>>(21)?.unwrap_or(0) != 0;
     Ok(SubtitleCue {
         id: row.get(0)?,
         start_ms: row.get(1)?,
@@ -51,6 +52,7 @@ fn map_cue_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SubtitleCue> {
         addressee_gender,
         label_confidence,
         label_source,
+        manually_edited,
     })
 }
 
@@ -88,6 +90,7 @@ pub struct CueUpdate {
     pub translated_text: Option<String>,
     pub speaker: Option<Option<String>>,
     pub review_status: Option<CueReviewStatus>,
+    pub manually_edited: Option<bool>,
 }
 
 impl Database {
@@ -293,8 +296,8 @@ impl Database {
                     speaker, style, layer, margin_l, margin_r, margin_v, effect, raw_tags,
                     review_status, word_timings_json,
                     classified_speaker, speaker_gender, addressee, addressee_gender,
-                    label_confidence, label_source
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+                    label_confidence, label_source, manually_edited
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
                 ",
             )?;
             for cue in &project.cues {
@@ -326,6 +329,7 @@ impl Database {
                     norm.addressee_gender.map(|g| g.as_str()),
                     norm.label_confidence.map(|v| v as f64),
                     norm.label_source.map(|s| s.as_str()),
+                    i64::from(norm.manually_edited),
                 ])?;
             }
         }
@@ -413,12 +417,15 @@ impl Database {
         if let Some(rs) = patch.review_status {
             cue.review_status = rs;
         }
+        if let Some(me) = patch.manually_edited {
+            cue.manually_edited = me;
+        }
 
         tx.execute(
             "
             UPDATE cues
-            SET start_ms = ?1, end_ms = ?2, text = ?3, translated_text = ?4, speaker = ?5, review_status = ?6
-            WHERE project_id = ?7 AND id = ?8
+            SET start_ms = ?1, end_ms = ?2, text = ?3, translated_text = ?4, speaker = ?5, review_status = ?6, manually_edited = ?7
+            WHERE project_id = ?8 AND id = ?9
             ",
             params![
                 cue.start_ms,
@@ -427,6 +434,7 @@ impl Database {
                 cue.translated_text,
                 cue.speaker,
                 cue.review_status.as_str(),
+                i64::from(cue.manually_edited),
                 project_id,
                 cue_id
             ],
@@ -1143,6 +1151,45 @@ impl Database {
         )?;
         tx.commit()?;
         Ok(updated)
+    }
+
+    /// Applies second-pass review patches atomically while refusing to overwrite
+    /// any cue that is `reviewed`, `locked`, or marked `manually_edited`.
+    /// Returns the cue IDs actually updated in SQLite.
+    pub fn apply_review_pass_patches(
+        &self,
+        project_id: &str,
+        patches: &[(i64, String)],
+    ) -> DbResult<Vec<i64>> {
+        if patches.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut applied_ids = Vec::new();
+        {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE cues
+                 SET translated_text = ?1
+                 WHERE project_id = ?2
+                   AND id = ?3
+                   AND COALESCE(review_status, 'draft') NOT IN ('reviewed', 'locked')
+                   AND COALESCE(manually_edited, 0) = 0",
+            )?;
+            for (cue_id, tr) in patches {
+                if stmt.execute(params![tr, project_id, cue_id])? > 0 {
+                    applied_ids.push(*cue_id);
+                }
+            }
+        }
+        if !applied_ids.is_empty() {
+            tx.execute(
+                "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+                params![now_unix_secs(), project_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(applied_ids)
     }
 
     pub fn create_project_snapshot(
@@ -1879,6 +1926,109 @@ mod tests {
         let allowed = db.update_cue_timing(&pid, 2, 1500, 4600, false).unwrap().unwrap();
         assert_eq!(allowed.start_ms, 1500);
         assert_eq!(allowed.end_ms, 4600);
+    }
+
+    #[test]
+    fn apply_review_pass_patches_protects_reviewed_locked_and_manual_cues() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("review_guard.sqlite3")).unwrap();
+        let pid = "p-review-guard".to_string();
+        let proj = Project {
+            id: pid.clone(),
+            name: "Review Guard Test".to_string(),
+            work_id: None,
+            series_bible_id: None,
+            media_path: None,
+            media_filename: None,
+            media_duration_sec: None,
+            source_dir: None,
+            original_filename: None,
+            raw_ass_header: None,
+            source_lang: "English".to_string(),
+            target_lang: "Arabic".to_string(),
+            style_preset: "modern_standard_arabic".to_string(),
+            created_at: 0.0,
+            updated_at: 0.0,
+            cues: vec![
+                SubtitleCue {
+                    id: 1,
+                    start_ms: 0,
+                    end_ms: 1000,
+                    text: "Draft line".to_string(),
+                    translated_text: "مسودة".to_string(),
+                    review_status: CueReviewStatus::Draft,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 2,
+                    start_ms: 1000,
+                    end_ms: 2000,
+                    text: "Reviewed line".to_string(),
+                    translated_text: "مراجعة".to_string(),
+                    review_status: CueReviewStatus::Reviewed,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 3,
+                    start_ms: 2000,
+                    end_ms: 3000,
+                    text: "Locked line".to_string(),
+                    translated_text: "مقفلة".to_string(),
+                    review_status: CueReviewStatus::Locked,
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 4,
+                    start_ms: 3000,
+                    end_ms: 4000,
+                    text: "Manual draft line".to_string(),
+                    translated_text: "تعديل يدوي".to_string(),
+                    review_status: CueReviewStatus::Draft,
+                    manually_edited: true,
+                    ..Default::default()
+                },
+            ],
+            glossary: vec![],
+            speaker_map: HashMap::new(),
+        };
+        db.save_project(&proj).unwrap();
+
+        let applied = db
+            .apply_review_pass_patches(
+                &pid,
+                &[
+                    (1, "مسودة مصححة".to_string()),
+                    (2, "محاولة تغيير مراجعة".to_string()),
+                    (3, "محاولة تغيير مقفلة".to_string()),
+                    (4, "محاولة تغيير يدوية".to_string()),
+                ],
+            )
+            .unwrap();
+        assert_eq!(applied, vec![1]);
+
+        let reloaded = db.get_project(&pid).unwrap().unwrap();
+        assert_eq!(reloaded.cues[0].translated_text, "مسودة مصححة");
+        assert_eq!(reloaded.cues[1].translated_text, "مراجعة");
+        assert_eq!(reloaded.cues[2].translated_text, "مقفلة");
+        assert_eq!(reloaded.cues[3].translated_text, "تعديل يدوي");
+
+        db.update_cue(
+            &pid,
+            1,
+            CueUpdate {
+                translated_text: Some("تحرير المستخدم".to_string()),
+                manually_edited: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let applied2 = db
+            .apply_review_pass_patches(&pid, &[(1, "كتابة فوق المستخدم".to_string())])
+            .unwrap();
+        assert!(applied2.is_empty());
+        let reloaded2 = db.get_project(&pid).unwrap().unwrap();
+        assert_eq!(reloaded2.cues[0].translated_text, "تحرير المستخدم");
+        assert!(reloaded2.cues[0].manually_edited);
     }
 
     #[test]

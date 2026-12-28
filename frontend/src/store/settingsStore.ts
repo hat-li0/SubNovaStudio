@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { ProviderModelInfo, StylePreset, TranslationConfig, TranslationPresetId, TranslationPresetSpec } from '../core/types';
+import { ProviderModelInfo, SecondPassReviewConfig, StylePreset, TranslationConfig, TranslationPresetId, TranslationPresetSpec } from '../core/types';
 import type { BackendKind, HardwareCapabilities } from '../core/localAiTypes';
 import {
   isTauriRuntime,
@@ -223,6 +223,7 @@ interface SettingsState {
   setUseTranslationCache: (enabled: boolean) => void;
   setEnableVlmContext: (enabled: boolean) => void;
   setVlmMaxCueChars: (maxChars: number) => void;
+  setSecondPassReview: (patch: Partial<SecondPassReviewConfig>) => void;
   setArabicFontName: (font: string) => void;
   setAvailableModels: (models: string[]) => void;
   setAvailableModelDetails: (details: ProviderModelInfo[]) => void;
@@ -436,6 +437,11 @@ const defaultConfig: TranslationConfig = {
   use_translation_cache: true,
   enable_vlm_context: false,
   vlm_max_cue_chars: 32,
+  second_pass_review: {
+    enabled: false,
+    chunk_size: 25,
+    model_override: null,
+  },
   arabic_font_name: DEFAULT_ARABIC_FONT,
 };
 
@@ -1028,6 +1034,24 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setVlmMaxCueChars: (maxChars) => {
     const clamped = Number.isFinite(maxChars) ? Math.max(4, Math.min(120, Math.round(maxChars))) : 32;
     const updated = { ...get().config, vlm_max_cue_chars: clamped };
+    saveConfigToStorage(updated);
+    set({ config: updated });
+  },
+
+  setSecondPassReview: (patch) => {
+    const cur = get().config.second_pass_review ?? { enabled: false, chunk_size: 25, model_override: null };
+    const nextChunk =
+      patch.chunk_size !== undefined && Number.isFinite(patch.chunk_size)
+        ? Math.max(20, Math.min(30, Math.round(patch.chunk_size)))
+        : cur.chunk_size;
+    const updated: TranslationConfig = {
+      ...get().config,
+      second_pass_review: {
+        ...cur,
+        ...patch,
+        chunk_size: nextChunk,
+      },
+    };
     saveConfigToStorage(updated);
     set({ config: updated });
   },
