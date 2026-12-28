@@ -96,6 +96,8 @@ pub struct SaveSubtitleDiskRequest {
     pub font_size: u32,
     #[serde(default = "default_true")]
     pub preserve_source_style: bool,
+    #[serde(default = "default_true")]
+    pub bidi_rlm_anchor: bool,
 }
 
 fn default_ass() -> String {
@@ -126,6 +128,8 @@ pub struct ExportQuery {
     pub font_size: u32,
     #[serde(default = "default_true")]
     pub preserve_source_style: bool,
+    #[serde(default = "default_true")]
+    pub bidi_rlm_anchor: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -487,7 +491,7 @@ pub async fn save_subtitle_to_disk(
             font_size: req.font_size,
             preserve_source_style: req.preserve_source_style,
             raw_ass_header: proj.raw_ass_header.clone(),
-            bidi_rlm_anchor: true,
+            bidi_rlm_anchor: req.bidi_rlm_anchor,
             remap_latin_fonts: true,
             fps: 23.976,
         },
@@ -689,7 +693,7 @@ pub async fn export_subtitle_download(
             font_size: query.font_size,
             preserve_source_style: query.preserve_source_style,
             raw_ass_header: proj.raw_ass_header.clone(),
-            bidi_rlm_anchor: true,
+            bidi_rlm_anchor: query.bidi_rlm_anchor,
             remap_latin_fonts: true,
             fps: 23.976,
         },
@@ -833,5 +837,49 @@ mod tests {
 
         let set: CueUpdateRequest = serde_json::from_str(r#"{"speaker":"Alice"}"#).unwrap();
         assert_eq!(set.speaker, Some(Some("Alice".to_string())));
+    }
+
+    #[test]
+    fn export_requests_default_bidi_rlm_anchor_to_true_and_respect_override() {
+        use super::{ExportQuery, SaveSubtitleDiskRequest};
+        use subnova_core::SubtitleCue;
+        use subnova_subtitles::{serialize_subtitles, SerializeOptions, SubtitleFormat};
+
+        let disk_default: SaveSubtitleDiskRequest = serde_json::from_str("{}").unwrap();
+        assert!(disk_default.bidi_rlm_anchor);
+        let disk_true: SaveSubtitleDiskRequest =
+            serde_json::from_str(r#"{"bidi_rlm_anchor":true}"#).unwrap();
+        assert!(disk_true.bidi_rlm_anchor);
+        let disk_false: SaveSubtitleDiskRequest =
+            serde_json::from_str(r#"{"bidi_rlm_anchor":false}"#).unwrap();
+        assert!(!disk_false.bidi_rlm_anchor);
+
+        let query_default: ExportQuery = serde_json::from_str("{}").unwrap();
+        assert!(query_default.bidi_rlm_anchor);
+        let query_true: ExportQuery =
+            serde_json::from_str(r#"{"bidi_rlm_anchor":true}"#).unwrap();
+        assert!(query_true.bidi_rlm_anchor);
+        let query_false: ExportQuery =
+            serde_json::from_str(r#"{"bidi_rlm_anchor":false}"#).unwrap();
+        assert!(!query_false.bidi_rlm_anchor);
+
+        let cue = SubtitleCue {
+            id: 1,
+            start_ms: 0,
+            end_ms: 2000,
+            text: "Hello!".to_string(),
+            translated_text: r"{\an8}مرحبا!".to_string(),
+            style: Some("Default".to_string()),
+            ..Default::default()
+        };
+        let ass = serialize_subtitles(SubtitleFormat::Ass, &[cue], &SerializeOptions::default());
+        let dialogue = ass
+            .lines()
+            .find(|l| l.starts_with("Dialogue:"))
+            .expect("expected dialogue line");
+        assert!(
+            dialogue.contains("{\\an8}\u{200F}مرحبا!\u{200F}"),
+            "expected RLM anchor in serialized ASS: {dialogue}"
+        );
     }
 }

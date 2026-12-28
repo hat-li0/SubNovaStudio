@@ -632,7 +632,7 @@ fn taa_marbuta_pronoun_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     subnova_core::static_regex(
         &RE,
-        r"([\u{0621}-\u{064A}])ة(هم|ها|هن|كم|كن|نا|ه)($|[\s،؛؟!.,:;\-—…\u{200F}\u{200E}])",
+        r#"([\u{0621}-\u{064A}])ة(هم|ها|هن|كم|كن|نا|ه|ي)($|[\s،؛؟!.,:;\-—…\u{200F}\u{200E}»"'()\[\]])"#,
     )
 }
 
@@ -841,60 +841,71 @@ pub fn canonicalize_arabic_bidi(masked: &str) -> (String, usize) {
     }
 }
 
-pub fn anchor_arabic_bidi(text: &str) -> String {
+fn anchor_single_arabic_segment(seg: &str) -> String {
     let rlm = '\u{200F}';
+    if let Some(vec_re) = vector_span_re() {
+        if vec_re.is_match(seg) {
+            let remainder = vec_re.replace_all(seg, "");
+            let stripped = any_ass_tag_re().map_or(
+                std::borrow::Cow::Borrowed(remainder.as_ref()),
+                |re| re.replace_all(&remainder, ""),
+            );
+            if stripped.trim().is_empty() {
+                return seg.to_string();
+            }
+        }
+    }
+    let visible_line = any_ass_tag_re()
+        .map_or(std::borrow::Cow::Borrowed(seg), |re| re.replace_all(seg, ""));
+    let has_arabic = visible_line
+        .chars()
+        .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+    if !has_arabic {
+        return seg.to_string();
+    }
+
+    let cleaned = seg.trim_start_matches(rlm);
+    let lead_end = leading_tags_re()
+        .and_then(|re| re.find(cleaned))
+        .map(|m| m.end())
+        .unwrap_or(0);
+    let trail_start = if lead_end < cleaned.len() {
+        trailing_tags_re()
+            .and_then(|re| re.find(&cleaned[lead_end..]))
+            .map(|m| lead_end + m.start())
+            .unwrap_or(cleaned.len())
+    } else {
+        cleaned.len()
+    };
+    let leading = &cleaned[..lead_end];
+    let trailing = &cleaned[trail_start..];
+    let mut mid = cleaned[lead_end..trail_start].to_string();
+
+    if !mid.starts_with(rlm) {
+        mid.insert(0, rlm);
+    }
+    let trimmed_mid = mid.trim_end();
+    if let Some(last) = trimmed_mid.chars().last() {
+        if is_sentence_end_punct(last) {
+            let trailing_ws = &mid[trimmed_mid.len()..];
+            mid = format!("{trimmed_mid}{rlm}{trailing_ws}");
+        }
+    }
+    format!("{leading}{mid}{trailing}")
+}
+
+pub fn anchor_arabic_bidi(text: &str) -> String {
     let mut lines_out = Vec::new();
     for line in text.lines() {
-        if let Some(vec_re) = vector_span_re() {
-            if vec_re.is_match(line) {
-                let remainder = vec_re.replace_all(line, "");
-                let stripped = any_ass_tag_re().map_or(
-                    std::borrow::Cow::Borrowed(remainder.as_ref()),
-                    |re| re.replace_all(&remainder, ""),
-                );
-                if stripped.trim().is_empty() {
-                    lines_out.push(line.to_string());
-                    continue;
-                }
-            }
-        }
-        let visible_line = any_ass_tag_re()
-            .map_or(std::borrow::Cow::Borrowed(line), |re| re.replace_all(line, ""));
-        let has_arabic = visible_line
-            .chars()
-            .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
-        if !has_arabic {
-            lines_out.push(line.to_string());
-            continue;
-        }
-
-        let lead_end = leading_tags_re()
-            .and_then(|re| re.find(line))
-            .map(|m| m.end())
-            .unwrap_or(0);
-        let trail_start = if lead_end < line.len() {
-            trailing_tags_re()
-                .and_then(|re| re.find(&line[lead_end..]))
-                .map(|m| lead_end + m.start())
-                .unwrap_or(line.len())
+        if line.contains("\\N") {
+            let segs_out: Vec<String> = line
+                .split("\\N")
+                .map(anchor_single_arabic_segment)
+                .collect();
+            lines_out.push(segs_out.join("\\N"));
         } else {
-            line.len()
-        };
-        let leading = &line[..lead_end];
-        let trailing = &line[trail_start..];
-        let mut mid = line[lead_end..trail_start].to_string();
-
-        if !mid.starts_with(rlm) {
-            mid.insert(0, rlm);
+            lines_out.push(anchor_single_arabic_segment(line));
         }
-        let trimmed_mid = mid.trim_end();
-        if let Some(last) = trimmed_mid.chars().last() {
-            if is_sentence_end_punct(last) {
-                let trailing_ws = &mid[trimmed_mid.len()..];
-                mid = format!("{trimmed_mid}{rlm}{trailing_ws}");
-            }
-        }
-        lines_out.push(format!("{leading}{mid}{trailing}"));
     }
     lines_out.join("\n")
 }
@@ -1048,6 +1059,44 @@ mod tests {
     fn anchor_arabic_bidi_skips_pure_vector_drawings() {
         let drawing = r"{\p1}m 0 0 l 100 0 100 100 0 100{\p0}";
         assert_eq!(anchor_arabic_bidi(drawing), drawing);
+    }
+
+    #[test]
+    fn anchor_arabic_bidi_handles_literal_breaks_and_stray_leading_rlm() {
+        let stray = "\u{200F}{\\an8}مرحبا!";
+        let anchored_stray = anchor_arabic_bidi(stray);
+        assert_eq!(anchored_stray, "{\\an8}\u{200F}مرحبا!\u{200F}");
+        assert_eq!(anchor_arabic_bidi(&anchored_stray), anchored_stray);
+
+        let multiline = r"{\an8}مرحبا!{\i0}\Nكيف حالك؟";
+        let anchored_multi = anchor_arabic_bidi(multiline);
+        assert_eq!(
+            anchored_multi,
+            "{\\an8}\u{200F}مرحبا!\u{200F}{\\i0}\\N\u{200F}كيف حالك؟\u{200F}"
+        );
+        assert_eq!(anchor_arabic_bidi(&anchored_multi), anchored_multi);
+
+        let sign = r"{\pos(100,50)}Sign Title";
+        assert_eq!(anchor_arabic_bidi(sign), sign);
+    }
+
+    #[test]
+    fn fix_arabic_orthography_repairs_taa_marbuta_with_ya_pronoun() {
+        assert_eq!(fix_arabic_orthography("مجموعةي"), "مجموعتي");
+        assert_eq!(fix_arabic_orthography("هذه قصةي."), "هذه قصتي.");
+        assert_eq!(fix_arabic_orthography("«مدينةي»"), "«مدينتي»");
+        assert_eq!(
+            fix_arabic_orthography(r"{\i1}مجموعةي{\i0}"),
+            r"{\i1}مجموعتي{\i0}"
+        );
+
+        assert_eq!(fix_arabic_orthography("مجموعة كبيرة"), "مجموعة كبيرة");
+        assert_eq!(
+            fix_arabic_orthography("فكرة يشاركها الجميع"),
+            "فكرة يشاركها الجميع"
+        );
+        assert_eq!(fix_arabic_orthography("هذه مدينة."), "هذه مدينة.");
+        assert_eq!(fix_arabic_orthography("مجموعتي"), "مجموعتي");
     }
 
     #[test]

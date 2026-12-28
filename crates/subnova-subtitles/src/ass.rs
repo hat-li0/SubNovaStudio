@@ -833,4 +833,95 @@ mod tests {
         assert!(!dialogue.contains("vtt:"), "VTT metadata leaked: {dialogue}");
         assert!(dialogue.ends_with(",0,0,0,,Hello"), "unexpected dialogue: {dialogue}");
     }
+
+    #[test]
+    fn e2e_restore_formatting_and_export_ass_preserves_rlm_orthography_and_tags() {
+        use crate::formatting::{extract_clean_dialogue, restore_formatting};
+
+        let (_, meta1) = extract_clean_dialogue(r"{\an8}{\i1}Hello\Nworld!{\i0}");
+        let restored1 = restore_formatting(r"مرحبا\Nبالعالم!", r"{\an8}{\i1}Hello\Nworld!{\i0}", &meta1);
+
+        let (_, meta2) = extract_clean_dialogue("My group.");
+        let restored2 = restore_formatting("مجموعةي.", "My group.", &meta2);
+
+        let cues = vec![
+            SubtitleCue {
+                id: 1,
+                start_ms: 1000,
+                end_ms: 4000,
+                text: r"{\an8}{\i1}Hello\Nworld!{\i0}".to_string(),
+                translated_text: restored1,
+                style: Some("Default".to_string()),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 2,
+                start_ms: 4500,
+                end_ms: 7000,
+                text: "My group.".to_string(),
+                translated_text: restored2,
+                style: Some("Default".to_string()),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 3,
+                start_ms: 7500,
+                end_ms: 9000,
+                text: r"{\pos(100,50)}Sign Title".to_string(),
+                translated_text: String::new(),
+                style: Some("Default".to_string()),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 4,
+                start_ms: 9500,
+                end_ms: 11000,
+                text: r"{\p1}m 0 0 l 100 0 100 100{\p0}".to_string(),
+                translated_text: String::new(),
+                style: Some("Default".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let ass = crate::serialize_subtitles(
+            crate::SubtitleFormat::Ass,
+            &cues,
+            &SerializeOptions::default(),
+        );
+        let dialogues: Vec<&str> = ass.lines().filter(|l| l.starts_with("Dialogue:")).collect();
+        assert_eq!(dialogues.len(), 4, "expected 4 dialogue lines, got:\n{ass}");
+
+        let d1 = dialogues[0];
+        assert!(d1.contains("0:00:01.00,0:00:04.00,Default,"), "d1 timing/style: {d1}");
+        assert!(d1.contains(r"{\an8}{\i1}"), "d1 leading tags missing: {d1}");
+        assert!(d1.contains(r"{\i0}"), "d1 trailing tag missing: {d1}");
+        assert!(d1.contains(r"\N"), "d1 line break missing: {d1}");
+        assert!(
+            d1.contains("{\\an8}{\\i1}\u{200F}"),
+            "d1 RLM must follow leading tags: {d1}"
+        );
+        assert!(
+            !d1.contains("{\u{200F}") && !d1.contains("\u{200F}}"),
+            "d1 RLM leaked inside override tag: {d1}"
+        );
+
+        let d2 = dialogues[1];
+        assert!(d2.contains("0:00:04.50,0:00:07.00,Default,"), "d2 timing/style: {d2}");
+        assert!(d2.contains("مجموعتي."), "d2 orthography repair missing: {d2}");
+        assert!(!d2.contains("مجموعةي"), "d2 unfixed taa marbuta: {d2}");
+        assert!(d2.contains("\u{200F}مجموعتي.\u{200F}"), "d2 RLM missing: {d2}");
+
+        let d3 = dialogues[2];
+        assert!(d3.contains("0:00:07.50,0:00:09.00,Default,"), "d3 timing/style: {d3}");
+        assert!(d3.ends_with(r",{\pos(100,50)}Sign Title"), "d3 sign altered: {d3}");
+        assert!(!d3.contains('\u{200F}'), "d3 sign cue must not carry RLM: {d3}");
+
+        let d4 = dialogues[3];
+        assert!(d4.contains("0:00:09.50,0:00:11.00,Default,"), "d4 timing/style: {d4}");
+        assert!(
+            d4.ends_with(r",{\p1}m 0 0 l 100 0 100 100{\p0}"),
+            "d4 vector drawing altered: {d4}"
+        );
+        assert!(!d4.contains('\u{200F}'), "d4 vector drawing must not carry RLM: {d4}");
+    }
 }
