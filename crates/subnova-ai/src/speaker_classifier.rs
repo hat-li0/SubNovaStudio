@@ -86,7 +86,7 @@ impl SpeakerClassifierEngine {
         self
     }
 
-    pub async fn classify_project<F>(
+    pub async fn classify_project<F, Fut>(
         &self,
         project: &Project,
         series_bible: Option<&SeriesBible>,
@@ -96,7 +96,8 @@ impl SpeakerClassifierEngine {
         mut on_chunk: F,
     ) -> AiResult<ClassificationRunSummary>
     where
-        F: FnMut(ChunkClassificationUpdate) -> Result<(), AiError>,
+        F: FnMut(ChunkClassificationUpdate) -> Fut,
+        Fut: std::future::Future<Output = AiResult<()>>,
     {
         let (eligible_indices, skipped_locked) =
             select_eligible_cue_indices(&project.cues, req);
@@ -173,11 +174,14 @@ impl SpeakerClassifierEngine {
             validate_endpoint_url(ep).map_err(|e| AiError::InvalidEndpoint(e.to_string()))?;
         }
 
-        let backend = self.build_backend(
-            &provider,
-            endpoint_url.as_deref(),
-            raw_request_key,
-        )?;
+        let backend = self
+            .build_backend(
+                &provider,
+                &model,
+                endpoint_url.as_deref(),
+                raw_request_key,
+            )
+            .await?;
 
         // Build 100% static system prompt once for KV prefix cache reuse across all chunks.
         let system_prompt = build_classifier_system_prompt(series_bible, &project.glossary);
@@ -224,7 +228,8 @@ impl SpeakerClassifierEngine {
                 classified_cues_so_far,
                 eligible_cues,
                 skipped_locked,
-            })?;
+            })
+            .await?;
         }
 
         Ok(ClassificationRunSummary {
@@ -235,18 +240,35 @@ impl SpeakerClassifierEngine {
         })
     }
 
-    fn build_backend(
+    async fn build_backend(
         &self,
         provider: &ProviderId,
+        model: &str,
         endpoint_url: Option<&str>,
         raw_request_key: Option<&str>,
     ) -> AiResult<ClassifierBackend> {
         match provider {
+            ProviderId::Embedded => {
+                let rt = self.embedded_ai.as_ref().ok_or_else(|| {
+                    AiError::ConnectionFailed(
+                        "Embedded AI runtime is not available in this server mode".to_string(),
+                    )
+                })?;
+                let ep = rt
+                    .ensure_running(Some(model.to_string()))
+                    .await
+                    .map_err(AiError::ConnectionFailed)?;
+                let adapter = LocalAIAdapter::new(
+                    ProviderId::Embedded,
+                    Some(&ep.base_url),
+                    Some(ep.api_key),
+                )?;
+                Ok(ClassifierBackend::Local(adapter))
+            }
             ProviderId::Ollama
             | ProviderId::Lmstudio
             | ProviderId::Llamacpp
-            | ProviderId::Vllm
-            | ProviderId::Embedded => {
+            | ProviderId::Vllm => {
                 let api_key = raw_request_key.map(str::to_string);
                 let adapter = LocalAIAdapter::new(provider.clone(), endpoint_url, api_key)?;
                 Ok(ClassifierBackend::Local(adapter))
@@ -285,6 +307,7 @@ impl SpeakerClassifierEngine {
         num_batch: Option<u32>,
         num_ctx: Option<u32>,
         gpu_yield_ms: u64,
+        cancel: &CancellationToken,
     ) -> AiResult<String> {
         let _guard = if *provider == ProviderId::Embedded {
             Some(GeneratingGuard::start(self.embedded_ai.clone(), model))
@@ -292,48 +315,55 @@ impl SpeakerClassifierEngine {
             None
         };
 
-        let result = match backend {
-            ClassifierBackend::Local(adapter) => {
-                // Pass expect_json=false so LocalAIAdapter does not inject the
-                // translation-specific {id, translation} JSON schema for Embedded.
-                adapter
-                    .chat(
-                        model,
-                        Some(system_prompt),
-                        user_prompt,
-                        temperature,
-                        1.05,
-                        0.9,
-                        0.05,
-                        max_tokens,
-                        num_batch,
-                        num_ctx,
-                        gpu_yield_ms,
-                        0,
-                        false,
-                    )
-                    .await?
-            }
-            ClassifierBackend::OpenAI(adapter) => {
-                // Pass expect_json=false so CloudOpenAIAdapter does not append
-                // the translation-specific {"translations": [...]} output contract.
-                adapter
-                    .chat_with_options(model, system_prompt, user_prompt, temperature, false)
-                    .await?
-            }
-            ClassifierBackend::Claude(adapter) => {
-                adapter
-                    .chat(model, system_prompt, user_prompt, temperature)
-                    .await?
-            }
-            ClassifierBackend::Gemini(adapter) => {
-                adapter
-                    .chat_with_options(model, system_prompt, user_prompt, temperature, true)
-                    .await?
-            }
+        let fut = async {
+            let result = match backend {
+                ClassifierBackend::Local(adapter) => {
+                    // Pass expect_json=false so LocalAIAdapter does not inject the
+                    // translation-specific {id, translation} JSON schema for Embedded.
+                    adapter
+                        .chat(
+                            model,
+                            Some(system_prompt),
+                            user_prompt,
+                            temperature,
+                            1.05,
+                            0.9,
+                            0.05,
+                            max_tokens,
+                            num_batch,
+                            num_ctx,
+                            gpu_yield_ms,
+                            0,
+                            false,
+                        )
+                        .await?
+                }
+                ClassifierBackend::OpenAI(adapter) => {
+                    // Pass expect_json=false so CloudOpenAIAdapter does not append
+                    // the translation-specific {"translations": [...]} output contract.
+                    adapter
+                        .chat_with_options(model, system_prompt, user_prompt, temperature, false)
+                        .await?
+                }
+                ClassifierBackend::Claude(adapter) => {
+                    adapter
+                        .chat(model, system_prompt, user_prompt, temperature)
+                        .await?
+                }
+                ClassifierBackend::Gemini(adapter) => {
+                    adapter
+                        .chat_with_options(model, system_prompt, user_prompt, temperature, true)
+                        .await?
+                }
+            };
+            Ok::<String, AiError>(result.content)
         };
 
-        Ok(result.content)
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(AiError::Cancelled),
+            res = fut => res,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -377,6 +407,7 @@ impl SpeakerClassifierEngine {
                 num_batch,
                 num_ctx,
                 gpu_yield_ms,
+                cancel,
             )
             .await;
 
@@ -506,6 +537,9 @@ pub fn select_eligible_cue_indices(
         if cue.label_source == Some(LabelSource::Manual) && !req.overwrite_manual {
             continue;
         }
+        if cue.label_source == Some(LabelSource::AiPrepass) && !req.overwrite_existing {
+            continue;
+        }
         eligible.push(idx);
     }
 
@@ -580,15 +614,34 @@ pub fn build_classifier_system_prompt(
         }
     }
 
+    fn is_forbidden(val: Option<&str>) -> bool {
+        val.map(str::trim)
+            .is_some_and(|s| s.eq_ignore_ascii_case("forbidden") || s == "ممنوع")
+    }
+    fn valid_char_gender(val: Option<&str>) -> Option<&str> {
+        let trimmed = val?.trim();
+        if trimmed.eq_ignore_ascii_case("male")
+            || trimmed.eq_ignore_ascii_case("female")
+            || trimmed.eq_ignore_ascii_case("plural")
+            || trimmed.eq_ignore_ascii_case("neutral")
+        {
+            Some(trimmed)
+        } else {
+            None
+        }
+    }
+
     let mut char_glossary: Vec<&GlossaryEntry> = glossary
         .iter()
         .filter(|g| {
             !g.term.trim().is_empty()
+                && !is_forbidden(g.category.as_deref())
+                && !is_forbidden(g.gender.as_deref())
                 && (g
                     .category
                     .as_deref()
-                    .is_some_and(|cat| cat.eq_ignore_ascii_case("character"))
-                    || g.gender.as_deref().is_some_and(|gen| !gen.trim().is_empty()))
+                    .is_some_and(|cat| cat.trim().eq_ignore_ascii_case("character"))
+                    || valid_char_gender(g.gender.as_deref()).is_some())
         })
         .collect();
     char_glossary.sort_by_key(|a| a.term.to_lowercase());
@@ -601,10 +654,8 @@ pub fn build_classifier_system_prompt(
             if !g.target.trim().is_empty() {
                 line.push_str(&format!(" = {}", g.target.trim()));
             }
-            if let Some(ref gen) = g.gender {
-                if !gen.trim().is_empty() {
-                    line.push_str(&format!(" | gender={}", gen.trim()));
-                }
+            if let Some(gen) = valid_char_gender(g.gender.as_deref()) {
+                line.push_str(&format!(" | gender={gen}"));
             }
             if !g.aliases.is_empty() {
                 let aliases: Vec<&str> = g

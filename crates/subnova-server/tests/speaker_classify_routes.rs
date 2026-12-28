@@ -405,6 +405,113 @@ async fn duplicate_start_returns_409_and_cancel_stops_job() {
     assert!(saw_cancelled, "expected cancelled progress event");
 }
 
+#[tokio::test]
+async fn inflight_cancel_aborts_promptly_and_allows_immediate_restart() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(10))
+                .set_body_json(json!({
+                    "message": {
+                        "role": "assistant",
+                        "content": "{\"labels\":[{\"id\":1,\"s\":\"Alice\",\"sg\":\"female\",\"a\":\"Bob\",\"ag\":\"male\",\"c\":0.9}]}"
+                    },
+                    "done": true
+                })),
+        )
+        .mount(&mock)
+        .await;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let state = make_state(&tmp);
+    let project_id = "proj-cancel-restart";
+    seed_project(
+        &state,
+        project_id,
+        vec![make_cue(1, 0, 2000, "Slow line!", CueReviewStatus::Draft)],
+    );
+
+    let mut rx = state.ws_manager.subscribe();
+    let app = build_router(state.clone());
+
+    let start_payload_1 = json!({
+        "task_id": "task-slow-1",
+        "model_override": {
+            "provider": "ollama",
+            "model": "qwen2.5:7b",
+            "endpoint_url": mock.uri()
+        }
+    });
+
+    let (first_status, first_body) = send_json(
+        &app,
+        "POST",
+        &format!("/api/projects/{project_id}/classify-speakers/start"),
+        Some(start_payload_1),
+    )
+    .await;
+    assert_eq!(first_status, StatusCode::ACCEPTED, "body={first_body}");
+
+    let cancel_started = tokio::time::Instant::now();
+    let (cancel_status, cancel_body) = send_json(
+        &app,
+        "POST",
+        &format!("/api/projects/{project_id}/classify-speakers/cancel"),
+        Some(json!({ "task_id": "task-slow-1" })),
+    )
+    .await;
+    assert_eq!(cancel_status, StatusCode::OK, "body={cancel_body}");
+    assert_eq!(cancel_body["cancelled"], true);
+
+    let mut saw_cancelled_count = 0usize;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline && saw_cancelled_count == 0 {
+        let msg = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("ws timeout waiting for cancelled")
+            .expect("ws recv");
+        let evt: Value = serde_json::from_str(&msg).expect("ws json");
+        if evt["event"] == "speaker_classify_progress" && evt["data"]["status"] == "cancelled" {
+            saw_cancelled_count += 1;
+        }
+    }
+    assert_eq!(saw_cancelled_count, 1, "expected authoritative cancelled event");
+    assert!(
+        cancel_started.elapsed() < Duration::from_secs(2),
+        "cancellation took too long: {:?}",
+        cancel_started.elapsed()
+    );
+
+    // Restart immediately; ActiveClassifyGuard must already be dropped (no 409 Conflict).
+    let start_payload_2 = json!({
+        "task_id": "task-slow-2",
+        "model_override": {
+            "provider": "ollama",
+            "model": "qwen2.5:7b",
+            "endpoint_url": mock.uri()
+        }
+    });
+    let (restart_status, restart_body) = send_json(
+        &app,
+        "POST",
+        &format!("/api/projects/{project_id}/classify-speakers/start"),
+        Some(start_payload_2),
+    )
+    .await;
+    assert_eq!(restart_status, StatusCode::ACCEPTED, "body={restart_body}");
+
+    // Clean up second task.
+    let _ = send_json(
+        &app,
+        "POST",
+        &format!("/api/projects/{project_id}/classify-speakers/cancel"),
+        Some(json!({ "task_id": "task-slow-2" })),
+    )
+    .await;
+}
+
 #[test]
 fn zero_leak_export_all_five_formats() {
     let cues = vec![

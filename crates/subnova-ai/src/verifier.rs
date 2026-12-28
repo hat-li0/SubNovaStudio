@@ -35,29 +35,6 @@ const COLLOQUIAL_DIALECT_TOKENS: [&str; 8] = [
     "ليش", "شو", "إيش", "ايش", "عشان", "علشان", "هيك", "وش",
 ];
 
-const DIALECT_KEYWORDS: [&str; 20] = [
-    "عامية",
-    "عامي",
-    "لهجة",
-    "مصري",
-    "مصرية",
-    "خليجي",
-    "خليجية",
-    "شامي",
-    "شامية",
-    "سعودي",
-    "عراقي",
-    "مغربي",
-    "dialect",
-    "colloquial",
-    "egyptian",
-    "gulf",
-    "levantine",
-    "khaleeji",
-    "shami",
-    "slang",
-];
-
 /// Returns `true` when the active target language or custom instructions explicitly request
 /// a colloquial Arabic dialect rather than Modern Standard Arabic.
 pub fn is_dialect_selected(
@@ -66,18 +43,9 @@ pub fn is_dialect_selected(
     custom_system_prompt: Option<&str>,
     custom_instruction: Option<&str>,
 ) -> bool {
-    let mut combined = String::new();
-    combined.push_str(target_lang);
-    combined.push(' ');
-    if let Some(sys) = custom_system_prompt {
-        combined.push_str(sys);
-        combined.push(' ');
-    }
-    if let Some(inst) = custom_instruction {
-        combined.push_str(inst);
-    }
-    let lowered = combined.to_lowercase();
-    DIALECT_KEYWORDS.iter().any(|kw| lowered.contains(kw))
+    crate::prompt_builder::prompt_requests_dialect(target_lang)
+        || custom_system_prompt.is_some_and(crate::prompt_builder::prompt_requests_dialect)
+        || custom_instruction.is_some_and(crate::prompt_builder::prompt_requests_dialect)
 }
 
 fn latin_word_re() -> Option<&'static Regex> {
@@ -168,9 +136,12 @@ fn contains_forbidden_arabic_term(haystack: &str, forbidden_term: &str) -> bool 
 
 fn malformed_ba_tatweel_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    // Matches `بـ` (ب + one or more tatweel) at a word start followed by whitespace and a
-    // letter or digit, naturally skipping quotations (`«`, `"`, `'`, `“`, `”`).
-    static_regex(&RE, r"(?:^|[^\p{L}\p{N}\u{0640}])ب\u{0640}+\s+[\p{L}\p{N}]")
+    // Matches `بـ` (ب + one or more tatweel) at a word start followed by whitespace and an
+    // Arabic letter, skipping quotations (`«`, `"`, `'`, `“`, `”`) and digits (`بـ 50%`, `بـ 10`).
+    static_regex(
+        &RE,
+        r"(?:^|[^\p{L}\p{N}\u{0640}])ب\u{0640}+\s+[\u{0621}-\u{063A}\u{0641}-\u{064A}\u{0671}]",
+    )
 }
 
 fn is_arabic_letter_or_mark(c: char) -> bool {
@@ -182,7 +153,50 @@ fn is_stutter_excluded_letter(c: char) -> bool {
     matches!(c, 'و' | 'ا' | 'أ' | 'إ' | 'آ' | 'ى' | 'ة' | 'ء')
 }
 
-fn contains_colloquial_dialect_token(text: &str) -> bool {
+fn is_forbidden_label(label: Option<&str>) -> bool {
+    label
+        .map(str::trim)
+        .map(str::to_lowercase)
+        .is_some_and(|v| v == "forbidden" || v == "ممنوع")
+}
+
+fn text_has_normalized_arabic_token(text: &str, norm_token: &str) -> bool {
+    let mut start: Option<usize> = None;
+    for (idx, ch) in text.char_indices() {
+        if is_arabic_letter_or_mark(ch) {
+            if start.is_none() {
+                start = Some(idx);
+            }
+        } else if let Some(st) = start.take() {
+            if normalize_arabic_for_forbidden(&text[st..idx]) == norm_token {
+                return true;
+            }
+        }
+    }
+    if let Some(st) = start {
+        if normalize_arabic_for_forbidden(&text[st..]) == norm_token {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_exempted_by_glossary(norm_token: &str, glossary: &[GlossaryEntry]) -> bool {
+    glossary.iter().any(|entry| {
+        if is_forbidden_label(entry.gender.as_deref())
+            || is_forbidden_label(entry.category.as_deref())
+        {
+            return false;
+        }
+        text_has_normalized_arabic_token(&entry.target, norm_token)
+            || entry
+                .aliases
+                .iter()
+                .any(|alias| text_has_normalized_arabic_token(alias, norm_token))
+    })
+}
+
+fn contains_colloquial_dialect_token(text: &str, glossary: &[GlossaryEntry]) -> bool {
     let mut start: Option<usize> = None;
     for (idx, ch) in text.char_indices() {
         if is_arabic_letter_or_mark(ch) {
@@ -191,14 +205,18 @@ fn contains_colloquial_dialect_token(text: &str) -> bool {
             }
         } else if let Some(st) = start.take() {
             let norm = normalize_arabic_for_forbidden(&text[st..idx]);
-            if COLLOQUIAL_DIALECT_TOKENS.contains(&norm.as_str()) {
+            if COLLOQUIAL_DIALECT_TOKENS.contains(&norm.as_str())
+                && !is_exempted_by_glossary(&norm, glossary)
+            {
                 return true;
             }
         }
     }
     if let Some(st) = start {
         let norm = normalize_arabic_for_forbidden(&text[st..]);
-        if COLLOQUIAL_DIALECT_TOKENS.contains(&norm.as_str()) {
+        if COLLOQUIAL_DIALECT_TOKENS.contains(&norm.as_str())
+            && !is_exempted_by_glossary(&norm, glossary)
+        {
             return true;
         }
     }
@@ -357,7 +375,8 @@ pub fn detect_untranslated_reason_with_dialect(
         }
 
         if has_ar_tgt {
-            if !allow_colloquial_dialect && contains_colloquial_dialect_token(&clean_tgt) {
+            if !allow_colloquial_dialect && contains_colloquial_dialect_token(&clean_tgt, glossary)
+            {
                 return Some(UntranslatedReason::ColloquialDialect);
             }
             if has_malformed_arabic_spacing(&clean_tgt) {
@@ -599,5 +618,103 @@ mod tests {
             Some("Use clear MSA"),
             None
         ));
+        assert!(!is_dialect_selected(
+            "Arabic",
+            None,
+            Some("Avoid colloquial dialect"),
+            None
+        ));
+        assert!(!is_dialect_selected(
+            "Arabic",
+            None,
+            None,
+            Some("Do not use slang")
+        ));
+        assert!(!is_dialect_selected(
+            "Arabic",
+            None,
+            Some("لا تستخدم العامية"),
+            None
+        ));
+        assert!(!is_dialect_selected("Arabic", None, None, Some("بدون لهجة")));
+    }
+
+    #[test]
+    fn ba_tatweel_allows_numbers_and_rejects_arabic_words() {
+        assert_eq!(
+            detect_untranslated_reason("By 50%", "ارتفع بـ 50%", "Arabic", &[]),
+            None
+        );
+        assert_eq!(
+            detect_untranslated_reason("In 10 minutes", "وصل بـ 10 دقائق", "Arabic", &[]),
+            None
+        );
+        assert_eq!(
+            detect_untranslated_reason("Intruders", "بـ المتطفلين", "Arabic", &[]),
+            Some(UntranslatedReason::MalformedArabicSpacing)
+        );
+    }
+
+    #[test]
+    fn colloquial_token_exempted_by_approved_glossary_target_or_alias() {
+        let target_glossary = vec![GlossaryEntry {
+            term: "Shu".to_string(),
+            target: "شو".to_string(),
+            ..Default::default()
+        }];
+        assert_eq!(
+            detect_untranslated_reason_with_dialect("Shu", "هذا شو", "Arabic", &target_glossary, false),
+            None
+        );
+
+        let alias_glossary = vec![GlossaryEntry {
+            term: "Shuu".to_string(),
+            target: "شوو".to_string(),
+            aliases: vec!["شو".to_string()],
+            ..Default::default()
+        }];
+        assert_eq!(
+            detect_untranslated_reason_with_dialect("Shuu", "هذا شو", "Arabic", &alias_glossary, false),
+            None
+        );
+
+        assert_eq!(
+            detect_untranslated_reason_with_dialect("What", "هذا شو", "Arabic", &[], false),
+            Some(UntranslatedReason::ColloquialDialect)
+        );
+
+        let forbidden_glossary = vec![GlossaryEntry {
+            term: "Shu".to_string(),
+            target: "شو".to_string(),
+            gender: Some("forbidden".to_string()),
+            ..Default::default()
+        }];
+        assert_eq!(
+            detect_untranslated_reason_with_dialect(
+                "Shu",
+                "هذا شو",
+                "Arabic",
+                &forbidden_glossary,
+                false
+            ),
+            Some(UntranslatedReason::ColloquialDialect)
+        );
+
+        let forbidden_cat_glossary = vec![GlossaryEntry {
+            term: "Shu".to_string(),
+            target: "شو".to_string(),
+            category: Some("ممنوع".to_string()),
+            ..Default::default()
+        }];
+        assert_eq!(
+            detect_untranslated_reason_with_dialect(
+                "Shu",
+                "هذا شو",
+                "Arabic",
+                &forbidden_cat_glossary,
+                false
+            ),
+            Some(UntranslatedReason::ColloquialDialect)
+        );
     }
 }

@@ -129,6 +129,7 @@ pub fn build_gemma4_system_prompt(
         source_lang,
         target_lang,
         None,
+        None,
         glossary,
         custom_instruction,
     )
@@ -138,6 +139,11 @@ pub fn build_gemma4_system_prompt_for_config(
     config: &TranslationConfig,
     glossary: &[GlossaryEntry],
 ) -> String {
+    let dialect_system_prompt = if matches!(config.style_preset, StylePreset::Custom) {
+        config.custom_system_prompt.as_deref()
+    } else {
+        None
+    };
     let style_desc = if matches!(config.style_preset, StylePreset::Custom) {
         config
             .custom_system_prompt
@@ -158,6 +164,7 @@ pub fn build_gemma4_system_prompt_for_config(
         &config.source_lang,
         &config.target_lang,
         style_desc.as_deref(),
+        dialect_system_prompt,
         glossary,
         config.custom_instruction.as_deref(),
     )
@@ -168,36 +175,9 @@ pub(crate) fn prompt_requests_dialect(
     custom_instruction: Option<&str>,
     target_lang: &str,
 ) -> bool {
-    const DIALECT_KEYWORDS: &[&str] = &[
-        "عامية",
-        "عامي",
-        "لهجة",
-        "مصري",
-        "مصرية",
-        "خليجي",
-        "خليجية",
-        "شامي",
-        "شامية",
-        "سعودي",
-        "عراقي",
-        "مغربي",
-        "dialect",
-        "colloquial",
-        "egyptian",
-        "gulf",
-        "levantine",
-        "khaleeji",
-        "shami",
-        "slang",
-    ];
-    let combined = format!(
-        "{} {} {}",
-        custom_system_prompt.unwrap_or(""),
-        custom_instruction.unwrap_or(""),
-        target_lang
-    )
-    .to_lowercase();
-    DIALECT_KEYWORDS.iter().any(|kw| combined.contains(kw))
+    custom_system_prompt.is_some_and(crate::prompt_builder::prompt_requests_dialect)
+        || custom_instruction.is_some_and(crate::prompt_builder::prompt_requests_dialect)
+        || crate::prompt_builder::prompt_requests_dialect(target_lang)
 }
 
 fn is_arabic_target(target_lang: &str) -> bool {
@@ -210,13 +190,15 @@ fn build_gemma4_system_prompt_inner(
     source_lang: &str,
     target_lang: &str,
     style_override: Option<&str>,
+    dialect_system_prompt: Option<&str>,
     glossary: &[GlossaryEntry],
     custom_instruction: Option<&str>,
 ) -> String {
     let tier = detect_gemma4_tier(model);
     let pinned = extract_static_glossary(glossary, 8);
     let is_arabic = is_arabic_target(target_lang);
-    let requests_dialect = prompt_requests_dialect(style_override, custom_instruction, target_lang);
+    let requests_dialect =
+        prompt_requests_dialect(dialect_system_prompt, custom_instruction, target_lang);
 
     let pinned_block = if pinned.is_empty() {
         String::new()
@@ -692,6 +674,7 @@ mod tests {
             "English",
             "Arabic",
             None,
+            None,
             &[],
             None,
         );
@@ -703,11 +686,37 @@ mod tests {
             "English",
             "Arabic",
             Some("Translate into Egyptian Arabic dialect"),
+            Some("Translate into Egyptian Arabic dialect"),
             &[],
             None,
         );
         assert!(!dialect_prompt.contains("لا عامية"));
         assert!(!dialect_prompt.contains("العربية الفصحى المعاصرة"));
+    }
+
+    #[test]
+    fn gemma4_builtin_presets_stay_in_msa_mode() {
+        for preset in [
+            StylePreset::ModernStandardArabic,
+            StylePreset::FaithfulSource,
+        ] {
+            let mut cfg: TranslationConfig =
+                serde_json::from_str("{}").expect("default TranslationConfig");
+            cfg.model = "gemma4:e4b".to_string();
+            cfg.source_lang = "English".to_string();
+            cfg.target_lang = "Arabic".to_string();
+            cfg.style_preset = preset.clone();
+            cfg.custom_system_prompt = Some("Translate into Egyptian dialect".to_string());
+            let prompt = build_gemma4_system_prompt_for_config(&cfg, &[]);
+            assert!(
+                prompt.contains("العربية الفصحى المعاصرة"),
+                "preset {preset:?} must stay in MSA mode"
+            );
+            assert!(
+                prompt.contains("لا عامية"),
+                "preset {preset:?} must include MSA no-dialect rule"
+            );
+        }
     }
 
     #[test]

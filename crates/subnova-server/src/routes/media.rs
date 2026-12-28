@@ -102,6 +102,8 @@ pub struct MuxVideoRequest {
     pub gpu_encoder: Option<String>,
     #[serde(default)]
     pub embed_subset_fonts: bool,
+    #[serde(default)]
+    pub bidi_rlm_anchor: Option<bool>,
 }
 
 fn default_mux_font() -> String {
@@ -696,7 +698,7 @@ pub async fn mux_video(
             font_size: req.font_size,
             preserve_source_style: req.preserve_source_style,
             raw_ass_header: proj.raw_ass_header.clone(),
-            bidi_rlm_anchor: true,
+            bidi_rlm_anchor: req.bidi_rlm_anchor.unwrap_or(true),
             remap_latin_fonts: true,
             fps: 23.976,
         },
@@ -1191,4 +1193,41 @@ pub async fn preview_video_frame(
             .await
             .map_err(map_media_error)?;
     Ok(Json(frame))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MuxVideoRequest;
+
+    #[test]
+    fn mux_video_request_deserializes_bidi_rlm_anchor() {
+        let base_default = serde_json::json!({
+            "project_id": "p1",
+            "video_path": "video.mkv"
+        });
+        let req_default: MuxVideoRequest =
+            serde_json::from_value(base_default).expect("deserialize default");
+        assert_eq!(req_default.bidi_rlm_anchor, None);
+        assert!(req_default.bidi_rlm_anchor.unwrap_or(true));
+
+        let with_false = serde_json::json!({
+            "project_id": "p1",
+            "video_path": "video.mkv",
+            "bidi_rlm_anchor": false
+        });
+        let req_false: MuxVideoRequest =
+            serde_json::from_value(with_false).expect("deserialize false");
+        assert_eq!(req_false.bidi_rlm_anchor, Some(false));
+        assert!(!req_false.bidi_rlm_anchor.unwrap_or(true));
+
+        let with_true = serde_json::json!({
+            "project_id": "p1",
+            "video_path": "video.mkv",
+            "bidi_rlm_anchor": true
+        });
+        let req_true: MuxVideoRequest =
+            serde_json::from_value(with_true).expect("deserialize true");
+        assert_eq!(req_true.bidi_rlm_anchor, Some(true));
+        assert!(req_true.bidi_rlm_anchor.unwrap_or(true));
+    }
 }

@@ -314,20 +314,39 @@ pub async fn start_speaker_classification(
                     last_classified_cues = update.classified_cues_so_far;
                     last_skipped_locked = update.skipped_locked;
 
-                    if !update.patches.is_empty() {
-                        let (_, skipped_ids) =
-                            db.update_cue_labels_immediate(&bg_project_id, &update.patches, false)?;
-                        let skipped_set: HashSet<i64> = skipped_ids.into_iter().collect();
-                        let updated_ids: Vec<i64> = update
-                            .patches
-                            .iter()
-                            .map(|p| p.cue_id)
-                            .filter(|id| !skipped_set.contains(id))
-                            .collect();
-                        if !updated_ids.is_empty() {
-                            let updated_cues = db.get_cues_by_ids(&bg_project_id, &updated_ids)?;
-                            let delta_patches: Vec<CueDeltaPatch> =
-                                updated_cues.iter().map(cue_to_label_delta_patch).collect();
+                    let db = db.clone();
+                    let ws_manager = ws_manager.clone();
+                    let bg_project_id = bg_project_id.clone();
+                    let bg_task_id = bg_task_id.clone();
+
+                    async move {
+                        if !update.patches.is_empty() {
+                            let patch_pid = bg_project_id.clone();
+                            let patches = update.patches;
+                            let delta_patches = db
+                                .run_blocking(move |db| {
+                                    let (_, skipped_ids) = db.update_cue_labels_immediate(
+                                        &patch_pid, &patches, false,
+                                    )?;
+                                    let skipped_set: HashSet<i64> =
+                                        skipped_ids.into_iter().collect();
+                                    let updated_ids: Vec<i64> = patches
+                                        .iter()
+                                        .map(|p| p.cue_id)
+                                        .filter(|id| !skipped_set.contains(id))
+                                        .collect();
+                                    if updated_ids.is_empty() {
+                                        return Ok(Vec::new());
+                                    }
+                                    let updated_cues =
+                                        db.get_cues_by_ids(&patch_pid, &updated_ids)?;
+                                    Ok(updated_cues
+                                        .iter()
+                                        .map(cue_to_label_delta_patch)
+                                        .collect::<Vec<CueDeltaPatch>>())
+                                })
+                                .await?;
+
                             if !delta_patches.is_empty() {
                                 ws_manager.broadcast_cue_delta(
                                     &bg_project_id,
@@ -336,21 +355,21 @@ pub async fn start_speaker_classification(
                                 );
                             }
                         }
-                    }
 
-                    emit_progress(
-                        &ws_manager,
-                        &bg_project_id,
-                        &bg_task_id,
-                        "running",
-                        completed_chunks,
-                        update.total_chunks,
-                        update.classified_cues_so_far,
-                        update.eligible_cues,
-                        update.skipped_locked,
-                        None,
-                    );
-                    Ok(())
+                        emit_progress(
+                            &ws_manager,
+                            &bg_project_id,
+                            &bg_task_id,
+                            "running",
+                            completed_chunks,
+                            update.total_chunks,
+                            update.classified_cues_so_far,
+                            update.eligible_cues,
+                            update.skipped_locked,
+                            None,
+                        );
+                        Ok(())
+                    }
                 },
             )
             .await;
@@ -451,21 +470,6 @@ pub async fn cancel_speaker_classification(
         if state.task_registry.cancel(tid).await {
             cancelled = true;
         }
-    }
-
-    if cancelled {
-        emit_progress(
-            &state.ws_manager,
-            &project_id,
-            task_id_opt.as_deref().unwrap_or(""),
-            "cancelled",
-            0,
-            0,
-            0,
-            0,
-            0,
-            None,
-        );
     }
 
     Ok(Json(serde_json::json!({

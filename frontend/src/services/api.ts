@@ -609,7 +609,8 @@ export const api = {
     fontSize?: number,
     preserveSourceStyle?: boolean,
     gpuEncoder?: string,
-    embedSubsetFonts?: boolean
+    embedSubsetFonts?: boolean,
+    bidiRlmAnchor?: boolean
   ) =>
     fetchJson<{
       status: string;
@@ -636,6 +637,7 @@ export const api = {
         ...(preserveSourceStyle !== undefined ? { preserve_source_style: preserveSourceStyle } : {}),
         ...(gpuEncoder !== undefined ? { gpu_encoder: gpuEncoder } : {}),
         ...(embedSubsetFonts !== undefined ? { embed_subset_fonts: embedSubsetFonts } : {}),
+        ...(bidiRlmAnchor !== undefined ? { bidi_rlm_anchor: bidiRlmAnchor } : {}),
       }),
     }),
 

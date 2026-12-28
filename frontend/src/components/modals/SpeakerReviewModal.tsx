@@ -95,6 +95,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
   const [sepModel, setSepModel] = useState<string>(activeConfig.model);
   const [sepModels, setSepModels] = useState<string[]>([]);
   const [sepLoadingModels, setSepLoadingModels] = useState(false);
+  const [sepModelError, setSepModelError] = useState<string | null>(null);
   const [showOptionsPopover, setShowOptionsPopover] = useState(false);
   const [chunkSize, setChunkSize] = useState(30);
   const [confidenceThreshold, setConfidenceThreshold] = useState(DEFAULT_CLASSIFY_CONFIDENCE_THRESHOLD);
@@ -169,6 +170,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
     setDrafts(new Map());
     setSelectedIds(new Set());
     setLocalError(null);
+    setSepModelError(null);
     setShowOptionsPopover(false);
     setAllowManualFromEmpty(false);
     setFocusedRowIndex(0);
@@ -180,6 +182,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
     async (provider: TranslationConfig['provider']) => {
       const seq = ++sepModelReqRef.current;
       setSepLoadingModels(true);
+      setSepModelError(null);
       try {
         const endpoint =
           (storedEndpoints[provider] || DEFAULT_PROVIDER_ENDPOINTS[provider] || '').trim() ||
@@ -189,13 +192,17 @@ export const SpeakerReviewModal: React.FC<Props> = ({
         if (seq !== sepModelReqRef.current) return;
         const list = res.models || [];
         setSepModels(list);
-        if (list.length > 0 && !list.includes(sepModel)) {
+        if (list.length === 0) {
+          setSepModel('');
+        } else if (!list.includes(sepModel)) {
           const loadedFirst = res.model_details?.find((d) => d.loaded && d.id)?.id;
           setSepModel(loadedFirst || list[0]);
         }
-      } catch {
+      } catch (err) {
         if (seq === sepModelReqRef.current) {
           setSepModels([]);
+          setSepModel('');
+          setSepModelError(formatUserError(err));
         }
       } finally {
         if (seq === sepModelReqRef.current) {
@@ -428,6 +435,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
         skip_signs: Boolean(activeConfig.skip_signs),
         model_override: buildModelOverride(),
       });
+      const lockedCount = cues.filter((c) => c.review_status === 'locked').length;
       setSpeakerClassifyProgress({
         project_id: res.project_id,
         task_id: res.task_id,
@@ -436,7 +444,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
         total_chunks: res.total_chunks,
         classified_cues: 0,
         eligible_cues: res.eligible_cues,
-        skipped_locked: Math.max(0, res.total_cues - res.eligible_cues),
+        skipped_locked: lockedCount,
         progress: res.total_chunks === 0 ? 1 : 0,
       });
     } catch (err) {
@@ -748,7 +756,19 @@ export const SpeakerReviewModal: React.FC<Props> = ({
                 title={activeModelSummary}
                 className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-badge bg-studio-elevated border border-studio-border-subtle text-[11px] text-studio-secondary truncate max-w-[280px]"
               >
-                {t('speakerTranslatingWithBadge', { model: activeModelSummary })}
+                {(() => {
+                  const token = '__SUBNOVA_MODEL__';
+                  const parts = t('speakerTranslatingWithBadge', { model: token }).split(token);
+                  return (
+                    <>
+                      {parts[0] && <span className="shrink-0">{parts[0].trimEnd()}</span>}
+                      <bdi dir="ltr" className="truncate">
+                        {activeModelSummary}
+                      </bdi>
+                      {parts[1] && <span className="shrink-0">{parts[1].trimStart()}</span>}
+                    </>
+                  );
+                })()}
               </span>
             </div>
 
@@ -877,6 +897,16 @@ export const SpeakerReviewModal: React.FC<Props> = ({
                         className={`w-3.5 h-3.5 ${sepLoadingModels ? 'animate-spin' : ''}`}
                       />
                     </button>
+
+                    {sepModelError && (
+                      <span
+                        role="alert"
+                        className="text-[11px] text-status-danger inline-flex items-center gap-1"
+                      >
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>{sepModelError}</span>
+                      </span>
+                    )}
                   </div>
                 )}
               </div>

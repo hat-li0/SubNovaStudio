@@ -23,6 +23,98 @@ pub const _METADATA_SPEAKERS: &[&str] = &[
 
 pub const SIGN_BRACKET_PREFIXES: &[&str] = &["(", "[", "【", "〔", "（", "{", "「"];
 
+const DIALECT_KEYWORDS: &[&str] = &[
+    "عامية",
+    "عامي",
+    "لهجة",
+    "مصري",
+    "مصرية",
+    "خليجي",
+    "خليجية",
+    "شامي",
+    "شامية",
+    "سعودي",
+    "عراقي",
+    "مغربي",
+    "dialect",
+    "colloquial",
+    "egyptian",
+    "gulf",
+    "levantine",
+    "khaleeji",
+    "shami",
+    "slang",
+];
+
+fn prefix_window_before(lowered: &str, match_start: usize, max_chars: usize) -> &str {
+    let mut start = match_start;
+    let mut count = 0usize;
+    for (byte_idx, ch) in lowered[..match_start].char_indices().rev() {
+        if matches!(ch, '.' | '!' | '?' | '\n' | ';' | '،' | '؛') {
+            break;
+        }
+        start = byte_idx;
+        count += 1;
+        if count >= max_chars {
+            break;
+        }
+    }
+    &lowered[start..match_start]
+}
+
+fn contains_standalone_negation(prefix: &str) -> bool {
+    const NEGATIONS: &[&str] = &[
+        "avoid",
+        "no",
+        "not",
+        "don't",
+        "do not",
+        "without",
+        "never",
+        "لا تستخدم",
+        "تجنب",
+        "بدون",
+        "ممنوع",
+        "بلا",
+        "لا ",
+    ];
+    NEGATIONS.iter().any(|neg| {
+        let neg_ends_ws = neg.chars().last().is_some_and(char::is_whitespace);
+        prefix.match_indices(neg).any(|(pos, _)| {
+            let before_ok = prefix[..pos]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric());
+            let after_pos = pos + neg.len();
+            let after_ok = neg_ends_ws
+                || prefix[after_pos..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_alphanumeric());
+            before_ok && after_ok
+        })
+    })
+}
+
+/// Returns `true` when `text` contains at least one non-negated dialect/colloquial keyword.
+pub fn prompt_requests_dialect(text: &str) -> bool {
+    let lowered = text.to_lowercase();
+    for kw in DIALECT_KEYWORDS {
+        for (idx, _) in lowered.match_indices(kw) {
+            let prefix = prefix_window_before(&lowered, idx, 40);
+            if !contains_standalone_negation(prefix) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn is_arabic_target(target_lang: &str) -> bool {
+    let lower = target_lang.trim().to_lowercase();
+    lower == "ar" || lower.contains("arabic") || lower.contains("arab") || lower.contains("عربي")
+}
+
 pub fn is_local_provider(provider: &ProviderId) -> bool {
     LOCAL_PROVIDERS.contains(provider)
 }
@@ -906,17 +998,28 @@ pub fn build_system_prompt(
         .map(|s| format!("\n\nSPECIAL DIRECTIVE FOR THIS BATCH: {s}"))
         .unwrap_or_default();
 
-    let requests_dialect = crate::gemma4_profile::prompt_requests_dialect(
-        config.custom_system_prompt.as_deref(),
-        config.custom_instruction.as_deref(),
-        target_lang,
-    );
+    let requests_dialect = (matches!(config.style_preset, StylePreset::Custom)
+        && config
+            .custom_system_prompt
+            .as_deref()
+            .is_some_and(prompt_requests_dialect))
+        || config
+            .custom_instruction
+            .as_deref()
+            .is_some_and(prompt_requests_dialect)
+        || prompt_requests_dialect(target_lang);
 
     if config.isolated_retry {
+        let is_arabic = is_arabic_target(target_lang);
         let json_contract = if is_small_local || is_tg {
             "{\"translations\": [{\"id\": 1, \"translation\": \"...\"}]}"
         } else {
             "[{\"id\": 1, \"translation\": \"...\"}]"
+        };
+        let default_style = if is_arabic {
+            "Natural Modern Standard Arabic"
+        } else {
+            "Natural, concise subtitle dialogue"
         };
         let style_desc = if matches!(config.style_preset, StylePreset::Custom) {
             config
@@ -924,22 +1027,35 @@ pub fn build_system_prompt(
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("Natural Modern Standard Arabic")
+                .unwrap_or(default_style)
         } else {
             style_preset_description(&config.style_preset)
         };
         if requests_dialect {
+            let lang_rule = if is_arabic {
+                "Translate every word into Arabic with zero English words, no ASS tags, and no notes."
+            } else {
+                "No ASS tags and no notes."
+            };
             return format!(
                 "Translate this single {source_lang} subtitle line into concise, natural {target_lang}, honoring the requested style/dialect.\n\
                  Style: {style_desc}\n\
-                 Translate every word into Arabic with zero English words, no ASS tags, and no notes.{custom_instruction_str}\n\n\
+                 {lang_rule}{custom_instruction_str}\n\n\
+                 Return ONLY valid JSON:\n{json_contract}"
+            );
+        }
+        if is_arabic {
+            return format!(
+                "Translate this single {source_lang} subtitle line into concise, natural Modern Standard Arabic (العربية الفصحى المعاصرة).\n\
+                 Style: {style_desc}\n\
+                 Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes.{custom_instruction_str}\n\n\
                  Return ONLY valid JSON:\n{json_contract}"
             );
         }
         return format!(
-            "Translate this single {source_lang} subtitle line into concise, natural Modern Standard Arabic (العربية الفصحى المعاصرة).\n\
+            "Translate this single {source_lang} subtitle line into concise, natural {target_lang}.\n\
              Style: {style_desc}\n\
-             Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes.{custom_instruction_str}\n\n\
+             No ASS tags and no notes.{custom_instruction_str}\n\n\
              Return ONLY valid JSON:\n{json_contract}"
         );
     }
@@ -2170,5 +2286,61 @@ mod gender_speaker_tests {
         let sys_small_a = build_system_prompt(&std_cfg, &[], true);
         let sys_small_b = build_system_prompt(&std_cfg, &[], true);
         assert_eq!(sys_small_a, sys_small_b);
+    }
+
+    #[test]
+    fn prompt_requests_dialect_handles_negation_and_affirmation() {
+        for negated in [
+            "Avoid colloquial dialect",
+            "Do not use slang",
+            "Don't use dialect here",
+            "No colloquial words",
+            "Without Egyptian dialect",
+            "لا تستخدم العامية",
+            "بدون لهجة",
+            "تجنب العامية",
+            "لا عامية",
+        ] {
+            assert!(
+                !prompt_requests_dialect(negated),
+                "expected negated prompt to return false: {negated}"
+            );
+        }
+
+        for affirmative in [
+            "ترجم باللهجة المصرية",
+            "Use Egyptian dialect",
+            "Avoid slang. Use Egyptian dialect.",
+            "Translate in khaleeji slang",
+            "استخدم عامية شامي",
+        ] {
+            assert!(
+                prompt_requests_dialect(affirmative),
+                "expected affirmative prompt to return true: {affirmative}"
+            );
+        }
+    }
+
+    #[test]
+    fn isolated_retry_omits_arabic_msa_for_non_arabic_targets() {
+        let mut cfg = test_config();
+        cfg.isolated_retry = true;
+        cfg.source_lang = "Japanese".to_string();
+        cfg.target_lang = "English".to_string();
+        let prompt = build_system_prompt(&cfg, &[], false);
+        assert!(prompt.contains("natural English"));
+        assert!(!prompt.contains("العربية الفصحى المعاصرة"));
+        assert!(!prompt.contains("Translate every word into Arabic"));
+
+        cfg.target_lang = "French".to_string();
+        let fr_prompt = build_system_prompt(&cfg, &[], false);
+        assert!(fr_prompt.contains("natural French"));
+        assert!(!fr_prompt.contains("العربية الفصحى المعاصرة"));
+        assert!(!fr_prompt.contains("Translate every word into Arabic"));
+
+        cfg.target_lang = "Arabic".to_string();
+        let ar_prompt = build_system_prompt(&cfg, &[], false);
+        assert!(ar_prompt.contains("العربية الفصحى المعاصرة"));
+        assert!(ar_prompt.contains("Translate every word into Arabic"));
     }
 }

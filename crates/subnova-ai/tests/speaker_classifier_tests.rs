@@ -151,14 +151,16 @@ fn make_test_vault() -> (tempfile::TempDir, SecretVault) {
 }
 
 struct MockEmbeddedRuntime {
+    base_url: String,
     start_count: AtomicUsize,
     stop_count: AtomicUsize,
     is_generating: AtomicBool,
 }
 
 impl MockEmbeddedRuntime {
-    fn new() -> Self {
+    fn new(base_url: String) -> Self {
         Self {
+            base_url,
             start_count: AtomicUsize::new(0),
             stop_count: AtomicUsize::new(0),
             is_generating: AtomicBool::new(false),
@@ -169,9 +171,14 @@ impl MockEmbeddedRuntime {
 impl EmbeddedAiRuntime for MockEmbeddedRuntime {
     fn ensure_running<'a>(
         &'a self,
-        _model_id: Option<String>,
+        model_id: Option<String>,
     ) -> Pin<Box<dyn Future<Output = Result<EmbeddedEndpoint, String>> + Send + 'a>> {
-        Box::pin(async { Err("unused".to_string()) })
+        let endpoint = EmbeddedEndpoint {
+            base_url: self.base_url.clone(),
+            api_key: String::new(),
+            model_id: model_id.unwrap_or_default(),
+        };
+        Box::pin(async move { Ok(endpoint) })
     }
 
     fn acquire_whisper_gpu_lease<'a>(
@@ -395,7 +402,7 @@ async fn sequential_chunks_propagate_context_and_keep_system_prompt_identical() 
         .await;
 
     let (_dir, vault) = make_test_vault();
-    let embedded_rt = Arc::new(MockEmbeddedRuntime::new());
+    let embedded_rt = Arc::new(MockEmbeddedRuntime::new(format!("{}/v1", server.uri())));
     let engine = SpeakerClassifierEngine::new(vault).with_embedded_ai(embedded_rt.clone());
 
     let cues: Vec<SubtitleCue> = (1..=20)
@@ -420,7 +427,7 @@ async fn sequential_chunks_propagate_context_and_keep_system_prompt_identical() 
             CancellationToken::new(),
             |u| {
                 updates.push(u);
-                Ok(())
+                async { Ok(()) }
             },
         )
         .await
@@ -519,7 +526,7 @@ async fn bisection_recovers_on_malformed_json_and_context_overflow() {
     let summary = engine
         .classify_project(&project, None, &req, &config, CancellationToken::new(), |u| {
             updates.push(u);
-            Ok(())
+            async { Ok(()) }
         })
         .await
         .expect("bisect recovery ok");
@@ -563,7 +570,7 @@ async fn bisection_recovers_on_malformed_json_and_context_overflow() {
             CancellationToken::new(),
             |u| {
                 updates2.push(u);
-                Ok(())
+                async { Ok(()) }
             },
         )
         .await
@@ -626,10 +633,122 @@ async fn cooperative_cancellation_stops_before_chunk_2() {
         .classify_project(&project, None, &req, &config, cancel, |_u| {
             chunks_seen += 1;
             cancel_in_cb.cancel();
-            Ok(())
+            async { Ok(()) }
         })
         .await;
 
     assert!(matches!(res, Err(AiError::Cancelled)));
     assert_eq!(chunks_seen, 1);
+}
+
+#[test]
+fn select_eligible_respects_overwrite_existing_for_ai_prepass() {
+    let mut ai_cue = make_cue(1, "Already classified by AI", None);
+    ai_cue.label_source = Some(LabelSource::AiPrepass);
+
+    let mut manual_cue = make_cue(2, "Manually classified", None);
+    manual_cue.label_source = Some(LabelSource::Manual);
+
+    let unclassified = make_cue(3, "Fresh cue", None);
+    let cues = vec![ai_cue, manual_cue, unclassified];
+
+    let req_skip_existing = SpeakerClassifyStartRequest {
+        overwrite_existing: false,
+        overwrite_manual: false,
+        ..Default::default()
+    };
+    let (elig_skip, _) = select_eligible_cue_indices(&cues, &req_skip_existing);
+    assert_eq!(elig_skip, vec![2]);
+
+    let req_overwrite_existing = SpeakerClassifyStartRequest {
+        overwrite_existing: true,
+        overwrite_manual: false,
+        ..Default::default()
+    };
+    let (elig_over, _) = select_eligible_cue_indices(&cues, &req_overwrite_existing);
+    assert_eq!(elig_over, vec![0, 2]);
+}
+
+#[test]
+fn system_prompt_filters_forbidden_and_invalid_gender_glossary_entries() {
+    let glossary = vec![
+        GlossaryEntry {
+            term: "BadCatEn".to_string(),
+            target: "سيء".to_string(),
+            category: Some(" Forbidden ".to_string()),
+            gender: Some("male".to_string()),
+            ..Default::default()
+        },
+        GlossaryEntry {
+            term: "BadCatAr".to_string(),
+            target: "سيء".to_string(),
+            category: Some("ممنوع".to_string()),
+            gender: Some("female".to_string()),
+            ..Default::default()
+        },
+        GlossaryEntry {
+            term: "BadGenEn".to_string(),
+            target: "سيء".to_string(),
+            category: Some("character".to_string()),
+            gender: Some("forbidden".to_string()),
+            ..Default::default()
+        },
+        GlossaryEntry {
+            term: "BadGenAr".to_string(),
+            target: "سيء".to_string(),
+            category: Some("character".to_string()),
+            gender: Some(" ممنوع ".to_string()),
+            ..Default::default()
+        },
+        GlossaryEntry {
+            term: "InvalidGenderTerm".to_string(),
+            target: "غير صالح".to_string(),
+            gender: Some("place".to_string()),
+            ..Default::default()
+        },
+        GlossaryEntry {
+            term: "ValidMale".to_string(),
+            target: "ذكر".to_string(),
+            gender: Some("male".to_string()),
+            ..Default::default()
+        },
+        GlossaryEntry {
+            term: "ValidFemale".to_string(),
+            target: "أنثى".to_string(),
+            gender: Some("Female".to_string()),
+            ..Default::default()
+        },
+        GlossaryEntry {
+            term: "ValidPlural".to_string(),
+            target: "جمع".to_string(),
+            gender: Some("plural".to_string()),
+            ..Default::default()
+        },
+        GlossaryEntry {
+            term: "ValidNeutral".to_string(),
+            target: "محايد".to_string(),
+            gender: Some("neutral".to_string()),
+            ..Default::default()
+        },
+        GlossaryEntry {
+            term: "CharWithBadGender".to_string(),
+            target: "شخصية".to_string(),
+            category: Some("character".to_string()),
+            gender: Some("bogus".to_string()),
+            ..Default::default()
+        },
+    ];
+
+    let prompt = build_classifier_system_prompt(None, &glossary);
+    assert!(!prompt.contains("BadCatEn"));
+    assert!(!prompt.contains("BadCatAr"));
+    assert!(!prompt.contains("BadGenEn"));
+    assert!(!prompt.contains("BadGenAr"));
+    assert!(!prompt.contains("InvalidGenderTerm"));
+    assert!(prompt.contains("ValidMale = ذكر | gender=male"));
+    assert!(prompt.contains("ValidFemale = أنثى | gender=Female"));
+    assert!(prompt.contains("ValidPlural = جمع | gender=plural"));
+    assert!(prompt.contains("ValidNeutral = محايد | gender=neutral"));
+    assert!(prompt.contains("CharWithBadGender = شخصية"));
+    assert!(!prompt.contains("gender=bogus"));
 }
