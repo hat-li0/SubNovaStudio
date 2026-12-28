@@ -16,7 +16,7 @@ import { useWorksStore } from '../../store/worksStore';
 import { useTaskStore, createTaskId } from '../../store/taskStore';
 import { useToastStore } from '../../store/toastStore';
 import { useI18nStore } from '../../store/i18nStore';
-import { CharacterGender, MediaWorkType, WorkArchiveItem } from '../../core/types';
+import { CharacterGender, CharacterRole, MediaWorkType, WorkArchiveItem } from '../../core/types';
 
 interface Props {
   isOpen: boolean;
@@ -45,10 +45,16 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
   const [liveStage, setLiveStage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [previewWork, setPreviewWork] = useState<WorkArchiveItem | null>(null);
+  const [excludedCharIds, setExcludedCharIds] = useState<Set<string>>(new Set());
+  const [newAliasInputs, setNewAliasInputs] = useState<Record<string, string>>({});
+  const [syncToSeriesBible, setSyncToSeriesBible] = useState(true);
 
   useEffect(() => {
     if (!isOpen) return;
     setPreviewWork(null);
+    setExcludedCharIds(new Set());
+    setNewAliasInputs({});
+    setSyncToSeriesBible(Boolean(currentProject?.series_bible_id));
     setErrorMsg(null);
     setLiveStage(null);
     if (targetWorkId) {
@@ -112,6 +118,8 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
         use_llm: useLlm,
       });
       setPreviewWork(res.work);
+      setExcludedCharIds(new Set());
+      setNewAliasInputs({});
       useTaskStore.getState().completeTask(taskId, t('researchTaskDone'), 1200);
     } catch (err: any) {
       const msg = err?.message || t('researchFailed');
@@ -131,14 +139,102 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
     });
   };
 
+  const handlePreviewRoleChange = (charId: string, nextRole: CharacterRole) => {
+    if (!previewWork) return;
+    setPreviewWork({
+      ...previewWork,
+      characters: previewWork.characters.map((c) => (c.id === charId ? { ...c, role: nextRole } : c)),
+    });
+  };
+
+  const handlePreviewArabicNameChange = (charId: string, nextArabicName: string) => {
+    if (!previewWork) return;
+    setPreviewWork({
+      ...previewWork,
+      characters: previewWork.characters.map((c) => (c.id === charId ? { ...c, arabic_name: nextArabicName } : c)),
+    });
+  };
+
+  const handleToggleApproveChar = (charId: string) => {
+    setExcludedCharIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(charId)) {
+        next.delete(charId);
+      } else {
+        next.add(charId);
+      }
+      return next;
+    });
+  };
+
+  const handleRemoveAlias = (charId: string, aliasToRemove: string) => {
+    if (!previewWork) return;
+    setPreviewWork({
+      ...previewWork,
+      characters: previewWork.characters.map((c) =>
+        c.id === charId ? { ...c, aliases: c.aliases.filter((a) => a !== aliasToRemove) } : c
+      ),
+    });
+  };
+
+  const handleAddAlias = (charId: string) => {
+    if (!previewWork) return;
+    const raw = (newAliasInputs[charId] || '').trim();
+    if (!raw) return;
+    setPreviewWork({
+      ...previewWork,
+      characters: previewWork.characters.map((c) => {
+        if (c.id !== charId) return c;
+        const canonical = c.arabic_name.trim();
+        if (raw === canonical || raw.toLowerCase() === c.source_name.trim().toLowerCase()) {
+          return c;
+        }
+        const exists = c.aliases.some((a) => a.trim().toLowerCase() === raw.toLowerCase());
+        if (exists) return c;
+        return { ...c, aliases: [...c.aliases, raw] };
+      }),
+    });
+    setNewAliasInputs((prev) => ({ ...prev, [charId]: '' }));
+  };
+
   const handleApproveAndSave = async () => {
     if (!previewWork) return;
     setIsSaving(true);
     setErrorMsg(null);
     try {
+      const approvedCharacters = previewWork.characters
+        .filter((c) => !excludedCharIds.has(c.id))
+        .map((c) => {
+          const cleanArabic = c.arabic_name.trim();
+          const seen = new Set<string>();
+          const dedupAliases = c.aliases
+            .map((a) => a.trim())
+            .filter((a) => {
+              if (!a || a === cleanArabic || a.toLowerCase() === c.source_name.trim().toLowerCase()) {
+                return false;
+              }
+              const k = a.toLowerCase();
+              if (seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            });
+          return {
+            ...c,
+            arabic_name: cleanArabic,
+            aliases: dedupAliases,
+            is_locked: false,
+          };
+        });
+
+      const approvedWork: WorkArchiveItem = {
+        ...previewWork,
+        characters: approvedCharacters,
+        terms: previewWork.terms.map((tm) => ({ ...tm, is_locked: false })),
+      };
+
       let finalWork: WorkArchiveItem;
       if (targetWorkId) {
-        const res = await api.mergeWork(targetWorkId, previewWork);
+        const res = await api.mergeWork(targetWorkId, approvedWork);
         finalWork = res.work;
         if (currentProject && finalWork) {
           await linkToProject(finalWork.id, currentProject.id);
@@ -154,8 +250,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
           );
         }
       } else {
-        // Persist user's inline gender/title adjustments via import/create + characters/terms
-        const imported = await api.importWorksJson(previewWork);
+        const imported = await api.importWorksJson(approvedWork);
         finalWork = imported.works?.[0];
         if (!finalWork) {
           throw new Error(t('researchNoWorkReturned'));
@@ -164,6 +259,14 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
           await linkToProject(finalWork.id, currentProject.id);
         }
         addToast('success', t('researchSavedToast', { title: finalWork.arabic_title || finalWork.canonical_title }));
+      }
+
+      if (syncToSeriesBible && currentProject?.series_bible_id && finalWork) {
+        await api.importSeriesBibleFromWork({
+          work_id: finalWork.id,
+          target_bible_id: currentProject.series_bible_id,
+          bind_project_id: currentProject.id,
+        }).catch(() => {});
       }
 
       await fetchWorks();
@@ -337,39 +440,122 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
                 </div>
               )}
 
+              <div className="flex items-center justify-between gap-2 text-[11px] text-studio-secondary px-1">
+                <span>{t('researchApprovalNote')}</span>
+                <span className="font-mono text-emerald-300 shrink-0">
+                  {t('researchApprovedCount', {
+                    approved: previewWork.characters.filter((c) => !excludedCharIds.has(c.id)).length,
+                    total: previewWork.characters.length,
+                  })}
+                </span>
+              </div>
+
               {/* Characters Preview */}
-              <div className="max-h-60 overflow-y-auto flex flex-col gap-1.5">
-                {previewWork.characters.map((ch) => (
-                  <div
-                    key={ch.id}
-                    className="flex items-center justify-between gap-2 p-2 rounded bg-obsidian-card border border-obsidian-border"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-studio-primary">{ch.arabic_name}</span>
-                        <span className="text-[10px] text-studio-secondary ltr-isolated">({ch.source_name})</span>
-                        {ch.role === 'main' && (
-                          <span className="px-1.5 py-0.2 rounded bg-brand-primary/20 text-brand-primary text-[9px]">{t('researchRoleMainBadge')}</span>
-                        )}
-                      </div>
-                      {ch.speech_style && (
-                        <p className="text-[10px] text-studio-secondary truncate mt-0.5">{ch.speech_style}</p>
-                      )}
-                    </div>
-                    <select
-                      value={ch.gender}
-                      onChange={(e) => handlePreviewGenderChange(ch.id, e.target.value as CharacterGender)}
-                      className={`bg-obsidian-hover border rounded px-2 py-1 text-[11px] outline-none ${
-                        ch.gender === 'unknown' ? 'border-amber-500 text-amber-300' : 'border-obsidian-border text-studio-primary'
+              <div className="max-h-72 overflow-y-auto flex flex-col gap-2">
+                {previewWork.characters.map((ch) => {
+                  const isApproved = !excludedCharIds.has(ch.id);
+                  return (
+                    <div
+                      key={ch.id}
+                      className={`flex flex-col gap-2 p-2.5 rounded bg-obsidian-card border transition-opacity ${
+                        isApproved ? 'border-obsidian-border' : 'border-obsidian-border/50 opacity-50'
                       }`}
                     >
-                      <option value="male">{t('charGenderMale')}</option>
-                      <option value="female">{t('charGenderFemale')}</option>
-                      <option value="neutral">{t('charGenderNeutral')}</option>
-                      <option value="unknown">{t('charGenderUnknown')}</option>
-                    </select>
-                  </div>
-                ))}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <input
+                            type="checkbox"
+                            checked={isApproved}
+                            onChange={() => handleToggleApproveChar(ch.id)}
+                            className="accent-emerald-500 shrink-0"
+                          />
+                          <input
+                            type="text"
+                            value={ch.arabic_name}
+                            onChange={(e) => handlePreviewArabicNameChange(ch.id, e.target.value)}
+                            placeholder={t('researchArabicNamePlaceholder')}
+                            className="w-36 bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-xs font-semibold text-studio-primary outline-none focus:border-emerald-500"
+                            dir="rtl"
+                          />
+                          <span className="text-[10px] text-studio-secondary ltr-isolated truncate">({ch.source_name})</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <select
+                            value={ch.role}
+                            onChange={(e) => handlePreviewRoleChange(ch.id, e.target.value as CharacterRole)}
+                            className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-studio-primary outline-none"
+                          >
+                            <option value="main">{t('researchRoleMainBadge')}</option>
+                            <option value="supporting">{t('researchRoleSupporting')}</option>
+                            <option value="antagonist">{t('researchRoleAntagonist')}</option>
+                            <option value="minor">{t('researchRoleMinor')}</option>
+                          </select>
+                          <select
+                            value={ch.gender}
+                            onChange={(e) => handlePreviewGenderChange(ch.id, e.target.value as CharacterGender)}
+                            className={`bg-obsidian-hover border rounded px-2 py-1 text-[11px] outline-none ${
+                              ch.gender === 'unknown' ? 'border-amber-500 text-amber-300' : 'border-obsidian-border text-studio-primary'
+                            }`}
+                          >
+                            <option value="male">{t('charGenderMale')}</option>
+                            <option value="female">{t('charGenderFemale')}</option>
+                            <option value="neutral">{t('charGenderNeutral')}</option>
+                            <option value="unknown">{t('charGenderUnknown')}</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 ps-6">
+                        <span className="text-[10px] text-studio-muted">{t('researchVariantsLabel')}:</span>
+                        {ch.aliases.length === 0 ? (
+                          <span className="text-[10px] text-studio-muted italic">{t('researchNoVariants')}</span>
+                        ) : (
+                          ch.aliases.map((alias) => (
+                            <span
+                              key={alias}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-[10px] text-studio-primary"
+                            >
+                              <span>{alias}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveAlias(ch.id, alias)}
+                                className="text-studio-muted hover:text-rose-400"
+                                aria-label={`Remove ${alias}`}
+                              >
+                                <X className="w-2.5 h-2.5" />
+                              </button>
+                            </span>
+                          ))
+                        )}
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={newAliasInputs[ch.id] || ''}
+                            onChange={(e) => setNewAliasInputs((prev) => ({ ...prev, [ch.id]: e.target.value }))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddAlias(ch.id);
+                              }
+                            }}
+                            placeholder={t('researchAddVariantPlaceholder')}
+                            className="w-24 bg-obsidian-hover border border-obsidian-border rounded px-1.5 py-0.5 text-[10px] text-studio-primary outline-none focus:border-emerald-500"
+                            dir="rtl"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddAlias(ch.id)}
+                            className="px-1.5 py-0.5 rounded bg-obsidian-hover border border-obsidian-border text-[10px] text-emerald-300 hover:border-emerald-500"
+                          >
+                            {t('researchAddVariantBtn')}
+                          </button>
+                        </div>
+                      </div>
+                      {ch.speech_style && (
+                        <p className="text-[10px] text-studio-secondary truncate ps-6">{ch.speech_style}</p>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               {/* Terms Preview */}
@@ -387,7 +573,21 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-obsidian-border">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-obsidian-border">
+                {currentProject?.series_bible_id ? (
+                  <label className="flex items-center gap-1.5 text-[11px] text-studio-secondary cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={syncToSeriesBible}
+                      onChange={(e) => setSyncToSeriesBible(e.target.checked)}
+                      className="accent-emerald-500"
+                    />
+                    <span>{t('researchSyncBibleLabel')}</span>
+                  </label>
+                ) : (
+                  <div />
+                )}
+                <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={onClose}
@@ -404,6 +604,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
                   {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}
                   <span>{targetWorkId ? t('researchMergeSaveBtn') : t('researchApproveSaveBtn')}</span>
                 </button>
+                </div>
               </div>
             </div>
           )}

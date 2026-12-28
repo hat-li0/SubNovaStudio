@@ -600,4 +600,83 @@ mod tests {
             "بـ \"كلمة\""
         );
     }
+
+    #[test]
+    fn normalizes_approved_research_variants_with_proclitics_and_ass_tags() {
+        let glossary = vec![
+            make_name_entry("Ilan", "إيلان", &["ايلان", "إلان"]),
+            make_name_entry("Kael", "كايل", &["كيل"]),
+        ];
+        let input = r"قال إلان وكيل و{\i1}ايلان{\i0}\Nلبيل";
+        assert_eq!(
+            normalize_glossary_terms(input, &glossary, None),
+            r"قال إيلان وكايل و{\i1}إيلان{\i0}\Nلبيل"
+        );
+        let drawing = r"{\p1}m 0 0 l 10 10 إلان{\p0}";
+        assert_eq!(normalize_glossary_terms(drawing, &glossary, None), drawing);
+    }
+
+    #[test]
+    fn rejects_fuzzy_replacement_on_unapproved_near_miss_words() {
+        let glossary = vec![
+            make_name_entry("Ilan", "إيلان", &["إلان"]),
+            make_name_entry("Kael", "كايل", &["كيل"]),
+        ];
+        let near_misses = "كول وكابل وكايلون وإيلون وبيلان وإيلانة";
+        assert_eq!(
+            normalize_glossary_terms(near_misses, &glossary, None),
+            near_misses
+        );
+    }
+
+    #[test]
+    fn compiled_work_character_aliases_normalize_deterministically() {
+        use subnova_core::{
+            compile_work_context, CharacterGender, CharacterRole, EntryOrigin, MediaWorkType,
+            SpeechFormality, WorkArchiveItem, WorkCharacter,
+        };
+        let work = WorkArchiveItem {
+            id: "w-t4".to_string(),
+            canonical_title: "Synthetic".to_string(),
+            arabic_title: "تجريبي".to_string(),
+            media_type: MediaWorkType::Anime,
+            aliases: vec![],
+            synopsis: String::new(),
+            world_rules: String::new(),
+            default_style_preset: None,
+            cover_url: String::new(),
+            sources: vec![],
+            origin: EntryOrigin::Internet,
+            characters: vec![WorkCharacter {
+                id: "ch-1".to_string(),
+                work_id: "w-t4".to_string(),
+                source_name: "Kael".to_string(),
+                arabic_name: "كايل".to_string(),
+                aliases: vec!["كيل".to_string()],
+                gender: CharacterGender::Male,
+                role: CharacterRole::Main,
+                is_pinned: false,
+                personality: String::new(),
+                speech_style: String::new(),
+                formality: SpeechFormality::Formal,
+                address_rules: String::new(),
+                relationships: vec![],
+                catchphrases: vec![],
+                notes: String::new(),
+                origin: EntryOrigin::Internet,
+                is_locked: false,
+                created_at: 0.0,
+                updated_at: 0.0,
+            }],
+            terms: vec![],
+            created_at: 0.0,
+            updated_at: 0.0,
+            last_researched_at: None,
+        };
+        let compiled = compile_work_context(&work, &[]);
+        assert_eq!(
+            normalize_glossary_terms("كيل وكول", &compiled.glossary, None),
+            "كايل وكول"
+        );
+    }
 }

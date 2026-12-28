@@ -200,6 +200,103 @@ pub fn generate_forbidden_transliterations(
     out
 }
 
+fn has_arabic_letters(s: &str) -> bool {
+    s.chars()
+        .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c) && c.is_alphabetic())
+}
+
+/// Deterministically proposes common Arabic spelling variants (hamza and vowel-length)
+/// for a researched character name. Proposals are returned ONLY for explicit user approval
+/// and are never applied or locked automatically.
+pub fn propose_arabic_name_variants(arabic_name: &str, source_name: &str) -> Vec<String> {
+    let canonical = arabic_name.trim();
+    if canonical.chars().count() < 2 || !has_arabic_letters(canonical) {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    let mut push_unique = |cand: String| {
+        let t = cand.trim().to_string();
+        if t.chars().count() >= 2 && t != canonical && has_arabic_letters(&t) && !out.contains(&t) {
+            out.push(t);
+        }
+    };
+
+    let src_trim = source_name.trim();
+    let src_lower = src_trim.to_ascii_lowercase();
+
+    // 1. Initial alef / hamza variants (e.g. إيلان -> ايلان / إلان, آرين -> أرين / ارين).
+    let mut chars = canonical.chars();
+    if let Some(first) = chars.next() {
+        let rest: String = chars.collect();
+        match first {
+            'إ' => {
+                push_unique(format!("ا{rest}"));
+                if let Some(after_ya) = rest.strip_prefix('ي') {
+                    if after_ya.chars().count() >= 2 {
+                        push_unique(format!("إ{after_ya}"));
+                    }
+                }
+            }
+            'أ' => {
+                push_unique(format!("ا{rest}"));
+                if let Some(after_ya) = rest.strip_prefix('ي') {
+                    if after_ya.chars().count() >= 2 {
+                        push_unique(format!("أ{after_ya}"));
+                    }
+                }
+            }
+            'آ' => {
+                push_unique(format!("أ{rest}"));
+                push_unique(format!("ا{rest}"));
+            }
+            'ا' => {
+                if src_lower.starts_with('e') || src_lower.starts_with('i') {
+                    if let Some(after_ya) = rest.strip_prefix('ي') {
+                        if after_ya.chars().count() >= 2 {
+                            push_unique(format!("إي{after_ya}"));
+                            push_unique(format!("إ{after_ya}"));
+                        }
+                    } else if rest.chars().count() >= 2 {
+                        push_unique(format!("إ{rest}"));
+                    }
+                } else if src_lower.starts_with('a') && rest.chars().count() >= 2 {
+                    push_unique(format!("أ{rest}"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 2. Medial diphthong shortening (e.g. كايل -> كيل when Latin name has ae/ai/ay).
+    if src_lower.contains("ae") || src_lower.contains("ai") || src_lower.contains("ay") {
+        let first_char_len = canonical.chars().next().map(char::len_utf8).unwrap_or(0);
+        if first_char_len < canonical.len() {
+            let tail = &canonical[first_char_len..];
+            if let Some(pos) = tail.find("اي") {
+                let abs = first_char_len + pos;
+                let shortened = format!("{}ي{}", &canonical[..abs], &canonical[abs + "اي".len()..]);
+                if shortened.chars().count() >= 3 {
+                    push_unique(shortened);
+                }
+            }
+        }
+    }
+
+    // 3. Deterministic phonetic transliteration candidate if same word count.
+    if !src_trim.is_empty() {
+        let tr = transliterate_to_arabic(src_trim);
+        let tr_words = tr.split_whitespace().count();
+        let can_words = canonical.split_whitespace().count();
+        if tr_words == can_words && tr.chars().count() >= 3 {
+            push_unique(tr);
+        }
+    }
+
+    out.truncate(5);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +308,24 @@ mod tests {
         assert!(tech_tags_re().is_some());
         assert!(ext_re().is_some());
         assert!(lang_suffix_re().is_some());
+    }
+
+    #[test]
+    fn propose_arabic_name_variants_generates_generic_variants_without_canonical() {
+        let v_ilan = propose_arabic_name_variants("إيلان", "Elan");
+        assert!(v_ilan.contains(&"ايلان".to_string()));
+        assert!(v_ilan.contains(&"إلان".to_string()));
+        assert!(!v_ilan.contains(&"إيلان".to_string()));
+
+        let v_kael = propose_arabic_name_variants("كايل", "Kael");
+        assert!(v_kael.contains(&"كيل".to_string()));
+        assert!(!v_kael.contains(&"كايل".to_string()));
+
+        let v_arin = propose_arabic_name_variants("آرين", "Arin");
+        assert!(v_arin.contains(&"أرين".to_string()));
+        assert!(v_arin.contains(&"ارين".to_string()));
+
+        assert!(propose_arabic_name_variants("", "Kael").is_empty());
+        assert!(propose_arabic_name_variants("Kael", "Kael").is_empty());
     }
 }

@@ -1,5 +1,6 @@
 use crate::recognizer::{
-    clean_media_title, generate_forbidden_transliterations, transliterate_to_arabic,
+    clean_media_title, generate_forbidden_transliterations, propose_arabic_name_variants,
+    transliterate_to_arabic,
 };
 use crate::sources::{gather_sources, ResearchEndpoints, SourceBundle};
 use regex::Regex;
@@ -87,6 +88,8 @@ struct UnifiedCharacter {
     arabic_name: String,
     #[serde(default)]
     aliases: Vec<String>,
+    #[serde(default, alias = "arabic_variants")]
+    spelling_variants: Vec<String>,
     #[serde(default)]
     gender: String,
     #[serde(default)]
@@ -322,10 +325,11 @@ async fn call_llm_json(
 fn build_unified_prompts(bundle: &SourceBundle, dialogue_lines: &[String]) -> (String, String) {
     let sys_prompt = "You are an expert Arabic audiovisual localization director. Return STRICT JSON ONLY (no markdown, no thinking, no extra text).\n\
 Keep output compact (~350-500 tokens) using this exact key order:\n\
-{\"arabic_title\":\"...\",\"synopsis\":\"1 concise Arabic sentence\",\"world_rules\":\"1 short Arabic sentence\",\"terms\":[{\"term\":\"English source term\",\"target\":\"Arabic translation\",\"category\":\"organization|rank|weapon|location|term|title\"}],\"characters\":[{\"source_name\":\"...\",\"arabic_name\":\"...\",\"gender\":\"male|female\",\"role\":\"main|supporting\",\"speech_style\":\"concise Arabic\",\"formality\":\"formal|casual|military|stoic\"}]}\n\
+{\"arabic_title\":\"...\",\"synopsis\":\"1 concise Arabic sentence\",\"world_rules\":\"1 short Arabic sentence\",\"terms\":[{\"term\":\"English source term\",\"target\":\"Arabic translation\",\"category\":\"organization|rank|weapon|location|term|title\"}],\"characters\":[{\"source_name\":\"...\",\"arabic_name\":\"...\",\"spelling_variants\":[\"...\"],\"gender\":\"male|female\",\"role\":\"main|supporting\",\"speech_style\":\"concise Arabic\",\"formality\":\"formal|casual|military|stoic\"}]}\n\
 RULES:\n\
 1. Extract 8 to 12 core in-universe terms (organizations, ranks, weapons/gear, locations, factions, creatures, titles) into \"terms\" FIRST. \"term\" MUST be the English source term (e.g. \"Titan\", \"Survey Corps\", \"Wall Maria\"), NEVER Arabic and NEVER a character name. \"target\" MUST be the Arabic translation by meaning (e.g. \"العملاق\", \"فيلق الاستطلاع\", \"سور ماريا\"). Omit forbidden_alternatives when empty.\n\
-2. Profile only the top 5 main characters concisely in Arabic; omit empty fields.".to_string();
+2. Profile only the top 5 main characters concisely in Arabic; omit empty fields.\n\
+3. For each character, propose realistic Arabic spelling_variants that models might output instead of arabic_name (hamza or vowel length variants), excluding arabic_name itself. Never invent unrelated words.".to_string();
 
     let syn_trunc: String = bundle.synopsis.chars().take(750).collect();
     let ar_trunc: String = bundle.ar_wiki_extract.chars().take(400).collect();
@@ -602,6 +606,46 @@ pub fn extract_fallback_terms(
     terms
 }
 
+fn merge_proposed_character_aliases(
+    source_name: &str,
+    arabic_name: &str,
+    llm_aliases: Vec<String>,
+    llm_variants: Vec<String>,
+    api_aliases: &[String],
+) -> Vec<String> {
+    let src_lower = source_name.trim().to_ascii_lowercase();
+    let ar_trim = arabic_name.trim();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    let mut push = |raw: &str| {
+        let t = raw.trim();
+        if t.chars().count() < 2 {
+            return;
+        }
+        let key = t.to_ascii_lowercase();
+        if key == src_lower || t == ar_trim {
+            return;
+        }
+        if seen.insert(key) {
+            out.push(t.to_string());
+        }
+    };
+
+    for a in &llm_variants {
+        push(a);
+    }
+    for v in propose_arabic_name_variants(ar_trim, source_name) {
+        push(&v);
+    }
+    for a in &llm_aliases {
+        push(a);
+    }
+    for a in api_aliases {
+        push(a);
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn research_work(
     query: &str,
@@ -771,12 +815,25 @@ pub async fn research_work_with_llm_timeout(
                         } else {
                             ch.arabic_name.trim().to_string()
                         };
+                        let api_aliases: &[String] = bundle
+                            .characters
+                            .iter()
+                            .find(|h| h.source_name.eq_ignore_ascii_case(&src_name))
+                            .map(|h| h.aliases.as_slice())
+                            .unwrap_or(&[]);
+                        let merged_aliases = merge_proposed_character_aliases(
+                            &src_name,
+                            &ar_name,
+                            ch.aliases,
+                            ch.spelling_variants,
+                            api_aliases,
+                        );
                         work.characters.push(WorkCharacter {
                             id: uuid::Uuid::new_v4().to_string(),
                             work_id: work_id.clone(),
                             source_name: src_name,
                             arabic_name: ar_name,
-                            aliases: ch.aliases,
+                            aliases: merged_aliases,
                             gender: CharacterGender::normalize(&ch.gender),
                             role: CharacterRole::normalize(&ch.role),
                             is_pinned: false,
@@ -813,12 +870,20 @@ pub async fn research_work_with_llm_timeout(
         if !existing_char_names.insert(hint.source_name.to_ascii_lowercase()) {
             continue;
         }
+        let ar_name = transliterate_to_arabic(&hint.source_name);
+        let merged_aliases = merge_proposed_character_aliases(
+            &hint.source_name,
+            &ar_name,
+            Vec::new(),
+            Vec::new(),
+            &hint.aliases,
+        );
         work.characters.push(WorkCharacter {
             id: uuid::Uuid::new_v4().to_string(),
             work_id: work_id.clone(),
             source_name: hint.source_name.clone(),
-            arabic_name: transliterate_to_arabic(&hint.source_name),
-            aliases: hint.aliases.clone(),
+            arabic_name: ar_name,
+            aliases: merged_aliases,
             gender: hint.gender.clone(),
             role: hint.role.clone(),
             is_pinned: false,
@@ -860,5 +925,26 @@ mod tests {
     fn static_regexes_compile() {
         assert!(phrase_re().is_some());
         assert!(single_re().is_some());
+    }
+
+    #[test]
+    fn parse_unified_research_json_reads_spelling_variants_and_merges_proposals() {
+        let raw = r#"{"arabic_title":"تجربة","synopsis":"ملخص","world_rules":"","terms":[],"characters":[{"source_name":"Kael","arabic_name":"كايل","spelling_variants":["كيل","كايل"],"gender":"male","role":"main","speech_style":"رسمي","formality":"formal"}]}"#;
+        let parsed = parse_unified_research_json(raw).expect("valid json");
+        assert_eq!(parsed.characters.len(), 1);
+        assert_eq!(parsed.characters[0].spelling_variants, vec!["كيل", "كايل"]);
+
+        let merged = merge_proposed_character_aliases(
+            "Kael",
+            "كايل",
+            vec!["Kael Mercer".to_string()],
+            vec!["كيل".to_string(), "كايل".to_string()],
+            &["كاييل".to_string()],
+        );
+        assert!(merged.contains(&"كيل".to_string()));
+        assert!(merged.contains(&"كاييل".to_string()));
+        assert!(merged.contains(&"Kael Mercer".to_string()));
+        assert!(!merged.contains(&"كايل".to_string()));
+        assert_eq!(merged.iter().filter(|a| a.as_str() == "كيل").count(), 1);
     }
 }

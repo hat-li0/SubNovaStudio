@@ -1052,7 +1052,7 @@ impl Database {
                         src_register,
                         src_addr,
                         src_rel,
-                        1i64,
+                        i64::from(wc.is_locked),
                         now,
                         now,
                     ],
@@ -1068,7 +1068,7 @@ impl Database {
                     speech_register: src_register,
                     addressing_notes: src_addr.to_string(),
                     relationship_notes: src_rel,
-                    is_locked: true,
+                    is_locked: wc.is_locked,
                     created_at: now,
                     updated_at: now,
                 });
@@ -1125,6 +1125,7 @@ struct RawWorkChar {
     address_rules: String,
     relationships: Vec<CharacterRelationship>,
     notes: String,
+    is_locked: bool,
 }
 
 fn load_raw_work_characters(
@@ -1133,7 +1134,7 @@ fn load_raw_work_characters(
 ) -> DbResult<Vec<RawWorkChar>> {
     let mut stmt = conn.prepare(
         "SELECT source_name, arabic_name, aliases_json, gender, formality, \
-                address_rules, relationships_json, notes \
+                address_rules, relationships_json, notes, is_locked \
          FROM work_characters WHERE work_id = ?1 ORDER BY is_pinned DESC, source_name ASC",
     )?;
     let rows = stmt.query_map([work_id], |row| {
@@ -1156,6 +1157,7 @@ fn load_raw_work_characters(
             address_rules: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
             relationships: serde_json::from_str(&rel_raw).unwrap_or_default(),
             notes: row.get::<_, Option<String>>(7)?.unwrap_or_default(),
+            is_locked: row.get::<_, Option<i64>>(8)?.unwrap_or(0) != 0,
         })
     })?;
     let mut out = Vec::new();

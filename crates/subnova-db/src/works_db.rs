@@ -726,6 +726,17 @@ impl Database {
                 if inc_ch.gender != CharacterGender::Unknown {
                     target.gender = inc_ch.gender.clone();
                 }
+                for alias in &inc_ch.aliases {
+                    let trimmed = alias.trim();
+                    if !trimmed.is_empty()
+                        && !target
+                            .aliases
+                            .iter()
+                            .any(|e| e.trim().eq_ignore_ascii_case(trimmed))
+                    {
+                        target.aliases.push(trimmed.to_string());
+                    }
+                }
                 if !inc_ch.personality.trim().is_empty() {
                     target.personality = inc_ch.personality.clone();
                 }

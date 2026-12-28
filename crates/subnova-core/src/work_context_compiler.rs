@@ -181,6 +181,22 @@ pub fn compile_work_context(
             if !pg.forbidden_alternatives.is_empty() {
                 existing.forbidden_alternatives = pg.forbidden_alternatives.clone();
             }
+            if !pg.aliases.is_empty() {
+                for alias in &pg.aliases {
+                    let trimmed = alias.trim();
+                    if !trimmed.is_empty()
+                        && !existing
+                            .aliases
+                            .iter()
+                            .any(|e| e.trim().eq_ignore_ascii_case(trimmed))
+                    {
+                        existing.aliases.push(trimmed.to_string());
+                    }
+                }
+            }
+            if existing.category.is_none() {
+                existing.category = pg.category.clone();
+            }
         } else {
             entries_by_key.insert(key, pg.clone());
         }
