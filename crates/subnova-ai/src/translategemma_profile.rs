@@ -54,10 +54,11 @@ pub fn build_static_translategemma_prefix(source_lang: &str, target_lang: &str) 
     let (src_name, src_code) = lang_code_lookup(source_lang);
     let (tgt_name, tgt_code) = lang_code_lookup(target_lang);
     let arabic_rules = if tgt_code == "ar" {
-        "Keep speaker/addressee gender & number consistent (never mix masculine/feminine). \
+        "Use Modern Standard Arabic (العربية الفصحى المعاصرة) with no colloquial dialect. \
+         Keep speaker/addressee gender & number consistent (never mix masculine/feminine). \
          Default to masculine Arabic when speaker/addressee gender is genuinely ambiguous. \
-         Transliterate foreign names phonetically (Moses->موزيس not موسى; Hannes->هانيس not هاننيس). \
-         Translate idioms naturally (Hey->مهلاً/اسمع; All hands->يا رجال; We're screwed->انتهى أمرنا).\n"
+         Transliterate foreign names phonetically without Arabizing or unnatural doubled letters. \
+         Translate idioms naturally (Hey->مهلاً/اسمع; Hold on->تمهّل/انتظر; We're in trouble->وقعنا في ورطة).\n"
     } else {
         ""
     };
@@ -210,5 +211,14 @@ mod tests {
         assert!(translategemma_re().is_some());
         assert!(tg_numbered_line_re().is_some());
         assert!(tg_terms_header_re().is_some());
+    }
+
+    #[test]
+    fn translategemma_prefix_has_no_episode_specific_names_and_requires_msa() {
+        let prefix = build_static_translategemma_prefix("English", "Arabic");
+        assert!(prefix.contains("العربية الفصحى المعاصرة"));
+        for forbidden in ["Moses", "Hannes", "All hands", "Titans"] {
+            assert!(!prefix.contains(forbidden), "prefix contains {forbidden}");
+        }
     }
 }

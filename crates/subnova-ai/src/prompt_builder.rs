@@ -785,6 +785,12 @@ pub fn build_system_prompt(
         .map(|s| format!("\n\nSPECIAL DIRECTIVE FOR THIS BATCH: {s}"))
         .unwrap_or_default();
 
+    let requests_dialect = crate::gemma4_profile::prompt_requests_dialect(
+        config.custom_system_prompt.as_deref(),
+        config.custom_instruction.as_deref(),
+        target_lang,
+    );
+
     if config.isolated_retry {
         let json_contract = if is_small_local || is_tg {
             "{\"translations\": [{\"id\": 1, \"translation\": \"...\"}]}"
@@ -801,8 +807,16 @@ pub fn build_system_prompt(
         } else {
             style_preset_description(&config.style_preset)
         };
+        if requests_dialect {
+            return format!(
+                "Translate this single {source_lang} subtitle line into concise, natural {target_lang}, honoring the requested style/dialect.\n\
+                 Style: {style_desc}\n\
+                 Translate every word into Arabic with zero English words, no ASS tags, and no notes.{custom_instruction_str}\n\n\
+                 Return ONLY valid JSON:\n{json_contract}"
+            );
+        }
         return format!(
-            "Translate this single {source_lang} subtitle line into concise, natural Modern Standard {target_lang} (الفصحى السلسة).\n\
+            "Translate this single {source_lang} subtitle line into concise, natural Modern Standard Arabic (العربية الفصحى المعاصرة).\n\
              Style: {style_desc}\n\
              Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes.{custom_instruction_str}\n\n\
              Return ONLY valid JSON:\n{json_contract}"
@@ -829,8 +843,8 @@ pub fn build_system_prompt(
             "Translate {source_lang} subtitles to {target_lang}.\n\
              Style: {tg_style}\n\
              Rules:\n\
-             - MEANING OVER TRANSLITERATION: Translate nouns/titles/creatures by meaning (e.g. \"Titans\"->\"العمالقة\" not \"تايتنز\"); transliterate foreign names phonetically—never Arabize into Arabic/religious equivalents (\"Moses\"->«موزيس» not «موسى») and avoid doubled letters (\"Hannes\"->«هانيس» not «هاننيس»).\n\
-             - ANTI-LITERAL ARABIC: Translate idioms and urgent/military calls by context, never literally (\"Hey\"->«مهلاً/اسمع» not «مرحباً»; \"All hands\"->«يا رجال/استعدوا جميعاً» not «جميع الأيدي»; \"We're screwed\"->«انتهى أمرنا/وقعنا في ورطة» not «لقد حطمنا!»).\n\
+             - MEANING OVER TRANSLITERATION: Translate nouns/titles/organizations by meaning (e.g. \"Commander\"->\"القائد\", \"Guild\"->\"النقابة\"); transliterate foreign names phonetically without Arabizing into Arabic/religious equivalents or using unnatural doubled letters.\n\
+             - ANTI-LITERAL ARABIC: Translate idioms and urgent calls by context, never literally (\"Hey\"->«مهلاً/اسمع»; \"Hold on\"->«تمهّل/انتظر»; \"We're in trouble\"->«وقعنا في ورطة»).\n\
              - CONTEXTUAL & TIMING ACCURACY: Natural dialogue, <=42 chars/line, no filler.\n\
              - STRICT LINE BOUNDARY: Map each [id] 1-to-1; NEVER pull words or phrases from the next line [N+1].\n\
              - NO CONTEXT BLEED: Reference lines are read-only; never copy or repeat prior lines.\n\
@@ -864,8 +878,8 @@ pub fn build_system_prompt(
         "You are SubNova AI, a subtitle localizer ({source_lang} -> {target_lang}).\n\n\
          RULES:\n\
          1. Style: {style_desc}\n\
-         2. MEANING OVER TRANSLITERATION (ترجمة المعنى لا التعريب الحرفي): Translate every meaningful noun, creature, rank, title, organization, and idiom into its true contextual Arabic meaning — NEVER phonetically transliterate English words (e.g., \"Titans\" -> \"العمالقة\" NOT \"تايتنز\", \"Commander\" -> \"القائد\" NOT \"كوماندر\", \"Guild\" -> \"النقابة\" NOT \"غيلد\"). Transliterate foreign personal names phonetically—never Arabize into Arabic/religious equivalents (\"Moses\" -> «موزيس» NOT «موسى») and avoid unnatural doubled Arabic letters (\"Hannes\" -> «هانيس» NOT «هاننيس»), unless listed in Glossary.\n\
-         3. ANTI-LITERAL & TIMING ACCURACY: Translate idioms and urgent/military calls by contextual meaning, never literally (\"Hey\" -> «مهلاً/اسمع» NOT «مرحباً»; \"All hands\" -> «يا رجال/استعدوا جميعاً» NOT «جميع الأيدي»; \"We're screwed\" -> «انتهى أمرنا/وقعنا في ورطة» NOT «لقد حطمنا!») and keep each line concise (<= 42 chars/line).\n\
+         2. MEANING OVER TRANSLITERATION (ترجمة المعنى لا التعريب الحرفي): Translate every meaningful noun, creature, rank, title, organization, and idiom into its true contextual Arabic meaning — NEVER phonetically transliterate English words (e.g., \"Commander\" -> \"القائد\" NOT \"كوماندر\", \"Guild\" -> \"النقابة\" NOT \"غيلد\"). Transliterate foreign personal names phonetically without Arabizing into Arabic/religious equivalents or using unnatural doubled Arabic letters, unless listed in Glossary.\n\
+         3. ANTI-LITERAL & TIMING ACCURACY: Translate idioms and urgent calls by contextual meaning, never literally (\"Hey\" -> «مهلاً/اسمع» NOT «مرحباً»; \"Hold on\" -> «تمهّل/انتظر»; \"We're in trouble\" -> «وقعنا في ورطة») and keep each line concise (<= 42 chars/line).\n\
          4. STRICT LINE BOUNDARY: Map each [id] 1-to-1; never merge or split lines. NEVER pull words or phrases from the next line [N+1].\n\
          5. Zero Leaked English & Clean Text: Translate every English word unless listed in Glossary. Use exact Glossary terms with zero synonym switching. No ASS tags ({{...}}), backslashes, or notes.\n\
          6. Gender, Number & Context: Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural from Characters & Previous/Upcoming Context. NEVER mix masculine and feminine forms for the same addressee within a cue or across consecutive turns. NO CONTEXT BLEED (do not repeat previous endings).\n   \
@@ -895,6 +909,36 @@ pub fn build_user_prompt(
     };
 
     if config.isolated_retry {
+        if !context_prev.is_empty() {
+            let start = context_prev.len().saturating_sub(3);
+            let lines: Vec<String> = context_prev[start..]
+                .iter()
+                .map(|c| {
+                    let (clean, _) = extract_clean_dialogue(&c.text);
+                    let spk_part = fmt_spk(c);
+                    format!("#{} {}{} => {}", c.id, spk_part, clean, c.translated_text.trim())
+                })
+                .collect();
+            parts.push(format!(
+                "[PREVIOUS CONTEXT — READ ONLY, DO NOT TRANSLATE]\n{}",
+                lines.join("\n")
+            ));
+        }
+        if !context_next.is_empty() {
+            let lines: Vec<String> = context_next
+                .iter()
+                .take(2)
+                .map(|c| {
+                    let (clean, _) = extract_clean_dialogue(&c.text);
+                    let spk_part = fmt_spk(c);
+                    format!("#{} {}{}", c.id, spk_part, clean)
+                })
+                .collect();
+            parts.push(format!(
+                "[UPCOMING CONTEXT — READ ONLY, DO NOT TRANSLATE]\n{}",
+                lines.join("\n")
+            ));
+        }
         if !batch_glossary.is_empty() {
             let gl: Vec<String> = batch_glossary
                 .iter()
@@ -1670,12 +1714,34 @@ mod gender_speaker_tests {
         let mut iso_cfg = cfg.clone();
         iso_cfg.isolated_retry = true;
         let iso_user = build_user_prompt(&iso_cfg, &cues, &prev, &next, &[], true);
+        assert!(iso_user.contains("[PREVIOUS CONTEXT — READ ONLY, DO NOT TRANSLATE]"));
+        assert!(iso_user.contains("#1 Mikasa [female]: Are you okay? => هل أنت بخير؟"));
+        assert!(iso_user.contains("[UPCOMING CONTEXT — READ ONLY, DO NOT TRANSLATE]"));
+        assert!(iso_user.contains("#3 Armin [male]: Let's move out!"));
+        assert!(iso_user.contains("[TRANSLATE THIS LINE TO ARABIC JSON]"));
         assert!(iso_user.contains("[2] Eren [male]: I am fine."));
 
         let local_sys = build_system_prompt(&cfg, &[], true);
         let cloud_sys = build_system_prompt(&cfg, &[], false);
+        let iso_sys = build_system_prompt(&iso_cfg, &[], true);
         assert!(local_sys.contains("DEFAULT MASCULINE WHEN AMBIGUOUS"));
         assert!(cloud_sys.contains("DEFAULT MASCULINE WHEN AMBIGUOUS"));
+        assert!(iso_sys.contains("العربية الفصحى المعاصرة"));
+        assert!(iso_sys.contains("no dialect"));
+
+        for forbidden in ["Moses", "Hannes", "All hands", "Titans"] {
+            assert!(!local_sys.contains(forbidden), "local_sys contains {forbidden}");
+            assert!(!cloud_sys.contains(forbidden), "cloud_sys contains {forbidden}");
+            assert!(!iso_sys.contains(forbidden), "iso_sys contains {forbidden}");
+        }
+
+        let mut iso_dialect_cfg = iso_cfg.clone();
+        iso_dialect_cfg.style_preset = StylePreset::Custom;
+        iso_dialect_cfg.custom_system_prompt =
+            Some("Translate into Egyptian Arabic dialect".to_string());
+        let iso_dialect_sys = build_system_prompt(&iso_dialect_cfg, &[], true);
+        assert!(!iso_dialect_sys.contains("العربية الفصحى المعاصرة"));
+        assert!(!iso_dialect_sys.contains("no dialect"));
     }
 
     #[test]

@@ -163,6 +163,48 @@ pub fn build_gemma4_system_prompt_for_config(
     )
 }
 
+pub(crate) fn prompt_requests_dialect(
+    custom_system_prompt: Option<&str>,
+    custom_instruction: Option<&str>,
+    target_lang: &str,
+) -> bool {
+    const DIALECT_KEYWORDS: &[&str] = &[
+        "عامية",
+        "عامي",
+        "لهجة",
+        "مصري",
+        "مصرية",
+        "خليجي",
+        "خليجية",
+        "شامي",
+        "شامية",
+        "سعودي",
+        "عراقي",
+        "مغربي",
+        "dialect",
+        "colloquial",
+        "egyptian",
+        "gulf",
+        "levantine",
+        "khaleeji",
+        "shami",
+        "slang",
+    ];
+    let combined = format!(
+        "{} {} {}",
+        custom_system_prompt.unwrap_or(""),
+        custom_instruction.unwrap_or(""),
+        target_lang
+    )
+    .to_lowercase();
+    DIALECT_KEYWORDS.iter().any(|kw| combined.contains(kw))
+}
+
+fn is_arabic_target(target_lang: &str) -> bool {
+    let lower = target_lang.trim().to_lowercase();
+    lower == "ar" || lower.contains("arabic") || lower.contains("عربي")
+}
+
 fn build_gemma4_system_prompt_inner(
     model: &str,
     source_lang: &str,
@@ -173,6 +215,8 @@ fn build_gemma4_system_prompt_inner(
 ) -> String {
     let tier = detect_gemma4_tier(model);
     let pinned = extract_static_glossary(glossary, 8);
+    let is_arabic = is_arabic_target(target_lang);
+    let requests_dialect = prompt_requests_dialect(style_override, custom_instruction, target_lang);
 
     let pinned_block = if pinned.is_empty() {
         String::new()
@@ -208,29 +252,65 @@ fn build_gemma4_system_prompt_inner(
         .map(|s| format!("\n\nSPECIAL DIRECTIVE FOR THIS BATCH: {s}"))
         .unwrap_or_default();
 
+    let edge_register_intro = if is_arabic && !requests_dialect {
+        format!("Translate {source_lang} subtitles to Modern Standard {target_lang} (العربية الفصحى المعاصرة).{style_line}\n")
+    } else if requests_dialect {
+        format!("Translate {source_lang} subtitles to concise, natural {target_lang}, honoring the requested style/dialect.{style_line}\n")
+    } else {
+        format!("Translate {source_lang} subtitles to concise, natural {target_lang}.{style_line}\n")
+    };
+    let edge_register_rule = if is_arabic && !requests_dialect {
+        "- Register: Modern Standard Arabic (العربية الفصحى المعاصرة) only; no colloquial dialect (لا عامية).\n"
+    } else {
+        ""
+    };
+    let edge_examples = if is_arabic {
+        "\nExamples:\n\
+         [1] Male addressee: Are you ready to go? -> [1] هل أنت مستعد للذهاب؟\n\
+         [2] Female addressee: Did you finish the report? -> [2] هل أنهيتِ التقرير؟\n\
+         [3] Both of you, wait right here. -> [3] انتظرا هنا أنتما الاثنان."
+    } else {
+        ""
+    };
+
+    let large_register_intro = if is_arabic && !requests_dialect {
+        format!("You are a professional subtitle translator ({source_lang} -> Modern Standard {target_lang} / العربية الفصحى المعاصرة).{style_line}\n")
+    } else if requests_dialect {
+        format!("You are a professional subtitle translator ({source_lang} -> {target_lang}, honoring the requested style/dialect).{style_line}\n")
+    } else {
+        format!("You are a professional subtitle translator ({source_lang} -> {target_lang}).{style_line}\n")
+    };
+    let large_register_rule = if is_arabic && !requests_dialect {
+        "8. REGISTER: Use Modern Standard Arabic (العربية الفصحى المعاصرة) strictly; no colloquial dialect (لا عامية).\n"
+    } else {
+        ""
+    };
+
     match tier {
         Gemma4Tier::Edge => format!(
-            "Translate {source_lang} subtitles to concise, natural Modern Standard {target_lang} (الفصحى السلسة).{style_line}\n\
+            "{edge_register_intro}\
              Rules:\n\
-             - Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural; NEVER mix masculine and feminine forms for the same addressee.\n\
-             - NO FEMININE OVER-GENERALIZATION: Use feminine verbs/pronouns ONLY when the speaker or addressee is clearly female; never carry feminine forms over to male speakers in the same scene.\n\
-             - DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
-             - ANTI-LITERAL: Never translate idioms/calls literally (\"Hey\"->«مهلاً/اسمع» not «مرحباً»; \"All hands\"->«يا رجال/استعدوا جميعاً» not «جميع الأيدي»; \"We're screwed\"->«انتهى أمرنا/وقعنا في ورطة»).\n\
-             - Translate meaning for common nouns; transliterate foreign names phonetically (\"Moses\"->«موزيس» not «موسى», \"Hannes\"->«هانيس» not «هاننيس»); use exact Glossary terms with zero synonyms.\n\
-             - Keep each [id] 1-to-1; no ASS tags, notes, or thinking.\n\
+             {edge_register_rule}\
+             - Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural; never mix masculine and feminine for the same addressee.\n\
+             - Use feminine forms ONLY when clearly female; never carry them to male speakers.\n\
+             - DEFAULT MASCULINE WHEN AMBIGUOUS: if gender is unclear from speaker tags, Glossary, or context, use standard masculine forms.\n\
+             - Translate idioms naturally (\"Hey\"->«مهلاً/اسمع», \"Hold on\"->«تمهّل/انتظر», \"We're in trouble\"->«وقعنا في ورطة»).\n\
+             - Translate common nouns/titles by meaning (\"Commander\"->«القائد», \"Guild\"->«النقابة»); transliterate foreign names phonetically without Arabizing or doubled letters; obey Glossary exactly.\n\
+             - Keep [id] 1-to-1; no English leaks, ASS tags, notes, or thinking.\n\
              Output ONLY lines formatted as:\n\
-             [id] الترجمة العربية{pinned_block}{custom_inst}"
+             [id] الترجمة العربية{edge_examples}{pinned_block}{custom_inst}"
         ),
         Gemma4Tier::Large12B => format!(
-            "You are a professional subtitle translator ({source_lang} -> Modern Standard {target_lang} / الفصحى السلسة).{style_line}\n\
+            "{large_register_intro}\
              Rules:\n\
-             1. MEANING OVER TRANSLITERATION: Translate nouns, titles, and organizations by meaning (e.g., Titans -> العمالقة); transliterate foreign names phonetically—never Arabize into Arabic equivalents (\"Moses\" -> «موزيس» not «موسى») and avoid doubled letters (\"Hannes\" -> «هانيس» not «هاننيس»).\n\
-             2. ANTI-LITERAL ARABIC: Translate idioms and urgent/military calls by context, never literally (\"Hey\" -> «مهلاً/اسمع» not «مرحباً»; \"All hands\" -> «يا رجال/استعدوا جميعاً» not «جميع الأيدي»; \"We're screwed\" -> «انتهى أمرنا/وقعنا في ورطة» not «لقد حطمنا!»).\n\
+             1. MEANING OVER TRANSLITERATION: Translate nouns, titles, and organizations by meaning (e.g., \"Commander\" -> القائد, \"Guild\" -> النقابة); transliterate foreign names phonetically without Arabizing into Arabic equivalents or using unnatural doubled letters.\n\
+             2. ANTI-LITERAL ARABIC: Translate idioms and urgent calls by context, never literally (\"Hey\" -> «مهلاً/اسمع»; \"Hold on\" -> «تمهّل/انتظر»; \"We're in trouble\" -> «وقعنا في ورطة»).\n\
              3. GENDER & NUMBER: Strictly preserve masculine/feminine agreement (مذكر/مؤنث) and singular/dual/plural; NEVER mix masculine and feminine forms for the same addressee within a cue or across consecutive turns.\n\
              4. NO FEMININE OVER-GENERALIZATION: Use feminine verbs/pronouns ONLY when the speaker or addressee is clearly female; never carry feminine forms over to male speakers in the same scene.\n\
              5. DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
              6. STRICT GLOSSARY & 1-TO-1 BOUNDARY: Use exact Glossary terms with zero synonyms; keep each [id] aligned 1-to-1; never merge lines or bleed context.\n\
              7. CLEAN ARABIC: Zero leaked English words, no ASS tags, no explanations, no reasoning.\n\
+             {large_register_rule}\
              Output ONLY numbered lines in this exact format:\n\
              [id] النص العربي{pinned_block}{custom_inst}"
         ),
@@ -606,5 +686,57 @@ mod tests {
             build_gemma4_user_prompt_with_next("gemma4:e4b", &cues, &prev, &next, &[]);
         assert!(user_next.contains("- Mikasa [female]: Watch out! => انتبه!"));
         assert!(user_next.contains("- Armin [male]: Over here!"));
+    }
+
+    #[test]
+    fn gemma4_prompts_have_no_episode_specific_names_and_are_stable() {
+        let edge_1 = build_gemma4_system_prompt("gemma4:e4b", "English", "Arabic", &[], None);
+        let edge_2 = build_gemma4_system_prompt("gemma4:e4b", "English", "Arabic", &[], None);
+        let large = build_gemma4_system_prompt("gemma4:12b", "English", "Arabic", &[], None);
+
+        assert_eq!(edge_1, edge_2, "Edge system prompt must be byte-identical for KV cache stability");
+
+        for forbidden in ["Moses", "Hannes", "All hands", "Titans"] {
+            assert!(!edge_1.contains(forbidden), "Edge prompt contains {forbidden}");
+            assert!(!large.contains(forbidden), "Large prompt contains {forbidden}");
+        }
+
+        // Generic masculine, feminine, and dual examples on Edge Arabic prompt
+        assert!(edge_1.contains("هل أنت مستعد للذهاب؟"));
+        assert!(edge_1.contains("هل أنهيتِ التقرير؟"));
+        assert!(edge_1.contains("انتظرا هنا أنتما الاثنان."));
+    }
+
+    #[test]
+    fn gemma4_msa_requirement_respects_dialect_opt_in() {
+        assert!(!prompt_requests_dialect(None, None, "Arabic"));
+        assert!(prompt_requests_dialect(
+            Some("Translate into Egyptian Arabic dialect"),
+            None,
+            "Arabic"
+        ));
+        assert!(prompt_requests_dialect(None, Some("استخدم لهجة خليجية"), "Arabic"));
+
+        let default_prompt = build_gemma4_system_prompt_inner(
+            "gemma4:e4b",
+            "English",
+            "Arabic",
+            None,
+            &[],
+            None,
+        );
+        assert!(default_prompt.contains("العربية الفصحى المعاصرة"));
+        assert!(default_prompt.contains("لا عامية"));
+
+        let dialect_prompt = build_gemma4_system_prompt_inner(
+            "gemma4:e4b",
+            "English",
+            "Arabic",
+            Some("Translate into Egyptian Arabic dialect"),
+            &[],
+            None,
+        );
+        assert!(!dialect_prompt.contains("لا عامية"));
+        assert!(!dialect_prompt.contains("العربية الفصحى المعاصرة"));
     }
 }

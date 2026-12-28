@@ -873,8 +873,9 @@ fn test_glossary_matching_hashing_and_prompt_rules() {
     assert!(up.contains("فرقة الاستكشاف"));
 
     let g4_sys = build_gemma4_system_prompt("gemma4:e4b", "English", "Arabic", &glossary, None);
-    assert!(g4_sys.contains("ANTI-LITERAL"));
+    assert!(g4_sys.contains("العربية الفصحى المعاصرة"));
     assert!(g4_sys.contains("singular/dual/plural"));
+    assert!(g4_sys.contains("Hey"));
 
     let g4_up = build_gemma4_user_prompt("gemma4:e4b", &cues, &[], &matched);
     assert!(g4_up.contains("فيلق الاستطلاع"));
@@ -1170,10 +1171,15 @@ fn test_rolling_continuity_and_tightened_prompt_rules() {
     let tg_prefix = build_static_translategemma_prefix("English", "Arabic");
 
     for p in [&sys_local, &sys_cloud, &g4_edge, &g4_12b, &tg_prefix] {
-        assert!(p.contains("موزيس"));
-        assert!(p.contains("هانيس"));
-        assert!(p.contains("All hands"));
-        assert!(p.contains("We're screwed"));
+        assert!(!p.contains("موزيس"));
+        assert!(!p.contains("هانيس"));
+        assert!(!p.contains("All hands"));
+        assert!(!p.contains("We're screwed"));
+        assert!(p.contains("Hey"));
+        assert!(p.contains("We're in trouble"));
+    }
+    for p in [&g4_edge, &g4_12b, &tg_prefix] {
+        assert!(p.contains("العربية الفصحى المعاصرة"));
     }
 }
 
