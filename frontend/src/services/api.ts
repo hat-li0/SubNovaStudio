@@ -364,6 +364,7 @@ export const api = {
       font_name?: string;
       font_size?: number;
       preserve_source_style?: boolean;
+      bidi_rlm_anchor?: boolean;
     }
   ) => {
     const result = await fetchJson<{

@@ -11,8 +11,8 @@ export const DEFAULT_TRANSLATION_PRESETS: TranslationPresetSpec[] = [
     description_en: 'Maximum accuracy with isolated line-by-line translation and strict QA.',
     description_ar: 'أقصى دقة عبر الترجمة سطراً بسطر وفحص جودة صارم.',
     batch_size: 1,
-    prev_ctx: 0,
-    next_ctx: 0,
+    prev_ctx: 4,
+    next_ctx: 2,
     temperature: 0.1,
     repeat_penalty: 1.06,
     qa_mode: 'strict',
@@ -338,6 +338,25 @@ const defaultConfig: TranslationConfig = {
   arabic_font_name: DEFAULT_ARABIC_FONT,
 };
 
+const BIDI_RLM_MIGRATION_KEY = 'subnova_bidi_rlm_default_v2';
+
+function readBidiRlmMigrationState(): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(BIDI_RLM_MIGRATION_KEY);
+    }
+  } catch {}
+  return null;
+}
+
+function writeBidiRlmMigrationState(value: 'migrated' | 'explicit'): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(BIDI_RLM_MIGRATION_KEY, value);
+    }
+  } catch {}
+}
+
 const hadStoredConfig = getStoredConfig() !== null;
 const storedConfig: Partial<TranslationConfig> = getStoredConfig() || {};
 const storedApiKeys: Record<string, string> = getStoredApiKeys();
@@ -369,6 +388,18 @@ const initialLocalNumBatch = initialIsLocal
   : undefined;
 const initialLocalNumCtx = initialIsLocal ? (storedConfig.local_num_ctx ?? null) : null;
 
+let initialBidiRlmAnchor: boolean;
+let shouldPersistBidiMigration = false;
+if (storedConfig.bidi_rlm_anchor === undefined || storedConfig.bidi_rlm_anchor === null) {
+  initialBidiRlmAnchor = true;
+} else if (storedConfig.bidi_rlm_anchor === false && readBidiRlmMigrationState() !== 'explicit') {
+  initialBidiRlmAnchor = true;
+  writeBidiRlmMigrationState('migrated');
+  shouldPersistBidiMigration = true;
+} else {
+  initialBidiRlmAnchor = storedConfig.bidi_rlm_anchor;
+}
+
 const initialConfig: TranslationConfig = {
   ...defaultConfig,
   ...storedConfig,
@@ -381,8 +412,13 @@ const initialConfig: TranslationConfig = {
   smooth_pc_mode: initialSmoothMode,
   local_num_batch: initialLocalNumBatch,
   local_num_ctx: initialLocalNumCtx,
+  bidi_rlm_anchor: initialBidiRlmAnchor,
   arabic_font_name: normalizeStoredArabicFont(storedConfig.arabic_font_name),
 };
+
+if (shouldPersistBidiMigration) {
+  saveConfigToStorage(initialConfig);
+}
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   config: initialConfig,
@@ -828,6 +864,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   setBidiRlmAnchor: (bidi_rlm_anchor) => {
+    writeBidiRlmMigrationState('explicit');
     const updated = { ...get().config, bidi_rlm_anchor };
     saveConfigToStorage(updated);
     set({ config: updated });

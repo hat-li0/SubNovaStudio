@@ -49,8 +49,8 @@ pub fn all_translation_presets() -> Vec<TranslationPresetSpec> {
             description_en: "Single-cue high-precision translation with strict QA.".to_string(),
             description_ar: "ترجمة سطر بسطر بأعلى دقة مع تدقيق صارم.".to_string(),
             batch_size: Some(1),
-            prev_ctx: Some(0),
-            next_ctx: Some(0),
+            prev_ctx: Some(4),
+            next_ctx: Some(2),
             temperature: Some(0.1),
             repeat_penalty: Some(1.06),
             qa_mode: QAMode::Strict,
@@ -143,4 +143,21 @@ pub fn save_translation_settings(path: &Path, settings: &TranslationSettings) ->
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     crate::fs_atomic::atomic_write_bytes(path, json.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn best_quality_preset_has_context_window() {
+        let presets = all_translation_presets();
+        let best = presets.iter().find(|p| p.id == "best_quality");
+        assert!(best.is_some(), "best_quality preset should exist");
+        if let Some(best) = best {
+            assert_eq!(best.batch_size, Some(1));
+            assert_eq!(best.prev_ctx, Some(4));
+            assert_eq!(best.next_ctx, Some(2));
+        }
+    }
 }

@@ -72,6 +72,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
   const sandboxStyle = usePlayerStore((s) => s.sandboxStyle);
   const updateSandboxStyle = usePlayerStore((s) => s.updateSandboxStyle);
   const resetSandboxStyle = usePlayerStore((s) => s.resetSandboxStyle);
+  const bidiRlmAnchor = useSettingsStore((s) => s.config.bidi_rlm_anchor ?? true);
   const [localFormat, setLocalFormat] = useState<string>(initialPrefs.format || 'ass');
   const [exportMode, setExportMode] = useState<'translated' | 'source' | 'bilingual'>(initialPrefs.mode || 'translated');
   const [fontName, setFontName] = useState<string>(() =>
@@ -162,6 +163,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
         font_name: fontName,
         font_size: fontSize,
         preserve_source_style: preserveSourceStyle,
+        bidi_rlm_anchor: bidiRlmAnchor,
       });
       syncLegacySourceDir(res.directory, res.source_dir);
       useTaskStore.getState().completeTask(taskId, t('exportSavedDone'), 1000);
@@ -191,6 +193,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
               font_name: fontName,
               font_size: fontSize,
               preserve_source_style: preserveSourceStyle,
+              bidi_rlm_anchor: bidiRlmAnchor,
             });
             syncLegacySourceDir(retryRes.directory, retryRes.source_dir);
             useTaskStore.getState().completeTask(taskId, t('exportSavedDone'), 1000);
@@ -232,6 +235,7 @@ export const SubtitleExportTab: React.FC<Props> = ({
         font_name: fontName,
         font_size: fontSize,
         preserve_source_style: preserveSourceStyle,
+        bidi_rlm_anchor: bidiRlmAnchor,
       });
       syncLegacySourceDir(res.directory, res.source_dir);
       notifySaveSuccess(res.saved_path);
