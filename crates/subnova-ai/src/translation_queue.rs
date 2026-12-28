@@ -21,8 +21,8 @@ use crate::translategemma_profile::{
 };
 use crate::glossary_normalizer::normalize_glossary_terms;
 use crate::verifier::{
-    detect_untranslated_reason, detect_untranslated_reason_with_dialect, has_leaked_actor_prefix,
-    is_dialect_selected, postprocess_translation, strip_leaked_actor_prefixes, UntranslatedReason,
+    detect_untranslated_reason_with_dialect, has_leaked_actor_prefix, is_dialect_selected,
+    postprocess_translation, strip_leaked_actor_prefixes, UntranslatedReason,
 };
 use crate::{AiError, AiResult};
 use futures_util::future::join_all;
@@ -330,6 +330,18 @@ impl TranslationQueueManager {
                 project.glossary = compiled.glossary;
             }
         }
+        let mut loaded_series_bible: Option<subnova_core::SeriesBible> = None;
+        if let Some(ref bid) = project.series_bible_id {
+            let bid_clone = bid.clone();
+            if let Ok(Some(bible)) = self
+                .db
+                .run_blocking(move |db| db.get_series_bible(&bid_clone))
+                .await
+            {
+                project.glossary = merge_series_bible_into_glossary(&bible, &project.glossary);
+                loaded_series_bible = Some(bible);
+            }
+        }
 
         let cue_by_id: HashMap<i64, &SubtitleCue> =
             project.cues.iter().map(|c| (c.id, c)).collect();
@@ -400,6 +412,12 @@ impl TranslationQueueManager {
         } else {
             &[]
         };
+        let allow_dialect = is_dialect_selected(
+            &cfg.target_lang,
+            Some(&cfg.style_preset),
+            cfg.custom_system_prompt.as_deref(),
+            cfg.custom_instruction.as_deref(),
+        );
 
         let mut updated: Vec<(i64, String)> = Vec::new();
         let mut failed_ids: Vec<i64> = Vec::new();
@@ -512,11 +530,12 @@ impl TranslationQueueManager {
                 };
                 let sanitized_tr = strip_leaked_actor_prefixes(raw_tr, &inp.cue.text);
                 if sanitized_tr.trim().is_empty()
-                    || detect_untranslated_reason(
+                    || detect_untranslated_reason_with_dialect(
                         &inp.cue.text,
                         &sanitized_tr,
                         &cfg.target_lang,
                         &project.glossary,
+                        allow_dialect,
                     )
                     .is_some()
                 {
@@ -530,7 +549,11 @@ impl TranslationQueueManager {
                     cfg.bidi_rlm_anchor,
                 );
                 if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&inp.cue.text) {
-                    restored = normalize_glossary_terms(&restored, &project.glossary, None);
+                    restored = normalize_glossary_terms(
+                        &restored,
+                        &project.glossary,
+                        loaded_series_bible.as_ref(),
+                    );
                 }
                 updated.push((inp.cue.id, restored));
             }
@@ -587,6 +610,18 @@ impl TranslationQueueManager {
             {
                 let compiled = compile_work_context(&work, &project.glossary);
                 project.glossary = compiled.glossary;
+            }
+        }
+        let mut loaded_series_bible: Option<subnova_core::SeriesBible> = None;
+        if let Some(ref bid) = project.series_bible_id {
+            let bid_clone = bid.clone();
+            if let Ok(Some(bible)) = self
+                .db
+                .run_blocking(move |db| db.get_series_bible(&bid_clone))
+                .await
+            {
+                project.glossary = merge_series_bible_into_glossary(&bible, &project.glossary);
+                loaded_series_bible = Some(bible);
             }
         }
 
@@ -701,6 +736,12 @@ impl TranslationQueueManager {
             }
         };
 
+        let allow_dialect = is_dialect_selected(
+            &cfg.target_lang,
+            Some(&cfg.style_preset),
+            cfg.custom_system_prompt.as_deref(),
+            cfg.custom_instruction.as_deref(),
+        );
         let parsed = parse_alternatives_response(&raw_content, use_numbered);
         let alternatives = parsed
             .into_iter()
@@ -709,11 +750,12 @@ impl TranslationQueueManager {
                 alt
             })
             .filter(|alt| {
-                detect_untranslated_reason(
+                detect_untranslated_reason_with_dialect(
                     &cue.text,
                     &alt.translation,
                     &cfg.target_lang,
                     &project.glossary,
+                    allow_dialect,
                 )
                 .is_none()
             })
@@ -725,7 +767,11 @@ impl TranslationQueueManager {
                     cfg.bidi_rlm_anchor,
                 );
                 if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&cue.text) {
-                    translation = normalize_glossary_terms(&translation, &project.glossary, None);
+                    translation = normalize_glossary_terms(
+                        &translation,
+                        &project.glossary,
+                        loaded_series_bible.as_ref(),
+                    );
                 }
                 CueAlternative {
                     style: alt.style,
@@ -2756,6 +2802,204 @@ mod tests {
             .await
             .expect("malformed response returns empty list");
         assert!(res2.alternatives.is_empty());
+    }
+
+    #[tokio::test]
+    async fn condense_cues_uses_series_bible_and_respects_selected_dialect() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": {
+                    "content": "[{\"id\": 2, \"translation\": \"خلينا نذهب مع كيل!\"}]"
+                }
+            })))
+            .mount(&mock_server)
+            .await;
+
+        let (_dir, mgr) = make_manager();
+        let bible = subnova_core::SeriesBible {
+            id: "sb-condense".to_string(),
+            title: "Synthetic Series".to_string(),
+            arabic_title: String::new(),
+            description: String::new(),
+            world_notes: String::new(),
+            default_formality: "casual".to_string(),
+            characters: vec![subnova_core::CharacterCard {
+                id: "ch-kael".to_string(),
+                bible_id: "sb-condense".to_string(),
+                name: "Kael".to_string(),
+                arabic_name: "كايل".to_string(),
+                aliases: vec!["كيل".to_string()],
+                gender: "male".to_string(),
+                pronoun_lock: String::new(),
+                speech_register: "casual".to_string(),
+                addressing_notes: String::new(),
+                relationship_notes: String::new(),
+                is_locked: true,
+                created_at: 0.0,
+                updated_at: 0.0,
+            }],
+            created_at: 0.0,
+            updated_at: 0.0,
+        };
+        mgr.db.create_series_bible(&bible).expect("create bible");
+
+        let mut project = test_project(
+            "p-condense-sb",
+            vec![SubtitleCue {
+                id: 2,
+                start_ms: 1000,
+                end_ms: 2500,
+                text: "Let us go with Kael!".to_string(),
+                translated_text: "دعونا نذهب الآن بسرعة مع كيل إلى هناك!".to_string(),
+                review_status: CueReviewStatus::Draft,
+                ..Default::default()
+            }],
+        );
+        project.series_bible_id = Some(bible.id.clone());
+        mgr.db.save_project(&project).expect("save project");
+
+        // MSA config must reject colloquial "خلينا"
+        let mut msa_cfg = test_config(None);
+        msa_cfg.provider = ProviderId::Ollama;
+        msa_cfg.endpoint_url = Some(mock_server.uri());
+        msa_cfg.model = "qwen2.5:7b".to_string();
+        msa_cfg.target_lang = "Arabic".to_string();
+
+        let msa_res = mgr
+            .condense_cues(project.clone(), msa_cfg, &[2], 20.0, 42)
+            .await
+            .expect("msa condense returns ok");
+        assert!(msa_res.updated.is_empty());
+        assert_eq!(msa_res.failed_ids, vec![2]);
+
+        // Dialect config must accept colloquial line and normalize alias "كيل" -> "كايل"
+        let mut dialect_cfg = test_config(None);
+        dialect_cfg.provider = ProviderId::Ollama;
+        dialect_cfg.endpoint_url = Some(mock_server.uri());
+        dialect_cfg.model = "qwen2.5:7b".to_string();
+        dialect_cfg.target_lang = "Arabic".to_string();
+        dialect_cfg.custom_instruction = Some("استخدم لهجة عامية".to_string());
+
+        let dialect_res = mgr
+            .condense_cues(project, dialect_cfg, &[2], 20.0, 42)
+            .await
+            .expect("dialect condense returns ok");
+        assert!(dialect_res.failed_ids.is_empty());
+        assert_eq!(dialect_res.updated.len(), 1);
+        assert!(
+            dialect_res.updated[0].1.contains("كايل"),
+            "expected normalized name كايل, got: {}",
+            dialect_res.updated[0].1
+        );
+        assert!(
+            !dialect_res.updated[0].1.contains("كيل"),
+            "expected alias كيل to be replaced, got: {}",
+            dialect_res.updated[0].1
+        );
+    }
+
+    #[tokio::test]
+    async fn generate_cue_alternatives_uses_series_bible_and_respects_selected_dialect() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": {
+                    "content": "[{\"style\":\"طبيعي\",\"translation\":\"انتبه يا كيل!\"},{\"style\":\"تعبيري\",\"translation\":\"خلينا نساعد كيل!\"}]"
+                }
+            })))
+            .mount(&mock_server)
+            .await;
+
+        let (_dir, mgr) = make_manager();
+        let bible = subnova_core::SeriesBible {
+            id: "sb-alt".to_string(),
+            title: "Synthetic Series".to_string(),
+            arabic_title: String::new(),
+            description: String::new(),
+            world_notes: String::new(),
+            default_formality: "casual".to_string(),
+            characters: vec![subnova_core::CharacterCard {
+                id: "ch-kael-alt".to_string(),
+                bible_id: "sb-alt".to_string(),
+                name: "Kael".to_string(),
+                arabic_name: "كايل".to_string(),
+                aliases: vec!["كيل".to_string()],
+                gender: "male".to_string(),
+                pronoun_lock: String::new(),
+                speech_register: "casual".to_string(),
+                addressing_notes: String::new(),
+                relationship_notes: String::new(),
+                is_locked: true,
+                created_at: 0.0,
+                updated_at: 0.0,
+            }],
+            created_at: 0.0,
+            updated_at: 0.0,
+        };
+        mgr.db.create_series_bible(&bible).expect("create bible");
+
+        let mut project = test_project(
+            "p-alt-sb",
+            vec![SubtitleCue {
+                id: 2,
+                start_ms: 1000,
+                end_ms: 2500,
+                text: "Watch out, Kael!".to_string(),
+                translated_text: "انتبه يا كيل!".to_string(),
+                ..Default::default()
+            }],
+        );
+        project.series_bible_id = Some(bible.id.clone());
+
+        // MSA config keeps only the MSA alternative and normalizes "كيل" -> "كايل"
+        let mut msa_cfg = test_config(None);
+        msa_cfg.provider = ProviderId::Ollama;
+        msa_cfg.endpoint_url = Some(mock_server.uri());
+        msa_cfg.model = "qwen2.5:7b".to_string();
+        msa_cfg.target_lang = "Arabic".to_string();
+
+        let msa_res = mgr
+            .generate_cue_alternatives(project.clone(), msa_cfg, 2)
+            .await
+            .expect("msa alternatives succeed");
+        assert_eq!(msa_res.alternatives.len(), 1);
+        assert_eq!(msa_res.alternatives[0].style, "طبيعي");
+        assert!(msa_res.alternatives[0].translation.contains("كايل"));
+        assert!(!msa_res.alternatives[0].translation.contains("كيل"));
+
+        // Dialect config keeps both alternatives and normalizes "كيل" -> "كايل" in both
+        let mut dialect_cfg = test_config(None);
+        dialect_cfg.provider = ProviderId::Ollama;
+        dialect_cfg.endpoint_url = Some(mock_server.uri());
+        dialect_cfg.model = "qwen2.5:7b".to_string();
+        dialect_cfg.target_lang = "Arabic Egyptian".to_string();
+
+        let dialect_res = mgr
+            .generate_cue_alternatives(project, dialect_cfg, 2)
+            .await
+            .expect("dialect alternatives succeed");
+        assert_eq!(dialect_res.alternatives.len(), 2);
+        for alt in &dialect_res.alternatives {
+            assert!(
+                alt.translation.contains("كايل"),
+                "expected كايل in alternative, got: {}",
+                alt.translation
+            );
+            assert!(
+                !alt.translation.contains("كيل"),
+                "expected كيل replaced in alternative, got: {}",
+                alt.translation
+            );
+        }
     }
 
     #[tokio::test]
