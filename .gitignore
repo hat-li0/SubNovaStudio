@@ -90,6 +90,8 @@ coverage/
 
 REBUILD_BLUEPRINT.md
 checkpoint.bat
+commit-and-push.bat
+commit-and-push.ps1
 rebuild-app.bat
 rebuild.ps1
 scripts/build-release.ps1
