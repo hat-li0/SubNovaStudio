@@ -1,4 +1,6 @@
-use crate::gemma4_profile::strip_gemma4_thinking;
+use crate::gemma4_profile::{
+    is_echoed_actor_metadata_payload, is_echoed_prompt_section_header, strip_gemma4_thinking,
+};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -62,7 +64,7 @@ fn extract_items_to_map(
             continue;
         };
         let trimmed = tr_str.trim().to_string();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || is_echoed_actor_metadata_payload(&trimmed) {
             continue;
         }
         let id = parse_item_id(item.id.as_ref());
@@ -329,9 +331,11 @@ pub fn repair_and_parse_translations(
 
     // Stage 5: Numbered-line fallback ([id], #id, id.) with continuation line support
     let mut parsed_lines: Vec<(i64, String)> = Vec::new();
+    let mut last_line_was_skipped = true;
     for line in trimmed.lines() {
         let line_trimmed = line.trim();
-        if line_trimmed.is_empty() {
+        if line_trimmed.is_empty() || is_echoed_prompt_section_header(line_trimmed) {
+            last_line_was_skipped = true;
             continue;
         }
         if let Some(caps) = numbered_line_re().and_then(|re| re.captures(line_trimmed)) {
@@ -342,14 +346,21 @@ pub fn repair_and_parse_translations(
                 .map(|m| m.as_str())
                 .unwrap_or("");
             let text = caps.get(4).map(|m| m.as_str().trim()).unwrap_or("");
+            if is_echoed_actor_metadata_payload(text) {
+                last_line_was_skipped = true;
+                continue;
+            }
             if let Ok(id) = id_str.parse::<i64>() {
                 if !text.is_empty() {
                     parsed_lines.push((id, text.to_string()));
+                    last_line_was_skipped = false;
                 }
             }
-        } else if let Some((_, last_text)) = parsed_lines.last_mut() {
-            last_text.push('\n');
-            last_text.push_str(line_trimmed);
+        } else if !last_line_was_skipped && !is_echoed_actor_metadata_payload(line_trimmed) {
+            if let Some((_, last_text)) = parsed_lines.last_mut() {
+                last_text.push('\n');
+                last_text.push_str(line_trimmed);
+            }
         }
     }
     let numbered: Vec<RawTranslationItem> = parsed_lines
@@ -406,5 +417,41 @@ mod tests {
         assert!(array_extract_re().is_some());
         assert!(numbered_line_re().is_some());
         assert!(fenced_block_re().is_some());
+    }
+
+    #[test]
+    fn repair_and_parse_ignores_echoed_metadata_before_json_and_numbered_output() {
+        let raw_json = "\
+[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]
+#41 speaker=female
+[42] speaker=Eren (male)
+
+[{\"id\": 42, \"translation\": \"هل أنتِ بخير؟\"}]";
+        let parsed_json = repair_and_parse_translations(raw_json, &[42]);
+        assert_eq!(parsed_json.len(), 1);
+        assert_eq!(parsed_json.get(&42).map(String::as_str), Some("هل أنتِ بخير؟"));
+
+        let raw_wrapped = "\
+[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]
+[42] speaker=Eren (male); addressee=Mikasa (female)
+
+{\"translations\": [{\"id\": 42, \"translation\": \"هل أنتِ بخير؟\"}]}";
+        let parsed_wrapped = repair_and_parse_translations(raw_wrapped, &[42]);
+        assert_eq!(parsed_wrapped.len(), 1);
+        assert_eq!(parsed_wrapped.get(&42).map(String::as_str), Some("هل أنتِ بخير؟"));
+
+        let raw_numbered = "\
+[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]
+#41 speaker=female
+[42] speaker=Eren (male)
+[43] speaker=Mikasa (female)
+
+[Cues To Translate - Return JSON]
+[42] هل أنتِ بخير؟
+[43] نعم، أنا بخير.";
+        let parsed_numbered = repair_and_parse_translations(raw_numbered, &[42, 43]);
+        assert_eq!(parsed_numbered.len(), 2);
+        assert_eq!(parsed_numbered.get(&42).map(String::as_str), Some("هل أنتِ بخير؟"));
+        assert_eq!(parsed_numbered.get(&43).map(String::as_str), Some("نعم، أنا بخير."));
     }
 }

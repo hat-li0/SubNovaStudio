@@ -56,8 +56,24 @@ fn header_line_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     static_regex(
         &RE,
-        r"(?i)^\s*\[(?:Translate|Context|Glossary|Active Terms|Upcoming Context|Speaker & Gender Metadata)\b",
+        r"(?i)^\s*\[(?:Translate|Cues\s+To\s+Translate|Context|Previous\s+Context|Upcoming\s+Context|Read-Only\s+Reference|Glossary|Active\s+Terms|Speaker\s*&\s*Gender\s*Metadata)\b",
     )
+}
+
+fn actor_metadata_payload_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    static_regex(
+        &RE,
+        r"(?i)^\s*(?:speaker|addressee)\s*=\s*[^;\n]+(?:\s*;\s*(?:speaker|addressee)\s*=\s*[^;\n]+)*\s*$",
+    )
+}
+
+pub(crate) fn is_echoed_actor_metadata_payload(text: &str) -> bool {
+    actor_metadata_payload_re().is_some_and(|re| re.is_match(text))
+}
+
+pub(crate) fn is_echoed_prompt_section_header(line: &str) -> bool {
+    header_line_re().is_some_and(|re| re.is_match(line))
 }
 
 pub fn is_gemma4_model(model: &str) -> bool {
@@ -503,14 +519,20 @@ pub fn parse_gemma4_numbered_response(
 ) -> HashMap<i64, String> {
     let (cleaned, _) = strip_gemma4_thinking(raw);
     let mut parsed_pairs: Vec<(i64, String)> = Vec::new();
+    let mut last_line_was_skipped = true;
 
     for line in cleaned.lines() {
         let trimmed = line.trim();
         if trimmed.to_ascii_lowercase().starts_with("[upcoming context") {
-            // Everything after an echoed upcoming-context header is read-only reference.
-            break;
+            if !parsed_pairs.is_empty() {
+                // Everything after an echoed upcoming-context header is read-only reference.
+                break;
+            }
+            last_line_was_skipped = true;
+            continue;
         }
-        if trimmed.is_empty() || header_line_re().is_some_and(|re| re.is_match(trimmed)) {
+        if trimmed.is_empty() || is_echoed_prompt_section_header(trimmed) {
+            last_line_was_skipped = true;
             continue;
         }
         if let Some(caps) = numbered_line_re().and_then(|re| re.captures(trimmed)) {
@@ -521,14 +543,21 @@ pub fn parse_gemma4_numbered_response(
                 .map(|m| m.as_str())
                 .unwrap_or("");
             let text = caps.get(4).map(|m| m.as_str().trim()).unwrap_or("");
+            if is_echoed_actor_metadata_payload(text) {
+                last_line_was_skipped = true;
+                continue;
+            }
             if let Ok(num) = id_str.parse::<i64>() {
                 if !text.is_empty() {
                     parsed_pairs.push((num, text.to_string()));
+                    last_line_was_skipped = false;
                 }
             }
-        } else if let Some((_, last_text)) = parsed_pairs.last_mut() {
-            last_text.push('\n');
-            last_text.push_str(trimmed);
+        } else if !last_line_was_skipped && !is_echoed_actor_metadata_payload(trimmed) {
+            if let Some((_, last_text)) = parsed_pairs.last_mut() {
+                last_text.push('\n');
+                last_text.push_str(trimmed);
+            }
         }
     }
 
@@ -637,6 +666,38 @@ mod tests {
         assert!(unclosed_thought_re().is_some());
         assert!(numbered_line_re().is_some());
         assert!(header_line_re().is_some());
+        assert!(actor_metadata_payload_re().is_some());
+    }
+
+    #[test]
+    fn parse_gemma4_ignores_echoed_metadata_section_and_keeps_translation() {
+        let raw_exact = "\
+[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]
+#41 speaker=female
+[42] speaker=Eren (male); addressee=Mikasa (female)
+[43] speaker=Mikasa (female)
+#44 addressee=plural
+
+[Translate]
+[42] هل أنتِ بخير؟
+[43] نعم، أنا بخير.";
+        let parsed = parse_gemma4_numbered_response(raw_exact, &[42, 43]);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.get(&42).map(String::as_str), Some("هل أنتِ بخير؟"));
+        assert_eq!(parsed.get(&43).map(String::as_str), Some("نعم، أنا بخير."));
+
+        // Also works without a [Translate] header and with 1-based remapping
+        let raw_one_based = "\
+[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]
+#41 speaker=female
+[1] speaker=Eren (male)
+[2] speaker=Mikasa (female)
+[1] هل أنتِ بخير؟
+[2] نعم، أنا بخير.";
+        let remapped = parse_gemma4_numbered_response(raw_one_based, &[42, 43]);
+        assert_eq!(remapped.len(), 2);
+        assert_eq!(remapped.get(&42).map(String::as_str), Some("هل أنتِ بخير؟"));
+        assert_eq!(remapped.get(&43).map(String::as_str), Some("نعم، أنا بخير."));
     }
 
     #[test]
