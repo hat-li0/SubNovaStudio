@@ -801,6 +801,16 @@ export const AIProviderPanel: React.FC = () => {
               <input
                 type="checkbox"
                 disabled={isTranslating}
+                checked={Boolean(config.second_pass_review.flagged_only)}
+                onChange={(e) => setSecondPassReview({ flagged_only: e.target.checked })}
+                className="accent-violet-500"
+              />
+              <span className="text-studio-primary">{t('reviewPassFlaggedOnly')}</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={isTranslating}
                 checked={Boolean(config.second_pass_review.model_override)}
                 onChange={(e) => {
                   if (e.target.checked) {

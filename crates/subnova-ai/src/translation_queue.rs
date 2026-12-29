@@ -25,12 +25,13 @@ use crate::translategemma_profile::{
 };
 use crate::glossary_normalizer::normalize_glossary_terms;
 use crate::review_pass::{
-    collect_neighbor_cues, is_cue_protected_from_review, is_cue_review_eligible,
+    collect_neighbor_cues, is_cue_protected_from_review, is_cue_review_eligible_for_scope,
     validate_and_finalize_review_patch, ResolvedReviewModel, SecondPassReviewEngine,
 };
 use crate::verifier::{
-    detect_untranslated_reason_with_dialect, has_leaked_actor_prefix, is_dialect_selected,
-    postprocess_translation, strip_leaked_actor_prefixes, UntranslatedReason,
+    detect_untranslated_reason_with_dialect, detect_untranslated_reason_with_options,
+    has_leaked_actor_prefix, has_slash_alternative, is_dialect_selected, postprocess_translation,
+    strip_leaked_actor_prefixes, UntranslatedReason,
 };
 use crate::{AiError, AiResult};
 use futures_util::future::join_all;
@@ -540,12 +541,13 @@ impl TranslationQueueManager {
                 };
                 let sanitized_tr = strip_leaked_actor_prefixes(raw_tr, &inp.cue.text);
                 if sanitized_tr.trim().is_empty()
-                    || detect_untranslated_reason_with_dialect(
+                    || detect_untranslated_reason_with_options(
                         &inp.cue.text,
                         &sanitized_tr,
                         &cfg.target_lang,
                         &project.glossary,
                         allow_dialect,
+                        true,
                     )
                     .is_some()
                 {
@@ -760,12 +762,13 @@ impl TranslationQueueManager {
                 alt
             })
             .filter(|alt| {
-                detect_untranslated_reason_with_dialect(
+                detect_untranslated_reason_with_options(
                     &cue.text,
                     &alt.translation,
                     &cfg.target_lang,
                     &project.glossary,
                     allow_dialect,
+                    true,
                 )
                 .is_none()
             })
@@ -1737,12 +1740,13 @@ impl TranslationQueueManager {
                         &project.glossary,
                         loaded_series_bible.as_ref(),
                     );
-                    match detect_untranslated_reason_with_dialect(
+                    match detect_untranslated_reason_with_options(
                         &cue.text,
                         &restored,
                         &cfg.target_lang,
                         &project.glossary,
                         allow_dialect,
+                        true,
                     ) {
                         None => {
                             if let Some(c) = all_cues_map.get_mut(&cue.id) {
@@ -1766,6 +1770,8 @@ impl TranslationQueueManager {
                     UntranslatedReason::UntranslatedRemnant
                         | UntranslatedReason::ColloquialDialect
                         | UntranslatedReason::MalformedArabicSpacing
+                        | UntranslatedReason::MissingApprovedName
+                        | UntranslatedReason::SlashAlternative
                 ) && has_arabic_letters(&current_tr);
                 if !keep_existing {
                     ids_to_clear.push(cue.id);
@@ -1892,7 +1898,12 @@ impl TranslationQueueManager {
                     skipped_protected_cues += 1;
                     continue;
                 }
-                if is_cue_review_eligible(cue, cfg.skip_songs, cfg.skip_signs) {
+                if is_cue_review_eligible_for_scope(
+                    cue,
+                    cfg.skip_songs,
+                    cfg.skip_signs,
+                    cfg.second_pass_review.flagged_only,
+                ) {
                     eligible_cues.push(cue.clone());
                 }
             }
@@ -2804,6 +2815,7 @@ impl TranslationQueueManager {
                         if cfg.use_translation_cache
                             && !sanitized_raw.trim().is_empty()
                             && !has_leaked_actor_prefix(&cue.text, &sanitized_raw)
+                            && !has_slash_alternative(&cue.text, &sanitized_raw, &project.glossary)
                         {
                             cache_entries_to_put.push((
                                 dedup_key.clone(),
@@ -3598,6 +3610,7 @@ mod tests {
         cfg.second_pass_review = subnova_core::SecondPassReviewConfig {
             enabled: true,
             chunk_size: 25,
+            flagged_only: false,
             model_override: Some(subnova_core::ReviewModelOverride {
                 provider: Some(ProviderId::Ollama),
                 model: Some("review-model:26b".to_string()),
@@ -4837,5 +4850,353 @@ mod parallel_wave_tests {
         // Existing Arabic draft with colloquial dialect is preserved while flagged
         assert_eq!(r2.translated_text, "ليش تتأخر؟");
         assert_eq!(r3.review_status, CueReviewStatus::Draft);
+    }
+
+    #[tokio::test]
+    async fn isolated_retry_missing_approved_name_recovers_pronoun_only_and_flags_unresolved() {
+        let dir = TempDir::new().expect("tempdir");
+        let mgr = make_test_mgr(&dir);
+
+        let mut project = make_test_project(
+            "iso-retry-missing-name",
+            vec![
+                cue(1, "We need help."),
+                cue(2, "Tell Kael to hurry."),
+                cue(3, "Help Kael now!"),
+                cue(4, "Move!"),
+            ],
+        );
+        project.glossary = vec![subnova_core::GlossaryEntry {
+            term: "Kael".to_string(),
+            target: "كايل".to_string(),
+            category: Some("character".to_string()),
+            aliases: vec!["كيل".to_string()],
+            ..Default::default()
+        }];
+        mgr.db.create_project(&project).expect("create project");
+
+        let server = MockServer::start().await;
+        let captured = Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+        let captured_clone = captured.clone();
+        let call_idx = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let call_idx_clone = call_idx.clone();
+
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(move |req: &wiremock::Request| {
+                let body = String::from_utf8_lossy(&req.body).into_owned();
+                if let Ok(mut g) = captured_clone.try_lock() {
+                    g.push(body);
+                }
+                let n = call_idx_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let content = match n {
+                    // Initial batch: cue 2 uses pronoun-only, cue 3 uses wrong transliteration without pronoun
+                    0 => r#"[{"id":1,"translation":"نحتاج إلى المساعدة."},{"id":2,"translation":"أخبره أن يسرع."},{"id":3,"translation":"ساعد كاييل الآن!"},{"id":4,"translation":"تحرك!"}]"#,
+                    // Retry cue 2: keeps natural pronoun-only rendering -> passes after retry!
+                    1 => r#"[{"id":2,"translation":"أخبره أن يسرع."}]"#,
+                    // Retry cue 3: still omits approved name and has no pronoun -> flagged!
+                    _ => r#"[{"id":3,"translation":"ساعد كاييل الآن!"}]"#,
+                };
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "choices": [{"message": {"content": content}}]
+                }))
+            })
+            .mount(&server)
+            .await;
+
+        let cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+            "provider": "lmstudio",
+            "endpoint_url": format!("{}/v1", server.uri()),
+            "model": "test-model",
+            "target_lang": "Arabic",
+            "batch_size": 4,
+            "batch_size_explicit": true,
+            "translation_preset": "custom",
+            "context_prev_count": 2,
+            "context_next_count": 1,
+            "use_translation_cache": false,
+            "bidi_rlm_anchor": false
+        }))
+        .expect("config");
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while mgr.is_session_running("iso-retry-missing-name").await {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        assert!(finished.is_ok(), "job did not finish in time");
+
+        let saved = mgr.jobs.read().await.get(&job.id).cloned().expect("job");
+        assert_eq!(saved.status, JobStatus::Completed);
+        assert_eq!(saved.untranslated_cue_ids, vec![3]);
+
+        // Initial batch + 1 retry for cue 2 + 1 retry for cue 3 = 3 calls
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 3, "expected 1 initial batch + 2 single-cue retries");
+        assert!(reqs[1].contains("We need help."), "cue 2 retry must include prev context");
+        assert!(reqs[1].contains("كايل"), "cue 2 retry must include glossary target");
+        assert!(reqs[2].contains("Move!"), "cue 3 retry must include next context");
+
+        let reloaded = mgr
+            .db
+            .get_project("iso-retry-missing-name")
+            .expect("get project")
+            .expect("project exists");
+        let r2 = reloaded.cues.iter().find(|c| c.id == 2).expect("cue 2");
+        let r3 = reloaded.cues.iter().find(|c| c.id == 3).expect("cue 3");
+        assert_eq!(r2.review_status, CueReviewStatus::Draft);
+        assert_eq!(r2.translated_text, "أخبره أن يسرع.");
+        assert_eq!(r3.review_status, CueReviewStatus::Flagged);
+        assert_eq!(r3.translated_text, "ساعد كاييل الآن!");
+    }
+
+    #[tokio::test]
+    async fn isolated_retry_slash_alternative_retries_once_recovers_or_flags() {
+        let dir = TempDir::new().expect("tempdir");
+        let mgr = make_test_mgr(&dir);
+
+        let project = make_test_project(
+            "iso-retry-slash",
+            vec![
+                cue(1, "Stop right there!"),
+                cue(2, "Wait for me!"),
+                cue(3, "Okay."),
+            ],
+        );
+        mgr.db.create_project(&project).expect("create project");
+
+        let server = MockServer::start().await;
+        let call_idx = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let call_idx_clone = call_idx.clone();
+
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(move |_req: &wiremock::Request| {
+                let n = call_idx_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let content = match n {
+                    // Initial batch: cue 1 and cue 2 both have slash alternatives
+                    0 => r#"[{"id":1,"translation":"توقف/توقفي هناك!"},{"id":2,"translation":"انتظر/انتظري قليلاً!"},{"id":3,"translation":"حسناً."}]"#,
+                    // Retry cue 1: resolved cleanly
+                    1 => r#"[{"id":1,"translation":"توقف هناك!"}]"#,
+                    // Retry cue 2: still outputs slash alternative -> flagged
+                    _ => r#"[{"id":2,"translation":"انتظر/انتظري قليلاً!"}]"#,
+                };
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "choices": [{"message": {"content": content}}]
+                }))
+            })
+            .mount(&server)
+            .await;
+
+        let cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+            "provider": "lmstudio",
+            "endpoint_url": format!("{}/v1", server.uri()),
+            "model": "test-model",
+            "target_lang": "Arabic",
+            "batch_size": 3,
+            "batch_size_explicit": true,
+            "translation_preset": "custom",
+            "use_translation_cache": false,
+            "bidi_rlm_anchor": false
+        }))
+        .expect("config");
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while mgr.is_session_running("iso-retry-slash").await {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        assert!(finished.is_ok(), "job did not finish in time");
+
+        let saved = mgr.jobs.read().await.get(&job.id).cloned().expect("job");
+        assert_eq!(saved.status, JobStatus::Completed);
+        assert_eq!(saved.untranslated_cue_ids, vec![2]);
+        assert_eq!(call_idx.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+        let reloaded = mgr
+            .db
+            .get_project("iso-retry-slash")
+            .expect("get project")
+            .expect("project exists");
+        let r1 = reloaded.cues.iter().find(|c| c.id == 1).expect("cue 1");
+        let r2 = reloaded.cues.iter().find(|c| c.id == 2).expect("cue 2");
+        let r3 = reloaded.cues.iter().find(|c| c.id == 3).expect("cue 3");
+        assert_eq!(r1.review_status, CueReviewStatus::Draft);
+        assert_eq!(r1.translated_text, "توقف هناك!");
+        assert_eq!(r2.review_status, CueReviewStatus::Flagged);
+        assert_eq!(r2.translated_text, "انتظر/انتظري قليلاً!");
+        assert_eq!(r3.review_status, CueReviewStatus::Draft);
+    }
+
+    #[tokio::test]
+    async fn run_job_second_pass_review_flagged_only_reviews_only_flagged_cues() {
+        let dir = TempDir::new().expect("tempdir");
+        let mgr = make_test_mgr(&dir);
+
+        let project = make_test_project(
+            "rev-flagged-only",
+            vec![cue(1, "Hello there."), cue(2, "Stop right now!")],
+        );
+        mgr.db.create_project(&project).expect("create project");
+
+        let pass1_server = MockServer::start().await;
+        let pass1_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let pass1_calls_clone = pass1_calls.clone();
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(move |_req: &wiremock::Request| {
+                let n = pass1_calls_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let content = if n == 0 {
+                    r#"[{"id":1,"translation":"مرحباً بك."},{"id":2,"translation":"توقف/توقفي الآن!"}]"#
+                } else {
+                    // Isolated retry still emits slash alternative -> cue 2 gets Flagged
+                    r#"[{"id":2,"translation":"توقف/توقفي الآن!"}]"#
+                };
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "choices": [{"message": {"content": content}}]
+                }))
+            })
+            .mount(&pass1_server)
+            .await;
+
+        let review_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": {
+                    // Reviewer attempts to patch both cue 1 (not flagged -> must be rejected) and cue 2 (flagged -> applied)
+                    "content": "[{\"id\": 1, \"translation\": \"تعديل غير مصرح\", \"reason\": \"meaning\"},{\"id\": 2, \"translation\": \"توقف الآن!\", \"reason\": \"grammar\"}]"
+                }
+            })))
+            .expect(1)
+            .mount(&review_server)
+            .await;
+
+        let mut cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+            "provider": "lmstudio",
+            "endpoint_url": format!("{}/v1", pass1_server.uri()),
+            "model": "draft-model",
+            "target_lang": "Arabic",
+            "batch_size": 2,
+            "batch_size_explicit": true,
+            "translation_preset": "custom",
+            "use_translation_cache": false,
+            "bidi_rlm_anchor": false
+        }))
+        .expect("config");
+        assert!(!cfg.second_pass_review.enabled);
+        assert!(!cfg.second_pass_review.flagged_only);
+        cfg.second_pass_review = subnova_core::SecondPassReviewConfig {
+            enabled: true,
+            chunk_size: 25,
+            flagged_only: true,
+            model_override: Some(subnova_core::ReviewModelOverride {
+                provider: Some(ProviderId::Ollama),
+                model: Some("reviewer:26b".to_string()),
+                endpoint_url: Some(review_server.uri()),
+                ..Default::default()
+            }),
+        };
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while mgr.is_session_running("rev-flagged-only").await {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        assert!(finished.is_ok(), "job did not finish in time");
+
+        let saved = mgr.jobs.read().await.get(&job.id).cloned().expect("job");
+        assert_eq!(saved.status, JobStatus::Completed);
+        let summary = saved.review_summary.expect("review summary");
+        assert!(summary.enabled);
+        assert_eq!(summary.reviewed_cues, 1, "only the flagged cue should be reviewed");
+        assert_eq!(summary.patched_cues, 1);
+        assert_eq!(summary.rejected_patches, 1, "patch for non-flagged cue 1 must be rejected");
+
+        let reloaded = mgr
+            .db
+            .get_project("rev-flagged-only")
+            .expect("db")
+            .expect("proj");
+        assert_eq!(reloaded.cues[0].translated_text, "مرحباً بك.");
+        assert_eq!(reloaded.cues[1].translated_text, "توقف الآن!");
+    }
+
+    #[tokio::test]
+    async fn run_job_second_pass_review_flagged_only_skips_when_no_cues_flagged() {
+        let dir = TempDir::new().expect("tempdir");
+        let mgr = make_test_mgr(&dir);
+
+        let project = make_test_project("rev-flagged-none", vec![cue(1, "Hello there.")]);
+        mgr.db.create_project(&project).expect("create project");
+
+        let pass1_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "choices": [{"message": {"content": r#"[{"id":1,"translation":"مرحباً بك."}]"#}}]
+            })))
+            .mount(&pass1_server)
+            .await;
+
+        let review_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "message": { "content": "[]" }
+            })))
+            .expect(0)
+            .mount(&review_server)
+            .await;
+
+        let mut cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+            "provider": "lmstudio",
+            "endpoint_url": format!("{}/v1", pass1_server.uri()),
+            "model": "draft-model",
+            "target_lang": "Arabic",
+            "batch_size": 2,
+            "batch_size_explicit": true,
+            "translation_preset": "custom",
+            "use_translation_cache": false,
+            "bidi_rlm_anchor": false
+        }))
+        .expect("config");
+        cfg.second_pass_review = subnova_core::SecondPassReviewConfig {
+            enabled: true,
+            chunk_size: 25,
+            flagged_only: true,
+            model_override: Some(subnova_core::ReviewModelOverride {
+                provider: Some(ProviderId::Ollama),
+                model: Some("reviewer:26b".to_string()),
+                endpoint_url: Some(review_server.uri()),
+                ..Default::default()
+            }),
+        };
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while mgr.is_session_running("rev-flagged-none").await {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        assert!(finished.is_ok(), "job did not finish in time");
+
+        let saved = mgr.jobs.read().await.get(&job.id).cloned().expect("job");
+        assert_eq!(saved.status, JobStatus::Completed);
+        let summary = saved.review_summary.expect("review summary");
+        assert_eq!(summary.reviewed_cues, 0);
+        assert_eq!(summary.chunks_total, 0);
+        assert_eq!(summary.patched_cues, 0);
     }
 }

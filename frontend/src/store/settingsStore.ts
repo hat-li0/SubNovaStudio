@@ -441,6 +441,7 @@ const defaultConfig: TranslationConfig = {
   second_pass_review: {
     enabled: false,
     chunk_size: 25,
+    flagged_only: false,
     model_override: null,
   },
   speaker_prepass: {
@@ -537,6 +538,10 @@ const initialConfig: TranslationConfig = {
   local_num_batch: initialLocalNumBatch,
   local_num_ctx: initialLocalNumCtx,
   bidi_rlm_anchor: initialBidiRlmAnchor,
+  second_pass_review: {
+    ...defaultConfig.second_pass_review!,
+    ...(storedConfig.second_pass_review ?? {}),
+  },
   arabic_font_name: normalizeStoredArabicFont(storedConfig.arabic_font_name),
 };
 
@@ -1048,7 +1053,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   setSecondPassReview: (patch) => {
-    const cur = get().config.second_pass_review ?? { enabled: false, chunk_size: 25, model_override: null };
+    const cur = get().config.second_pass_review ?? {
+      enabled: false,
+      chunk_size: 25,
+      flagged_only: false,
+      model_override: null,
+    };
     const nextChunk =
       patch.chunk_size !== undefined && Number.isFinite(patch.chunk_size)
         ? Math.max(20, Math.min(30, Math.round(patch.chunk_size)))

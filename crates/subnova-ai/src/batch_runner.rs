@@ -1208,12 +1208,13 @@ impl BatchRunnerManager {
                         effective_glossary,
                         loaded_bible.as_ref(),
                     );
-                    if detect_untranslated_reason_with_dialect(
+                    if crate::verifier::detect_untranslated_reason_with_options(
                         &cue.text,
                         &restored,
                         &cfg.target_lang,
                         effective_glossary,
                         allow_dialect,
+                        true,
                     )
                     .is_none()
                     {

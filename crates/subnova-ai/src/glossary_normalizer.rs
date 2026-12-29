@@ -146,7 +146,7 @@ fn split_ass_segments(text: &str) -> Vec<Segment<'_>> {
     segments
 }
 
-fn is_glossary_name_entry(g: &GlossaryEntry) -> bool {
+pub(crate) fn is_glossary_name_entry(g: &GlossaryEntry) -> bool {
     matches!(
         g.category
             .as_deref()

@@ -9,6 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
     "lint": "eslint .",
     "rebuild": "powershell -NoProfile -ExecutionPolicy Bypass -File ../rebuild.ps1",
     "rebuild:fast": "powershell -NoProfile -ExecutionPolicy Bypass -File ../rebuild.ps1 -Fast"

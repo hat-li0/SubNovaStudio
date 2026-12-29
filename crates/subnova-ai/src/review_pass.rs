@@ -13,7 +13,7 @@ use crate::glossary_normalizer::normalize_glossary_terms;
 use crate::local::LocalAIAdapter;
 use crate::prompt_builder::match_batch_glossary;
 use crate::verifier::{
-    detect_untranslated_reason_with_dialect, postprocess_translation, strip_leaked_actor_prefixes,
+    detect_untranslated_reason_with_options, postprocess_translation, strip_leaked_actor_prefixes,
 };
 use crate::{AiError, AiResult};
 use serde::Deserialize;
@@ -144,6 +144,18 @@ pub fn is_cue_review_eligible(cue: &SubtitleCue, skip_songs: bool, skip_signs: b
     let (clean_src, _) = extract_clean_dialogue(&cue.text);
     let (clean_tr, _) = extract_clean_dialogue(&cue.translated_text);
     !clean_src.trim().is_empty() && !clean_tr.trim().is_empty()
+}
+
+pub fn is_cue_review_eligible_for_scope(
+    cue: &SubtitleCue,
+    skip_songs: bool,
+    skip_signs: bool,
+    flagged_only: bool,
+) -> bool {
+    if flagged_only && cue.review_status != CueReviewStatus::Flagged {
+        return false;
+    }
+    is_cue_review_eligible(cue, skip_songs, skip_signs)
 }
 
 /// Static KV-cache-friendly system prompt for second-pass review.
@@ -491,12 +503,13 @@ pub fn validate_and_finalize_review_patch(
         restored = normalize_glossary_terms(&restored, glossary, series_bible);
     }
 
-    if let Some(reason) = detect_untranslated_reason_with_dialect(
+    if let Some(reason) = detect_untranslated_reason_with_options(
         &cue.text,
         &restored,
         target_lang,
         glossary,
         allow_dialect,
+        true,
     ) {
         return Err(format!("verifier:{}", reason.as_str()));
     }
@@ -916,5 +929,68 @@ mod tests {
         assert!(patched.contains("{\\i0}"));
         assert!(patched.contains("كايل"));
         assert!(!patched.contains("كيل"));
+    }
+
+    #[test]
+    fn eligibility_flagged_only_selects_only_flagged_non_protected_cues() {
+        let draft = sample_cue(1, "Hello", "مرحباً");
+        let mut flagged = sample_cue(2, "Stop!", "توقف/توقفي!");
+        flagged.review_status = CueReviewStatus::Flagged;
+        let mut flagged_manual = sample_cue(3, "Wait!", "انتظر/انتظري!");
+        flagged_manual.review_status = CueReviewStatus::Flagged;
+        flagged_manual.manually_edited = true;
+        let mut reviewed = sample_cue(4, "Done", "تم");
+        reviewed.review_status = CueReviewStatus::Reviewed;
+
+        assert!(is_cue_review_eligible_for_scope(&draft, true, false, false));
+        assert!(!is_cue_review_eligible_for_scope(&draft, true, false, true));
+        assert!(is_cue_review_eligible_for_scope(&flagged, true, false, false));
+        assert!(is_cue_review_eligible_for_scope(&flagged, true, false, true));
+        assert!(!is_cue_review_eligible_for_scope(&flagged_manual, true, false, true));
+        assert!(!is_cue_review_eligible_for_scope(&reviewed, true, false, true));
+    }
+
+    #[test]
+    fn gate_rejects_slash_alternative_and_allows_pronoun_only_missing_name() {
+        let glossary = vec![GlossaryEntry {
+            term: "Kael".to_string(),
+            target: "كايل".to_string(),
+            category: Some("character".to_string()),
+            ..Default::default()
+        }];
+        let cue = sample_cue(11, "Tell Kael to stop.", "أخبر كاييل أن يتوقف.");
+
+        let slash_res = validate_and_finalize_review_patch(
+            &cue,
+            "أخبر كايل أن يتوقف/تتوقف.",
+            "Arabic",
+            false,
+            &glossary,
+            None,
+            false,
+        );
+        assert_eq!(slash_res.unwrap_err(), "verifier:slash_alternative");
+
+        let missing_res = validate_and_finalize_review_patch(
+            &cue,
+            "توقف الآن.",
+            "Arabic",
+            false,
+            &glossary,
+            None,
+            false,
+        );
+        assert_eq!(missing_res.unwrap_err(), "verifier:missing_approved_name");
+
+        let pronoun_res = validate_and_finalize_review_patch(
+            &cue,
+            "أخبره أن يتوقف.",
+            "Arabic",
+            false,
+            &glossary,
+            None,
+            false,
+        );
+        assert_eq!(pronoun_res.expect("pronoun-only passes review"), "أخبره أن يتوقف.");
     }
 }

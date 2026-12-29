@@ -16,6 +16,8 @@ pub enum UntranslatedReason {
     ColloquialDialect,
     MalformedArabicSpacing,
     ActorPrefixLeak,
+    MissingApprovedName,
+    SlashAlternative,
 }
 
 impl UntranslatedReason {
@@ -29,6 +31,8 @@ impl UntranslatedReason {
             Self::ColloquialDialect => "colloquial_dialect",
             Self::MalformedArabicSpacing => "malformed_arabic_spacing",
             Self::ActorPrefixLeak => "actor_prefix_leak",
+            Self::MissingApprovedName => "missing_approved_name",
+            Self::SlashAlternative => "slash_alternative",
         }
     }
 }
@@ -470,6 +474,16 @@ fn malformed_ba_tatweel_re() -> Option<&'static Regex> {
     )
 }
 
+fn arabic_slash_alternative_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    // Matches Arabic slash alternatives such as «توقف/توقفي», «أنت/أنتِ», «مستعد/ة»,
+    // «مستعد/ـة», or «توقف / توقفي» without matching numeric fractions or dates.
+    static_regex(
+        &RE,
+        r"[\u{0621}-\u{063A}\u{0641}-\u{064A}\u{0671}][\u{0640}\u{064B}-\u{065F}\u{0670}]*\s*[/／]\s*[\-\u{0640}]*[\u{0621}-\u{063A}\u{0641}-\u{064A}\u{0671}]",
+    )
+}
+
 fn is_arabic_letter_or_mark(c: char) -> bool {
     ('\u{0600}'..='\u{06FF}').contains(&c)
         && (c.is_alphabetic() || matches!(c, '\u{0640}' | '\u{064B}'..='\u{065F}' | '\u{0670}'))
@@ -599,13 +613,321 @@ fn has_malformed_arabic_spacing(text: &str) -> bool {
     false
 }
 
+fn fold_hamza_char(c: char) -> char {
+    match c {
+        'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+        other => other,
+    }
+}
+
+fn normalize_arabic_word_folded(word: &str) -> String {
+    word.chars()
+        .filter(|&c| {
+            c != '\u{0640}' && !('\u{064B}'..='\u{065F}').contains(&c) && c != '\u{0670}'
+        })
+        .map(fold_hamza_char)
+        .collect()
+}
+
+fn extract_normalized_arabic_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut start: Option<usize> = None;
+    for (idx, ch) in text.char_indices() {
+        if is_arabic_letter_or_mark(ch) {
+            if start.is_none() {
+                start = Some(idx);
+            }
+        } else if let Some(st) = start.take() {
+            let norm = normalize_arabic_word_folded(&text[st..idx]);
+            if !norm.is_empty() {
+                words.push(norm);
+            }
+        }
+    }
+    if let Some(st) = start {
+        let norm = normalize_arabic_word_folded(&text[st..]);
+        if !norm.is_empty() {
+            words.push(norm);
+        }
+    }
+    words
+}
+
+fn source_contains_whole_name(src_lower: &str, candidate: &str) -> bool {
+    let needle = candidate.trim().to_lowercase();
+    if needle.chars().filter(|c| c.is_alphabetic()).count() < 2 {
+        return false;
+    }
+    let mut search_from = 0usize;
+    while let Some(rel) = src_lower[search_from..].find(&needle) {
+        let start = search_from + rel;
+        let end = start + needle.len();
+        let before_ok = src_lower[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let after_ok = src_lower[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+        let step = src_lower[start..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(1);
+        search_from = start + step;
+    }
+    false
+}
+
+fn arabic_first_word_matches(word: &str, target_first: &str) -> bool {
+    if word == target_first {
+        return true;
+    }
+    const PROCLITICS: [&str; 11] = [
+        "وال", "بال", "كال", "فال", "لل", "ال", "و", "ف", "ب", "ل", "ك",
+    ];
+    for prefix in PROCLITICS {
+        if let Some(rest) = word.strip_prefix(prefix) {
+            if rest == target_first {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn arabic_words_contain_phrase(tgt_words: &[String], phrase_words: &[String]) -> bool {
+    if phrase_words.is_empty() || tgt_words.len() < phrase_words.len() {
+        return false;
+    }
+    let last_start = tgt_words.len() - phrase_words.len();
+    for i in 0..=last_start {
+        if !arabic_first_word_matches(&tgt_words[i], &phrase_words[0]) {
+            continue;
+        }
+        if phrase_words[1..]
+            .iter()
+            .enumerate()
+            .all(|(k, pw)| tgt_words[i + 1 + k] == *pw)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when `translated_text` contains an explicit Arabic 2nd- or 3rd-person
+/// pronoun (independent, prepositional/particle-attached, or verb/noun-attached),
+/// allowing natural pronoun-only renderings to pass after an isolated retry for
+/// `MissingApprovedName`.
+pub fn is_pronoun_only_arabic_rendering(translated_text: &str) -> bool {
+    let stripped = ass_tag_re()
+        .map(|re| re.replace_all(translated_text, "").into_owned())
+        .unwrap_or_else(|| translated_text.to_string());
+    let clean = stripped
+        .replace("\\N", " ")
+        .replace("\\n", " ")
+        .replace("\\h", " ")
+        .replace('\u{200F}', "");
+    let words = extract_normalized_arabic_words(&clean);
+
+    const INDEPENDENT_PRONOUNS: [&str; 9] = [
+        "هو", "هي", "هما", "هم", "هن", "انت", "انتما", "انتم", "انتن",
+    ];
+    const PARTICLE_STEMS: [&str; 27] = [
+        "ل", "ب", "في", "من", "عن", "علي", "الي", "مع", "عند", "ان", "لكن", "كان",
+        "لعل", "ايا", "لدي", "سوا", "دون", "بين", "امام", "خلف", "فوق", "تحت",
+        "حول", "ضد", "نحو", "وراء", "تجاه",
+    ];
+    const ATTACHED_SUFFIXES: [&str; 9] = [
+        "هما", "كما", "ها", "هم", "هن", "كم", "كن", "ه", "ك",
+    ];
+    const NON_PRONOUN_WORDS: &[&str] = &[
+        "الله", "بالله", "تالله", "والله", "لله", "اله", "وجه", "توجيه", "اتجاه",
+        "يتجه", "اتجه", "متجه", "انتبه", "ينتبه", "تنبه", "منبه", "شبه", "يشبه",
+        "تشبه", "متشابه", "مشابه", "مشتبه", "مياه", "شفاه", "فواكه", "مكروه",
+        "مشبوه", "تافه", "فقه", "نبيه", "نزيه", "وجيه", "كريه", "بديه", "رفاه",
+        "هذه", "وهذه", "فهذه", "ذلك", "كذلك", "لذلك", "ولذلك", "تلك", "وتلك",
+        "فتلك", "ذاك", "هناك", "وهناك", "فهناك", "هنالك", "اولئك", "ملك", "يملك",
+        "تملك", "نملك", "املك", "مالك", "ملاك", "سمك", "اسماك", "ترك", "يترك",
+        "تترك", "نترك", "اترك", "حرك", "يحرك", "تحرك", "يتحرك", "شرك", "يشرك",
+        "مشرك", "ادرك", "يدرك", "تدرك", "ندرك", "اشترك", "يشترك", "مشترك", "مبارك",
+        "هالك", "سالك", "سلك", "يسلك", "مسلك", "شك", "يشك", "تشك", "نشك", "اشك",
+        "ضحك", "يضحك", "تضحك", "نضحك", "اضحك", "امسك", "يمسك", "تمسك", "نمسك",
+        "شبك", "اشتبك", "برك", "تبارك", "بارك", "شريك", "مهم", "اهم", "فهم",
+        "وهم", "سهم", "متهم", "تفهم", "استفهم", "درهم", "مرهم", "ملهم", "حكم",
+        "يحكم", "احكم", "تحكم", "محكم", "لكن", "ولكن", "ممكن", "امكن",
+        "يمكن", "سكن", "يسكن", "اسكن", "مسكن", "ركن", "تمكن", "يتمكن", "تكن",
+        "اكن", "يكن", "نكن", "اماكن", "ساكن", "داكن", "مهن", "ذهن", "رهن",
+        "دهن", "صحن", "وهن", "راهن",
+    ];
+
+    for word in &words {
+        if NON_PRONOUN_WORDS.contains(&word.as_str()) {
+            continue;
+        }
+        let unprefixed = word
+            .strip_prefix('و')
+            .or_else(|| word.strip_prefix('ف'))
+            .unwrap_or(word.as_str());
+        if NON_PRONOUN_WORDS.contains(&unprefixed) {
+            continue;
+        }
+
+        if INDEPENDENT_PRONOUNS.contains(&word.as_str())
+            || INDEPENDENT_PRONOUNS.contains(&unprefixed)
+        {
+            return true;
+        }
+
+        for candidate in [word.as_str(), unprefixed] {
+            for stem in PARTICLE_STEMS {
+                if let Some(rest) = candidate.strip_prefix(stem) {
+                    if ATTACHED_SUFFIXES.contains(&rest) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if word.starts_with("ال") {
+            continue;
+        }
+
+        for suffix in ATTACHED_SUFFIXES {
+            if let Some(stem) = word.strip_suffix(suffix) {
+                if stem.chars().count() >= 2 {
+                    return true;
+                }
+            }
+        }
+    }
+
+    false
+}
+
+/// Returns `true` when `translated_text` contains an Arabic slash alternative such as
+/// «توقف/توقفي» while `source_text` itself contains no slash.
+pub fn has_slash_alternative(
+    source_text: &str,
+    translated_text: &str,
+    glossary: &[GlossaryEntry],
+) -> bool {
+    let (clean_src, _) = extract_clean_dialogue(source_text);
+    if clean_src.contains('/') || clean_src.contains('／') {
+        return false;
+    }
+
+    let stripped = ass_tag_re()
+        .map(|re| re.replace_all(translated_text, "").into_owned())
+        .unwrap_or_else(|| translated_text.to_string());
+    let clean_tgt = stripped
+        .replace("\\N", " ")
+        .replace("\\n", " ")
+        .replace("\\h", " ")
+        .replace('\u{200F}', "");
+
+    let Some(re) = arabic_slash_alternative_re() else {
+        return false;
+    };
+    for m in re.find_iter(&clean_tgt) {
+        let matched = m.as_str();
+        let exempted = glossary.iter().any(|g| {
+            !is_forbidden_label(g.gender.as_deref())
+                && !is_forbidden_label(g.category.as_deref())
+                && g.target.contains(matched)
+        });
+        if !exempted {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_missing_approved_name(
+    clean_src: &str,
+    clean_tgt: &str,
+    glossary: &[GlossaryEntry],
+    allow_pronoun_only: bool,
+) -> bool {
+    if glossary.is_empty() {
+        return false;
+    }
+    let src_lower = clean_src.to_lowercase();
+    let tgt_words = extract_normalized_arabic_words(clean_tgt);
+
+    for g in glossary {
+        if g.keep_original
+            || is_forbidden_label(g.gender.as_deref())
+            || is_forbidden_label(g.category.as_deref())
+            || !crate::glossary_normalizer::is_glossary_name_entry(g)
+        {
+            continue;
+        }
+        let target_trimmed = g.target.trim();
+        if target_trimmed.is_empty() || !has_arabic(target_trimmed) {
+            continue;
+        }
+
+        let source_matched = (!has_arabic(g.term.trim())
+            && source_contains_whole_name(&src_lower, g.term.trim()))
+            || g.aliases
+                .iter()
+                .any(|a| !has_arabic(a.trim()) && source_contains_whole_name(&src_lower, a.trim()));
+        if !source_matched {
+            continue;
+        }
+
+        let mut approved_forms: Vec<Vec<String>> = Vec::new();
+        let target_words = extract_normalized_arabic_words(target_trimmed);
+        if !target_words.is_empty() {
+            approved_forms.push(target_words);
+        }
+        for alias in &g.aliases {
+            let alias_trimmed = alias.trim();
+            if has_arabic(alias_trimmed) {
+                let alias_words = extract_normalized_arabic_words(alias_trimmed);
+                if !alias_words.is_empty() {
+                    approved_forms.push(alias_words);
+                }
+            }
+        }
+        if approved_forms.is_empty() {
+            continue;
+        }
+
+        let present = approved_forms
+            .iter()
+            .any(|phrase| arabic_words_contain_phrase(&tgt_words, phrase));
+        if !present {
+            if allow_pronoun_only && is_pronoun_only_arabic_rendering(clean_tgt) {
+                continue;
+            }
+            return true;
+        }
+    }
+
+    false
+}
+
 pub fn detect_untranslated_reason(
     source_text: &str,
     translated_text: &str,
     target_lang: &str,
     glossary: &[GlossaryEntry],
 ) -> Option<UntranslatedReason> {
-    detect_untranslated_reason_with_dialect(source_text, translated_text, target_lang, glossary, false)
+    detect_untranslated_reason_with_options(
+        source_text,
+        translated_text,
+        target_lang,
+        glossary,
+        false,
+        false,
+    )
 }
 
 pub fn detect_untranslated_reason_with_dialect(
@@ -614,6 +936,24 @@ pub fn detect_untranslated_reason_with_dialect(
     target_lang: &str,
     glossary: &[GlossaryEntry],
     allow_colloquial_dialect: bool,
+) -> Option<UntranslatedReason> {
+    detect_untranslated_reason_with_options(
+        source_text,
+        translated_text,
+        target_lang,
+        glossary,
+        allow_colloquial_dialect,
+        false,
+    )
+}
+
+pub fn detect_untranslated_reason_with_options(
+    source_text: &str,
+    translated_text: &str,
+    target_lang: &str,
+    glossary: &[GlossaryEntry],
+    allow_colloquial_dialect: bool,
+    allow_pronoun_only_for_missing_name: bool,
 ) -> Option<UntranslatedReason> {
     let (clean_src, _) = extract_clean_dialogue(source_text);
     if !clean_src.chars().any(|c| c.is_alphabetic()) {
@@ -712,6 +1052,9 @@ pub fn detect_untranslated_reason_with_dialect(
             if has_malformed_arabic_spacing(&clean_tgt) {
                 return Some(UntranslatedReason::MalformedArabicSpacing);
             }
+            if has_slash_alternative(&clean_src, &clean_tgt, glossary) {
+                return Some(UntranslatedReason::SlashAlternative);
+            }
         }
     }
 
@@ -724,6 +1067,18 @@ pub fn detect_untranslated_reason_with_dialect(
                 return Some(UntranslatedReason::ForbiddenGlossaryTerm);
             }
         }
+    }
+
+    if is_arabic_target
+        && has_arabic(&clean_tgt)
+        && has_missing_approved_name(
+            &clean_src,
+            &clean_tgt,
+            glossary,
+            allow_pronoun_only_for_missing_name,
+        )
+    {
+        return Some(UntranslatedReason::MissingApprovedName);
     }
 
     None
@@ -805,6 +1160,7 @@ mod tests {
         assert!(numeric_unit_re().is_some());
         assert!(ass_tag_re().is_some());
         assert!(malformed_ba_tatweel_re().is_some());
+        assert!(arabic_slash_alternative_re().is_some());
         assert!(leading_arrow_prefix_re().is_some());
         assert!(leading_ar_addressee_prefix_re().is_some());
         assert!(leading_standalone_gender_paren_re().is_some());
@@ -1268,5 +1624,212 @@ mod tests {
                 "unexpected rejection for valid MSA: {s}"
             );
         }
+    }
+
+    #[test]
+    fn missing_approved_name_detects_missing_and_accepts_target_variants_and_proclitics() {
+        let glossary = vec![
+            GlossaryEntry {
+                term: "Kael".to_string(),
+                target: "كايل".to_string(),
+                category: Some("character".to_string()),
+                aliases: vec!["كيل".to_string()],
+                ..Default::default()
+            },
+            GlossaryEntry {
+                term: "Eren".to_string(),
+                target: "إيرين".to_string(),
+                gender: Some("male".to_string()),
+                ..Default::default()
+            },
+            GlossaryEntry {
+                term: "Survey Corps".to_string(),
+                target: "فيلق الاستطلاع".to_string(),
+                category: Some("term".to_string()),
+                ..Default::default()
+            },
+            GlossaryEntry {
+                term: "NOVA".to_string(),
+                target: "NOVA".to_string(),
+                category: Some("character".to_string()),
+                keep_original: true,
+                ..Default::default()
+            },
+        ];
+
+        // Missing approved character name (mistransliterated or omitted)
+        assert_eq!(
+            detect_untranslated_reason("Help Kael now!", "ساعد كاييل الآن!", "Arabic", &glossary),
+            Some(UntranslatedReason::MissingApprovedName)
+        );
+        assert_eq!(
+            UntranslatedReason::MissingApprovedName.as_str(),
+            "missing_approved_name"
+        );
+
+        // Canonical target, approved variant, proclitic, and hamza-folded spellings pass
+        assert_eq!(
+            detect_untranslated_reason("Help Kael now!", "ساعد كايل الآن!", "Arabic", &glossary),
+            None
+        );
+        assert_eq!(
+            detect_untranslated_reason("Help Kael now!", "ساعد كيل الآن!", "Arabic", &glossary),
+            None
+        );
+        assert_eq!(
+            detect_untranslated_reason("Tell Kael!", "أخبر وكايل!", "Arabic", &glossary),
+            None
+        );
+        assert_eq!(
+            detect_untranslated_reason("Eren is here.", "ايرين هنا.", "Arabic", &glossary),
+            None
+        );
+
+        // Whole-word boundary check: "Kaelen" does not trigger "Kael"
+        assert_eq!(
+            detect_untranslated_reason("Kaelen arrived.", "وصل كايلن.", "Arabic", &glossary),
+            None
+        );
+
+        // Non-character glossary terms do not trigger MissingApprovedName
+        assert_eq!(
+            detect_untranslated_reason(
+                "The Survey Corps moved out.",
+                "تحرك الفيلق إلى الخارج.",
+                "Arabic",
+                &glossary
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn missing_approved_name_allows_pronoun_only_only_after_retry() {
+        let glossary = vec![GlossaryEntry {
+            term: "Kael".to_string(),
+            target: "كايل".to_string(),
+            category: Some("character".to_string()),
+            aliases: vec!["كيل".to_string()],
+            forbidden_alternatives: vec!["كاييل".to_string()],
+            ..Default::default()
+        }];
+
+        // Pronoun-only renderings trigger MissingApprovedName before retry, pass after retry
+        for pronoun_tr in [
+            "أخبره أن يسرع.",
+            "هو قادم الآن.",
+            "قل له أن ينتظر.",
+            "لا تثق به أبداً.",
+            "إنه خلفك مباشرة!",
+        ] {
+            assert_eq!(
+                detect_untranslated_reason_with_options(
+                    "Tell Kael to hurry.",
+                    pronoun_tr,
+                    "Arabic",
+                    &glossary,
+                    false,
+                    false
+                ),
+                Some(UntranslatedReason::MissingApprovedName),
+                "initial pass must flag pronoun-only for retry: {pronoun_tr}"
+            );
+            assert_eq!(
+                detect_untranslated_reason_with_options(
+                    "Tell Kael to hurry.",
+                    pronoun_tr,
+                    "Arabic",
+                    &glossary,
+                    false,
+                    true
+                ),
+                None,
+                "post-retry must allow pronoun-only rendering: {pronoun_tr}"
+            );
+        }
+
+        // Non-pronoun missing-name renderings still fail even after retry
+        for non_pronoun_tr in [
+            "توقف الآن!",
+            "انتبه من الغريب!",
+            "هذا خطأ فادح.",
+            "أسرع يا فتى!",
+        ] {
+            assert_eq!(
+                detect_untranslated_reason_with_options(
+                    "Tell Kael to hurry.",
+                    non_pronoun_tr,
+                    "Arabic",
+                    &glossary,
+                    false,
+                    true
+                ),
+                Some(UntranslatedReason::MissingApprovedName),
+                "post-retry must still reject non-pronoun omission: {non_pronoun_tr}"
+            );
+        }
+
+        // Forbidden glossary term still fails as ForbiddenGlossaryTerm even with a pronoun
+        assert_eq!(
+            detect_untranslated_reason_with_options(
+                "Tell Kael to hurry.",
+                "أخبر كاييل أنه متأخر.",
+                "Arabic",
+                &glossary,
+                false,
+                true
+            ),
+            Some(UntranslatedReason::ForbiddenGlossaryTerm)
+        );
+    }
+
+    #[test]
+    fn slash_alternative_detects_arabic_alternatives_only_when_source_has_no_slash() {
+        for bad in [
+            "«توقف/توقفي»",
+            "توقف/توقفي!",
+            "انتظر / انتظري قليلاً.",
+            "هل أنت/أنتِ مستعد/ة؟",
+            "كن جاهز/ـة الآن.",
+            "{\\i1}توقف/توقفي{\\i0}",
+        ] {
+            assert_eq!(
+                detect_untranslated_reason("Stop right now!", bad, "Arabic", &[]),
+                Some(UntranslatedReason::SlashAlternative),
+                "expected SlashAlternative for: {bad}"
+            );
+        }
+        assert_eq!(
+            UntranslatedReason::SlashAlternative.as_str(),
+            "slash_alternative"
+        );
+
+        // Source already contains a slash -> allowed
+        assert_eq!(
+            detect_untranslated_reason("Stop/Wait!", "توقف/انتظر!", "Arabic", &[]),
+            None
+        );
+
+        // Numeric fractions / dates -> not slash alternatives
+        assert_eq!(
+            detect_untranslated_reason("Three quarters left.", "بقي 3/4 فقط.", "Arabic", &[]),
+            None
+        );
+
+        // Explicit approved glossary target containing slash -> exempted
+        let slash_glossary = vec![GlossaryEntry {
+            term: "yes or no".to_string(),
+            target: "نعم/لا".to_string(),
+            ..Default::default()
+        }];
+        assert_eq!(
+            detect_untranslated_reason(
+                "Answer yes or no.",
+                "أجب بنعم/لا.",
+                "Arabic",
+                &slash_glossary
+            ),
+            None
+        );
     }
 }

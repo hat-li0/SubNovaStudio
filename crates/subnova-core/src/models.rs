@@ -1283,6 +1283,8 @@ pub struct SecondPassReviewConfig {
     pub enabled: bool,
     #[serde(default = "default_review_chunk_size")]
     pub chunk_size: usize,
+    #[serde(default)]
+    pub flagged_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_override: Option<ReviewModelOverride>,
 }
@@ -1292,6 +1294,7 @@ impl Default for SecondPassReviewConfig {
         Self {
             enabled: false,
             chunk_size: REVIEW_CHUNK_SIZE_DEFAULT,
+            flagged_only: false,
             model_override: None,
         }
     }
@@ -1554,4 +1557,29 @@ pub struct CueLabelUpdateResult {
     pub project_id: String,
     pub updated_count: usize,
     pub skipped_locked_ids: Vec<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_pass_review_config_defaults_off_and_deserializes_legacy_json() {
+        let def = SecondPassReviewConfig::default();
+        assert!(!def.enabled);
+        assert!(!def.flagged_only);
+        assert_eq!(def.chunk_size, REVIEW_CHUNK_SIZE_DEFAULT);
+        assert!(def.model_override.is_none());
+
+        let legacy: SecondPassReviewConfig =
+            serde_json::from_str(r#"{"enabled":true,"chunk_size":22}"#).expect("legacy json");
+        assert!(legacy.enabled);
+        assert!(!legacy.flagged_only);
+        assert_eq!(legacy.chunk_size, 22);
+
+        let flagged: SecondPassReviewConfig =
+            serde_json::from_str(r#"{"enabled":true,"flagged_only":true}"#).expect("flagged json");
+        assert!(flagged.enabled);
+        assert!(flagged.flagged_only);
+    }
 }

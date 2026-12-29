@@ -1136,7 +1136,7 @@ pub fn build_system_prompt(
             return format!(
                 "Translate this single {source_lang} subtitle line into concise, natural Modern Standard Arabic (العربية الفصحى المعاصرة).\n\
                  Style: {style_desc}\n\
-                 Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes. Never copy, echo, or translate speaker/addressee metadata or gender tags.{custom_instruction_str}\n\n\
+                 Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes. Use approved glossary character names and never output slash alternatives like «توقف/توقفي». Never copy, echo, or translate speaker/addressee metadata or gender tags.{custom_instruction_str}\n\n\
                  Return ONLY valid JSON:\n{json_contract}"
             );
         }

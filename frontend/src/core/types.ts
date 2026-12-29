@@ -201,6 +201,7 @@ export interface ReviewModelOverride {
 export interface SecondPassReviewConfig {
   enabled: boolean;
   chunk_size: number;
+  flagged_only?: boolean;
   model_override?: ReviewModelOverride | null;
 }
 
