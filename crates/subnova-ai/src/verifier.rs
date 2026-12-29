@@ -1,7 +1,7 @@
 use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
-use subnova_core::{static_regex, GlossaryEntry, StylePreset};
+use subnova_core::{static_regex, GlossaryEntry, SeriesBible, StylePreset, SubtitleCue};
 use subnova_subtitles::formatting::{
     anchor_arabic_bidi, extract_clean_dialogue, restore_formatting, FormatMetadata,
 };
@@ -170,11 +170,222 @@ fn strip_leaked_gender_tags_inline(text: &str, src_lower: &str) -> String {
     collapsed
 }
 
+fn normalize_actor_name_key(name: &str) -> String {
+    let trimmed = name.trim();
+    let base = if let Some(without_close) = trimmed.strip_suffix(']') {
+        if let Some(open_idx) = without_close.rfind('[') {
+            without_close[..open_idx].trim()
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    base.split_whitespace()
+        .map(|w| {
+            w.chars()
+                .filter(|&c| {
+                    c != '\u{0640}' && !('\u{064B}'..='\u{065F}').contains(&c) && c != '\u{0670}'
+                })
+                .map(fold_hamza_char)
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        })
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn push_known_actor_variants(out: &mut Vec<String>, raw: &str) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let norm = normalize_actor_name_key(trimmed);
+    if norm.chars().filter(|c| c.is_alphabetic()).count() < 2 {
+        return;
+    }
+    out.push(norm.clone());
+    let mut parts = norm.split_whitespace();
+    if let (Some(first), Some(_second)) = (parts.next(), parts.next()) {
+        if first.chars().filter(|c| c.is_alphabetic()).count() >= 3 {
+            out.push(first.to_string());
+        }
+    }
+}
+
+/// Collects known actor names (Latin and Arabic) from the active cue, approved glossary
+/// character entries, optional `SeriesBible`, and optional diarization `speaker_map`.
+pub fn collect_known_actor_names(
+    cue: Option<&SubtitleCue>,
+    glossary: &[GlossaryEntry],
+    series_bible: Option<&SeriesBible>,
+    speaker_map: Option<&HashMap<String, String>>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(c) = cue {
+        if let Some(s) = c.speaker.as_deref() {
+            push_known_actor_variants(&mut out, s);
+        }
+        if let Some(s) = c.classified_speaker.as_deref() {
+            push_known_actor_variants(&mut out, s);
+        }
+        if let Some(a) = c.addressee.as_deref() {
+            push_known_actor_variants(&mut out, a);
+        }
+    }
+    for g in glossary {
+        if is_forbidden_label(g.gender.as_deref()) || is_forbidden_label(g.category.as_deref()) {
+            continue;
+        }
+        if !crate::glossary_normalizer::is_glossary_name_entry(g) {
+            continue;
+        }
+        push_known_actor_variants(&mut out, &g.term);
+        push_known_actor_variants(&mut out, &g.target);
+        for alias in &g.aliases {
+            push_known_actor_variants(&mut out, alias);
+        }
+    }
+    if let Some(sb) = series_bible {
+        for ch in &sb.characters {
+            push_known_actor_variants(&mut out, &ch.name);
+            push_known_actor_variants(&mut out, &ch.arabic_name);
+            for alias in &ch.aliases {
+                push_known_actor_variants(&mut out, alias);
+            }
+        }
+    }
+    if let Some(sm) = speaker_map {
+        for v in sm.values() {
+            push_known_actor_variants(&mut out, v);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn build_known_actor_key_set(known_actors: &[String]) -> HashSet<String> {
+    let mut set = HashSet::new();
+    for raw in known_actors {
+        let mut variants = Vec::new();
+        push_known_actor_variants(&mut variants, raw);
+        for v in variants {
+            set.insert(v);
+        }
+    }
+    set
+}
+
+fn extract_plain_colon_prefix(visible: &str) -> Option<(&str, &str)> {
+    let (colon_idx, colon_len) = visible
+        .char_indices()
+        .find(|&(_, c)| c == ':' || c == '：')
+        .map(|(i, c)| (i, c.len_utf8()))?;
+    let prefix = visible[..colon_idx].trim();
+    let after = visible[colon_idx + colon_len..].trim_start();
+    if prefix.is_empty() || after.is_empty() {
+        return None;
+    }
+    if prefix.chars().any(char::is_numeric) {
+        return None;
+    }
+    if prefix.chars().any(|c| {
+        matches!(
+            c,
+            '.' | '!'
+                | '?'
+                | '؟'
+                | ','
+                | '،'
+                | ';'
+                | '؛'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '"'
+                | '«'
+                | '»'
+                | '/'
+                | '／'
+                | '\\'
+                | '—'
+                | '–'
+                | '…'
+                | '\n'
+                | '\r'
+        )
+    }) {
+        return None;
+    }
+    if prefix.split_whitespace().next().is_none() {
+        return None;
+    }
+    Some((prefix, after))
+}
+
+fn is_real_arabic_colon_introducer(prefix: &str) -> bool {
+    let norm = normalize_actor_name_key(prefix);
+    let words: Vec<&str> = norm.split_whitespace().collect();
+    if words.is_empty() || words.len() > 2 {
+        return false;
+    }
+
+    const SINGLE_WORD_INTRODUCERS: &[&str] = &[
+        "قال", "قالت", "قالا", "قالوا", "قلن", "يقول", "تقول", "اقول", "نقول", "قل", "قولي",
+        "سال", "سالت", "يسال", "تسال", "اجاب", "اجابت", "يجيب", "تجيب", "رد", "ردت",
+        "صرخ", "صرخت", "همس", "همست", "هتف", "هتفت", "صاح", "صاحت", "تمتم", "تمتمت",
+        "اضاف", "اضافت", "تابع", "تابعت", "اردف", "اردفت", "ملاحظة", "تحذير", "تنبيه",
+        "تذكير", "نصيحة", "رسالة", "خبر", "اعلان", "ملخص", "خلاصة", "الخلاصة", "نتيجة",
+        "النتيجة", "سبب", "السبب", "سؤال", "السؤال", "جواب", "الجواب", "اجابة", "الاجابة",
+        "حقيقة", "الحقيقة", "مشكلة", "المشكلة", "حل", "الحل", "هدف", "الهدف", "شرط",
+        "الشرط", "قاعدة", "القاعدة", "خطة", "الخطة", "مثال", "مثلا", "المعنى", "يعني",
+        "اقصد", "بمعنى", "اولا", "ثانيا", "ثالثا", "اخيرا", "باختصار", "ببساطة", "بصراحة",
+        "تحديدا", "خصوصا", "عموما", "اسمع", "اسمعي", "اسمعوا", "انظر", "انظري", "انظروا",
+        "تذكر", "تذكري", "تذكروا", "انتظر", "انتظري", "انتظروا", "توقف", "توقفي", "توقفوا",
+        "حسنا", "اذن", "اذا", "لذلك", "الوقت", "الساعة", "المكان", "الموقع", "التاريخ",
+        "اليوم", "الحالة", "المهمة", "الامر", "القرار", "الوعد", "العنوان", "الاسم",
+        "الفصل", "الحلقة", "المشهد", "الجزء", "القسم", "البند", "النقطة", "المطلوب",
+        "توضيح", "تفسير", "دليل", "برهان", "شعار", "حكمة", "مثل",
+    ];
+    const REPORTING_VERBS: &[&str] = &[
+        "قال", "قالت", "قالوا", "يقول", "تقول", "اقول", "نقول", "سال", "سالت", "اجاب",
+        "اجابت", "رد", "ردت", "صرخ", "صرخت", "همس", "همست", "هتف", "هتفت", "صاح", "صاحت",
+        "تمتم", "تمتمت", "اضاف", "اضافت", "اردف", "اردفت",
+    ];
+    const LABEL_FIRST_WORDS: &[&str] = &[
+        "القاعدة", "السبب", "المشكلة", "السؤال", "الجواب", "النقطة", "الخطوة", "الدرس",
+        "الفصل", "الحلقة", "المشهد", "اليوم", "الجزء", "الشرط", "الامر", "الحل", "الهدف",
+        "النتيجة", "الخطة", "المهمة", "تحذير", "ملاحظة", "تنبيه", "الخلاصة",
+    ];
+
+    let first = words[0];
+    let first_unpref = first
+        .strip_prefix('و')
+        .or_else(|| first.strip_prefix('ف'))
+        .unwrap_or(first);
+
+    if words.len() == 1 {
+        return SINGLE_WORD_INTRODUCERS.contains(&first)
+            || SINGLE_WORD_INTRODUCERS.contains(&first_unpref);
+    }
+
+    REPORTING_VERBS.contains(&first)
+        || REPORTING_VERBS.contains(&first_unpref)
+        || LABEL_FIRST_WORDS.contains(&first)
+}
+
 fn strip_leading_actor_prefixes_from_segment(
     visible: &str,
     src_lower: &str,
     src_has_arrow: bool,
     src_has_paren: bool,
+    src_has_colon: bool,
+    known_actor_keys: &HashSet<String>,
 ) -> String {
     let mut cur = visible.to_string();
     for _ in 0..3 {
@@ -217,6 +428,17 @@ fn strip_leading_actor_prefixes_from_segment(
                 }
             }
         }
+        if !src_has_colon && !known_actor_keys.is_empty() {
+            if let Some((prefix, after)) = extract_plain_colon_prefix(&cur) {
+                let word_count = prefix.split_whitespace().count();
+                if (1..=3).contains(&word_count) {
+                    let key = normalize_actor_name_key(prefix);
+                    if known_actor_keys.contains(&key) {
+                        cur = after.to_string();
+                    }
+                }
+            }
+        }
         if cur == before {
             break;
         }
@@ -229,6 +451,8 @@ fn sanitize_line_segment_preserving_ass_tags(
     src_lower: &str,
     src_has_arrow: bool,
     src_has_paren: bool,
+    src_has_colon: bool,
+    known_actor_keys: &HashSet<String>,
 ) -> String {
     let mut tokens: Vec<(bool, String)> = Vec::new(); // (is_tag, slice)
     if let Some(re) = ass_tag_re() {
@@ -278,6 +502,8 @@ fn sanitize_line_segment_preserving_ass_tags(
                 src_lower,
                 src_has_arrow,
                 src_has_paren,
+                src_has_colon,
+                known_actor_keys,
             );
             did_leading_strip = true;
             if stripped != candidate {
@@ -309,6 +535,17 @@ fn sanitize_line_segment_preserving_ass_tags(
 /// while preserving ASS `{...}` override tags, `\N`/`\n` line breaks, vector drawings, and
 /// legitimate source parentheticals (e.g. `(laughing)` -> `(ضاحكاً)`).
 pub fn strip_leaked_actor_prefixes(translated: &str, source_text: &str) -> String {
+    strip_leaked_actor_prefixes_with_actors(translated, source_text, &[])
+}
+
+/// Like [`strip_leaked_actor_prefixes`], and additionally strips a plain leading `Name:`
+/// prefix when `Name` matches a known actor and `source_text` has no colon.
+/// Unknown leading `Word:` prefixes are never deleted.
+pub fn strip_leaked_actor_prefixes_with_actors(
+    translated: &str,
+    source_text: &str,
+    known_actors: &[String],
+) -> String {
     if translated.is_empty()
         || subnova_subtitles::tag_guardian::is_vector_drawing_cue(translated)
     {
@@ -319,6 +556,8 @@ pub fn strip_leaked_actor_prefixes(translated: &str, source_text: &str) -> Strin
     let src_lower = clean_src.to_lowercase();
     let src_has_arrow = clean_src.contains("->") || clean_src.contains('→');
     let src_has_paren = clean_src.contains('(');
+    let src_has_colon = clean_src.contains(':') || clean_src.contains('：');
+    let known_actor_keys = build_known_actor_key_set(known_actors);
 
     let mut out = String::with_capacity(translated.len());
     let mut rest = translated;
@@ -342,6 +581,8 @@ pub fn strip_leaked_actor_prefixes(translated: &str, source_text: &str) -> Strin
                 &src_lower,
                 src_has_arrow,
                 src_has_paren,
+                src_has_colon,
+                &known_actor_keys,
             ));
             out.push_str(sep);
             rest = &rest[idx + sep.len()..];
@@ -351,6 +592,8 @@ pub fn strip_leaked_actor_prefixes(translated: &str, source_text: &str) -> Strin
                 &src_lower,
                 src_has_arrow,
                 src_has_paren,
+                src_has_colon,
+                &known_actor_keys,
             ));
             break;
         }
@@ -360,12 +603,13 @@ pub fn strip_leaked_actor_prefixes(translated: &str, source_text: &str) -> Strin
 }
 
 /// Returns `true` if `translated_text` contains leaked speaker/addressee/gender markers
-/// that do not appear in `source_text`.
+/// or a suspicious leading 1-2 word `Name:` prefix when `source_text` contains no colon.
 pub fn has_leaked_actor_prefix(source_text: &str, translated_text: &str) -> bool {
     let (clean_src, _) = extract_clean_dialogue(source_text);
     let src_lower = clean_src.to_lowercase();
     let src_has_arrow = clean_src.contains("->") || clean_src.contains('→');
     let src_has_paren = clean_src.contains('(');
+    let src_has_colon = clean_src.contains(':') || clean_src.contains('：');
 
     let stripped = ass_tag_re()
         .map(|re| re.replace_all(translated_text, "").into_owned())
@@ -394,13 +638,14 @@ pub fn has_leaked_actor_prefix(source_text: &str, translated_text: &str) -> bool
         }
     }
 
+    let normalized_breaks = stripped
+        .replace("\\N", "\n")
+        .replace("\\n", "\n")
+        .replace("\\h", " ")
+        .replace('\u{200F}', "");
+
     if !src_has_paren {
         if let Some(re) = leading_ar_addressee_detect_re() {
-            let normalized_breaks = stripped
-                .replace("\\N", "\n")
-                .replace("\\n", "\n")
-                .replace("\\h", " ")
-                .replace('\u{200F}', "");
             if normalized_breaks
                 .split('\n')
                 .map(str::trim)
@@ -408,6 +653,27 @@ pub fn has_leaked_actor_prefix(source_text: &str, translated_text: &str) -> bool
                 .any(|seg| re.is_match(seg))
             {
                 return true;
+            }
+        }
+    }
+
+    if !src_has_colon {
+        for seg in normalized_breaks
+            .split('\n')
+            .map(str::trim)
+            .filter(|seg| !seg.is_empty())
+        {
+            if let Some((prefix, _after)) = extract_plain_colon_prefix(seg) {
+                let words: Vec<&str> = prefix.split_whitespace().collect();
+                if (1..=2).contains(&words.len())
+                    && prefix.chars().count() <= 32
+                    && words
+                        .iter()
+                        .all(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2)
+                    && !is_real_arabic_colon_introducer(prefix)
+                {
+                    return true;
+                }
             }
         }
     }
@@ -1090,7 +1356,17 @@ pub fn postprocess_translation(
     meta: &FormatMetadata,
     bidi_rlm_anchor: bool,
 ) -> String {
-    let sanitized = strip_leaked_actor_prefixes(raw_tr, source_text);
+    postprocess_translation_with_actors(raw_tr, source_text, meta, bidi_rlm_anchor, &[])
+}
+
+pub fn postprocess_translation_with_actors(
+    raw_tr: &str,
+    source_text: &str,
+    meta: &FormatMetadata,
+    bidi_rlm_anchor: bool,
+    known_actors: &[String],
+) -> String {
+    let sanitized = strip_leaked_actor_prefixes_with_actors(raw_tr, source_text, known_actors);
     let mut restored = restore_formatting(&sanitized, source_text, meta);
     if bidi_rlm_anchor && !restored.is_empty() {
         restored = anchor_arabic_bidi(&restored);
@@ -1831,5 +2107,83 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn known_actor_plain_colon_prefix_stripped_unknown_flagged_and_real_arabic_colon_unchanged() {
+        let glossary = vec![GlossaryEntry {
+            term: "Eren".to_string(),
+            target: "إيرين".to_string(),
+            category: Some("character".to_string()),
+            aliases: vec!["إرين".to_string()],
+            ..Default::default()
+        }];
+        let known = collect_known_actor_names(None, &glossary, None, None);
+
+        // Known actor plain prefix with no colon in source -> stripped cleanly
+        let stripped_known =
+            strip_leaked_actor_prefixes_with_actors("إيرين: أعلم!", "I know!", &known);
+        assert_eq!(stripped_known, "أعلم!");
+        assert_eq!(
+            detect_untranslated_reason("I know!", &stripped_known, "Arabic", &glossary),
+            None
+        );
+
+        // Preserves ASS tags when stripping known actor prefix
+        assert_eq!(
+            strip_leaked_actor_prefixes_with_actors("{\\an8}إيرين: أعلم!", "I know!", &known),
+            "{\\an8}أعلم!"
+        );
+
+        // Known actor prefix when source ALREADY has a colon -> untouched
+        assert_eq!(
+            strip_leaked_actor_prefixes_with_actors("إيرين: أعلم!", "Eren: I know!", &known),
+            "إيرين: أعلم!"
+        );
+        assert_eq!(
+            detect_untranslated_reason("Eren: I know!", "إيرين: أعلم!", "Arabic", &glossary),
+            None
+        );
+
+        // Unknown 1-2 word prefix -> NEVER deleted by sanitizer, flagged by verifier
+        for unknown in ["مجهول: أعلم!", "رجل غريب: أعلم!"] {
+            assert_eq!(
+                strip_leaked_actor_prefixes_with_actors(unknown, "I know!", &known),
+                unknown,
+                "unknown prefix must never be deleted: {unknown}"
+            );
+            assert_eq!(
+                detect_untranslated_reason("I know!", unknown, "Arabic", &glossary),
+                Some(UntranslatedReason::ActorPrefixLeak),
+                "unknown 1-2 word prefix must trigger ActorPrefixLeak: {unknown}"
+            );
+        }
+
+        // Real Arabic lines with a colon stay unchanged and pass validation
+        let real_colon_cases = [
+            ("Warning: stay back!", "تحذير: ابقَ بعيداً!"),
+            (
+                "There is only one thing, we will not surrender.",
+                "هناك أمر واحد فقط: لن نستسلم.",
+            ),
+            (
+                "He said he would never give up.",
+                "قال: لن أستسلم أبداً.",
+            ),
+            ("Note, the door is locked.", "ملاحظة: الباب مغلق."),
+            ("It is ten thirty now.", "الساعة 10:30 الآن."),
+        ];
+        for (src, tr) in real_colon_cases {
+            assert_eq!(
+                strip_leaked_actor_prefixes_with_actors(tr, src, &known),
+                tr,
+                "real Arabic colon line must stay unchanged: {tr}"
+            );
+            assert_eq!(
+                detect_untranslated_reason(src, tr, "Arabic", &glossary),
+                None,
+                "real Arabic colon line must not be flagged: {tr}"
+            );
+        }
     }
 }

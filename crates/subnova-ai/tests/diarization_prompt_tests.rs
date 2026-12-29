@@ -151,8 +151,13 @@ fn mapped_speakers_inject_metadata_into_prompts() {
 
     let cfg = default_config();
     let prompt = build_user_prompt(&cfg, &enriched, &[], &[], &[], false);
-    assert!(prompt.contains("Mikasa [female|أنتِ|stoic]: Stay behind me."));
-    assert!(prompt.contains("Eren [male|أنتَ|blunt]: I will fight them."));
+    assert!(prompt.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+    assert!(prompt.contains("[1] speaker=Mikasa (female|أنتِ|stoic)"));
+    assert!(prompt.contains("[2] speaker=Eren (male|أنتَ|blunt)"));
+    assert!(prompt.contains("[1] Stay behind me."));
+    assert!(prompt.contains("[2] I will fight them."));
+    assert!(!prompt.contains("Mikasa [female|أنتِ|stoic]: Stay behind me."));
+    assert!(!prompt.contains("Eren [male|أنتَ|blunt]: I will fight them."));
 
     let bible_ctx = build_compact_series_bible_context_with_speakers(
         &bible,

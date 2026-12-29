@@ -17,7 +17,8 @@ use crate::translategemma_profile::{
 use crate::translation_queue::WsBroadcastFn;
 use crate::glossary_normalizer::normalize_glossary_terms;
 use crate::verifier::{
-    detect_untranslated_reason_with_dialect, is_dialect_selected, postprocess_translation,
+    collect_known_actor_names, detect_untranslated_reason_with_dialect, is_dialect_selected,
+    postprocess_translation_with_actors,
 };
 use crate::{AiError, AiResult};
 use std::collections::HashMap;
@@ -1090,8 +1091,19 @@ impl BatchRunnerManager {
             let mut db_updates = Vec::new();
             for (cue_orig, _clean, meta) in &chunk_items {
                 if let Some(raw_tr) = map.get(&cue_orig.id) {
-                    let mut restored =
-                        postprocess_translation(raw_tr, &cue_orig.text, meta, job.bidi_rlm_anchor);
+                    let known_actors = collect_known_actor_names(
+                        Some(cue_orig),
+                        effective_glossary,
+                        loaded_bible.as_ref(),
+                        Some(&speaker_map),
+                    );
+                    let mut restored = postprocess_translation_with_actors(
+                        raw_tr,
+                        &cue_orig.text,
+                        meta,
+                        job.bidi_rlm_anchor,
+                        &known_actors,
+                    );
                     let protected_src =
                         subnova_subtitles::tag_guardian::protect_ass_tags(&cue_orig.text);
                     if protected_src.has_tags() {
@@ -1191,8 +1203,19 @@ impl BatchRunnerManager {
                 .await
             {
                 if let Some(raw_tr) = m.get(&cue.id) {
-                    let mut restored =
-                        postprocess_translation(raw_tr, &cue.text, &meta, job.bidi_rlm_anchor);
+                    let known_actors = collect_known_actor_names(
+                        Some(&cue),
+                        effective_glossary,
+                        loaded_bible.as_ref(),
+                        Some(&speaker_map),
+                    );
+                    let mut restored = postprocess_translation_with_actors(
+                        raw_tr,
+                        &cue.text,
+                        &meta,
+                        job.bidi_rlm_anchor,
+                        &known_actors,
+                    );
                     let protected_src =
                         subnova_subtitles::tag_guardian::protect_ass_tags(&cue.text);
                     if protected_src.has_tags() {

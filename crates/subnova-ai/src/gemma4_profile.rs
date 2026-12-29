@@ -54,7 +54,10 @@ fn numbered_line_re() -> Option<&'static Regex> {
 
 fn header_line_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    static_regex(&RE, r"(?i)^\s*\[(?:Translate|Context|Glossary|Active Terms|Upcoming Context)\b")
+    static_regex(
+        &RE,
+        r"(?i)^\s*\[(?:Translate|Context|Glossary|Active Terms|Upcoming Context|Speaker & Gender Metadata)\b",
+    )
 }
 
 pub fn is_gemma4_model(model: &str) -> bool {
@@ -292,7 +295,7 @@ fn build_gemma4_system_prompt_inner(
              4. NO FEMININE OVER-GENERALIZATION: Use feminine verbs/pronouns ONLY when the speaker or addressee is clearly female; never carry feminine forms over to male speakers in the same scene.\n\
              5. DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
              6. STRICT GLOSSARY & 1-TO-1 BOUNDARY: Use exact Glossary terms with zero synonyms; keep each [id] aligned 1-to-1; never merge lines or bleed context.\n\
-             7. CLEAN ARABIC: Zero leaked English words, no ASS tags, no explanations, no reasoning.\n\
+             7. CLEAN ARABIC: Zero leaked English words, no ASS tags, no explanations, no reasoning. Never copy, echo, or translate speaker/addressee metadata or gender tags.\n\
              {large_register_rule}\
              Output ONLY numbered lines in this exact format:\n\
              [id] النص العربي{pinned_block}{custom_inst}"
@@ -313,6 +316,7 @@ pub fn build_gemma4_user_prompt(
     };
 
     let mut sections = Vec::new();
+    let mut hint_entries: Vec<(String, &SubtitleCue)> = Vec::new();
 
     if !batch_glossary.is_empty() {
         let lines: Vec<String> = batch_glossary
@@ -327,33 +331,28 @@ pub fn build_gemma4_user_prompt(
         let start = context_prev.len().saturating_sub(ctx_cap);
         let ctx_lines: Vec<String> = context_prev[start..]
             .iter()
-            .map(|c| {
+            .enumerate()
+            .map(|(idx, c)| {
                 let (clean_src, _) = extract_clean_dialogue(&c.text);
                 let src_trunc: String = clean_src.chars().take(120).collect();
                 let tr_trunc: String = c.translated_text.trim().chars().take(120).collect();
-                if tier == Gemma4Tier::Edge {
-                    let hint_suffix = crate::prompt_builder::format_cue_actor_hint_metadata(c)
-                        .map(|h| format!(" | {h}"))
-                        .unwrap_or_default();
-                    format!("- {src_trunc} => {tr_trunc}{hint_suffix}")
+                let ctx_label = if c.id > 0 {
+                    format!("#{}", c.id)
                 } else {
-                    let spk = crate::prompt_builder::format_cue_actor_prefix(c);
-                    format!("- {spk}{src_trunc} => {tr_trunc}")
-                }
+                    format!("prev#{}", idx + 1)
+                };
+                hint_entries.push((ctx_label.clone(), c));
+                format!("- {ctx_label} {src_trunc} => {tr_trunc}")
             })
             .collect();
         sections.push(format!("[Context - Read Only]\n{}", ctx_lines.join("\n")));
     }
 
-    if tier == Gemma4Tier::Edge {
-        let hint_entries: Vec<(String, &SubtitleCue)> = cues
-            .iter()
-            .enumerate()
-            .map(|(idx, c)| (format!("[{}]", idx + 1), c))
-            .collect();
-        if let Some(hints_sec) = crate::prompt_builder::format_actor_hints_section(&hint_entries) {
-            sections.push(hints_sec);
-        }
+    for (idx, c) in cues.iter().enumerate() {
+        hint_entries.push((format!("[{}]", idx + 1), c));
+    }
+    if let Some(hints_sec) = crate::prompt_builder::format_actor_hints_section(&hint_entries) {
+        sections.push(hints_sec);
     }
 
     let cue_lines: Vec<String> = cues
@@ -362,12 +361,7 @@ pub fn build_gemma4_user_prompt(
         .map(|(idx, c)| {
             let (clean, _) = extract_clean_dialogue(&c.text);
             let single_line = clean.replace("\r\n", " \\N ").replace(['\n', '\r'], " \\N ");
-            if tier == Gemma4Tier::Edge {
-                format!("[{}] {}", idx + 1, single_line)
-            } else {
-                let spk = crate::prompt_builder::format_cue_actor_prefix(c);
-                format!("[{}] {}{}", idx + 1, spk, single_line)
-            }
+            format!("[{}] {}", idx + 1, single_line)
         })
         .collect();
     sections.push(format!("[Translate]\n{}", cue_lines.join("\n")));
@@ -389,6 +383,7 @@ pub fn build_gemma4_user_prompt_with_next(
     };
 
     let mut sections = Vec::new();
+    let mut hint_entries: Vec<(String, &SubtitleCue)> = Vec::new();
 
     if !batch_glossary.is_empty() {
         let lines: Vec<String> = batch_glossary
@@ -403,32 +398,43 @@ pub fn build_gemma4_user_prompt_with_next(
         let start = context_prev.len().saturating_sub(ctx_cap);
         let ctx_lines: Vec<String> = context_prev[start..]
             .iter()
-            .map(|c| {
+            .enumerate()
+            .map(|(idx, c)| {
                 let (clean_src, _) = extract_clean_dialogue(&c.text);
                 let src_trunc: String = clean_src.chars().take(120).collect();
                 let tr_trunc: String = c.translated_text.trim().chars().take(120).collect();
-                if tier == Gemma4Tier::Edge {
-                    let hint_suffix = crate::prompt_builder::format_cue_actor_hint_metadata(c)
-                        .map(|h| format!(" | {h}"))
-                        .unwrap_or_default();
-                    format!("- {src_trunc} => {tr_trunc}{hint_suffix}")
+                let ctx_label = if c.id > 0 {
+                    format!("#{}", c.id)
                 } else {
-                    let spk = crate::prompt_builder::format_cue_actor_prefix(c);
-                    format!("- {spk}{src_trunc} => {tr_trunc}")
-                }
+                    format!("prev#{}", idx + 1)
+                };
+                hint_entries.push((ctx_label.clone(), c));
+                format!("- {ctx_label} {src_trunc} => {tr_trunc}")
             })
             .collect();
         sections.push(format!("[Context - Read Only]\n{}", ctx_lines.join("\n")));
     }
 
-    if tier == Gemma4Tier::Edge {
-        let hint_entries: Vec<(String, &SubtitleCue)> = cues
-            .iter()
-            .map(|c| (format!("[{}]", c.id), c))
-            .collect();
-        if let Some(hints_sec) = crate::prompt_builder::format_actor_hints_section(&hint_entries) {
-            sections.push(hints_sec);
-        }
+    for c in cues {
+        hint_entries.push((format!("[{}]", c.id), c));
+    }
+
+    let next_slice: Vec<&SubtitleCue> = context_next.iter().take(2).collect();
+    let mut next_lines = Vec::with_capacity(next_slice.len());
+    for (idx, c) in next_slice.iter().enumerate() {
+        let (clean_src, _) = extract_clean_dialogue(&c.text);
+        let src_trunc: String = clean_src.chars().take(120).collect();
+        let ctx_label = if c.id > 0 {
+            format!("#{}", c.id)
+        } else {
+            format!("next#{}", idx + 1)
+        };
+        hint_entries.push((ctx_label.clone(), *c));
+        next_lines.push(format!("- {ctx_label} {src_trunc}"));
+    }
+
+    if let Some(hints_sec) = crate::prompt_builder::format_actor_hints_section(&hint_entries) {
+        sections.push(hints_sec);
     }
 
     let cue_lines: Vec<String> = cues
@@ -436,34 +442,12 @@ pub fn build_gemma4_user_prompt_with_next(
         .map(|c| {
             let (clean, _) = extract_clean_dialogue(&c.text);
             let single_line = clean.replace("\r\n", " \\N ").replace(['\n', '\r'], " \\N ");
-            if tier == Gemma4Tier::Edge {
-                format!("[{}] {}", c.id, single_line)
-            } else {
-                let spk = crate::prompt_builder::format_cue_actor_prefix(c);
-                format!("[{}] {}{}", c.id, spk, single_line)
-            }
+            format!("[{}] {}", c.id, single_line)
         })
         .collect();
     sections.push(format!("[Translate]\n{}", cue_lines.join("\n")));
 
-    if !context_next.is_empty() {
-        let next_lines: Vec<String> = context_next
-            .iter()
-            .take(2)
-            .map(|c| {
-                let (clean_src, _) = extract_clean_dialogue(&c.text);
-                let src_trunc: String = clean_src.chars().take(120).collect();
-                if tier == Gemma4Tier::Edge {
-                    let hint_suffix = crate::prompt_builder::format_cue_actor_hint_metadata(c)
-                        .map(|h| format!(" | {h}"))
-                        .unwrap_or_default();
-                    format!("- {src_trunc}{hint_suffix}")
-                } else {
-                    let spk = crate::prompt_builder::format_cue_actor_prefix(c);
-                    format!("- {spk}{src_trunc}")
-                }
-            })
-            .collect();
+    if !next_lines.is_empty() {
         sections.push(format!(
             "[Upcoming Context - Read Only]\n{}",
             next_lines.join("\n")
@@ -683,22 +667,35 @@ mod tests {
         }];
 
         let user_basic = build_gemma4_user_prompt("gemma4:e4b", &cues, &prev, &[]);
-        assert!(user_basic.contains("- Watch out! => انتبه! | speaker=Mikasa (female)"));
+        assert!(user_basic.contains("- #1 Watch out! => انتبه!"));
         assert!(user_basic.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+        assert!(user_basic.contains("#1 speaker=Mikasa (female)"));
         assert!(user_basic.contains("[1] speaker=Eren (male)"));
         assert!(user_basic.contains("[1] Got it."));
+        assert!(!user_basic.contains("Mikasa [female]:"));
+        assert!(!user_basic.contains("Eren [male]:"));
 
         let user_next =
             build_gemma4_user_prompt_with_next("gemma4:e4b", &cues, &prev, &next, &[]);
-        assert!(user_next.contains("- Watch out! => انتبه! | speaker=Mikasa (female)"));
-        assert!(user_next.contains("- Over here! | speaker=Armin (male)"));
+        assert!(user_next.contains("- #1 Watch out! => انتبه!"));
+        assert!(user_next.contains("- #3 Over here!"));
+        assert!(user_next.contains("#1 speaker=Mikasa (female)"));
         assert!(user_next.contains("[2] speaker=Eren (male)"));
+        assert!(user_next.contains("#3 speaker=Armin (male)"));
         assert!(user_next.contains("[2] Got it."));
 
         let large_next =
             build_gemma4_user_prompt_with_next("gemma4:12b", &cues, &prev, &next, &[]);
-        assert!(large_next.contains("- Mikasa [female]: Watch out! => انتبه!"));
-        assert!(large_next.contains("- Armin [male]: Over here!"));
+        assert!(large_next.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+        assert!(large_next.contains("#1 speaker=Mikasa (female)"));
+        assert!(large_next.contains("[2] speaker=Eren (male)"));
+        assert!(large_next.contains("#3 speaker=Armin (male)"));
+        assert!(large_next.contains("- #1 Watch out! => انتبه!"));
+        assert!(large_next.contains("- #3 Over here!"));
+        assert!(large_next.contains("[2] Got it."));
+        assert!(!large_next.contains("Mikasa [female]:"));
+        assert!(!large_next.contains("Armin [male]:"));
+        assert!(!large_next.contains("Eren [male]:"));
     }
 
     #[test]
@@ -814,11 +811,12 @@ mod tests {
 
         let up1 = build_gemma4_user_prompt("gemma4:e4b", &[labeled.clone(), unlabeled.clone()], &[prev.clone()], &[]);
         assert!(up1.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+        assert!(up1.contains("#41 speaker=female"));
         assert!(up1.contains("[1] speaker=Eren (male); addressee=Mikasa (female)"));
         assert!(!up1.contains("[1] (Eren [male] -> Mikasa [female]) Are you hurt?"));
         assert!(up1.contains("[1] Are you hurt?"));
         assert!(up1.contains("[2] Stop."));
-        assert!(up1.contains("- Watch out! => انتبه! | speaker=female"));
+        assert!(up1.contains("- #41 Watch out! => انتبه!"));
 
         let up_edge_next = build_gemma4_user_prompt_with_next(
             "gemma4:e4b",
@@ -827,23 +825,57 @@ mod tests {
             &[next.clone()],
             &[],
         );
+        assert!(up_edge_next.contains("#41 speaker=female"));
         assert!(up_edge_next.contains("[42] speaker=Eren (male); addressee=Mikasa (female)"));
+        assert!(up_edge_next.contains("#44 addressee=plural"));
         assert!(!up_edge_next.contains("[42] (Eren [male] -> Mikasa [female]) Are you hurt?"));
         assert!(up_edge_next.contains("[42] Are you hurt?"));
-        assert!(up_edge_next.contains("- Watch out! => انتبه! | speaker=female"));
-        assert!(up_edge_next.contains("- Go! | addressee=plural"));
+        assert!(up_edge_next.contains("- #41 Watch out! => انتبه!"));
+        assert!(up_edge_next.contains("- #44 Go!"));
 
-        let up2 = build_gemma4_user_prompt_with_next(
-            "gemma4:12b",
-            &[labeled, unlabeled],
-            &[prev],
-            &[next],
-            &[],
-        );
-        assert!(up2.contains("[42] (Eren [male] -> Mikasa [female]) Are you hurt?"));
-        assert!(up2.contains("[43] Stop."));
-        assert!(up2.contains("- ([female]) Watch out! => انتبه!"));
-        assert!(up2.contains("- (-> [plural]) Go!"));
+        for large_model in ["gemma4:12b", "gemma4:26b", "gemma-4-26b-a4b"] {
+            let up_large = build_gemma4_user_prompt_with_next(
+                large_model,
+                &[labeled.clone(), unlabeled.clone()],
+                &[prev.clone()],
+                &[next.clone()],
+                &[],
+            );
+            assert!(
+                up_large.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"),
+                "model {large_model} must emit separate metadata section"
+            );
+            assert!(up_large.contains("#41 speaker=female"));
+            assert!(up_large.contains("[42] speaker=Eren (male); addressee=Mikasa (female)"));
+            assert!(up_large.contains("#44 addressee=plural"));
+            assert!(up_large.contains("[42] Are you hurt?"));
+            assert!(up_large.contains("[43] Stop."));
+            assert!(up_large.contains("- #41 Watch out! => انتبه!"));
+            assert!(up_large.contains("- #44 Go!"));
+            assert!(
+                !up_large.contains("[42] (Eren")
+                    && !up_large.contains("[42] Eren:")
+                    && !up_large.contains("Eren [male]:")
+                    && !up_large.contains("([female]) Watch out!")
+                    && !up_large.contains("(-> [plural]) Go!"),
+                "model {large_model} must not emit inline speaker names or prefixes:\n{up_large}"
+            );
+
+            let up_large_basic = build_gemma4_user_prompt(
+                large_model,
+                &[labeled.clone(), unlabeled.clone()],
+                &[prev.clone()],
+                &[],
+            );
+            assert!(up_large_basic.contains("#41 speaker=female"));
+            assert!(up_large_basic.contains("[1] speaker=Eren (male); addressee=Mikasa (female)"));
+            assert!(up_large_basic.contains("[1] Are you hurt?"));
+            assert!(up_large_basic.contains("- #41 Watch out! => انتبه!"));
+            assert!(
+                !up_large_basic.contains("[1] (Eren") && !up_large_basic.contains("[1] Eren:"),
+                "model {large_model} basic prompt must not emit inline speaker names:\n{up_large_basic}"
+            );
+        }
 
         let sys_edge_a = build_gemma4_system_prompt("gemma4:e4b", "English", "Arabic", &[], None);
         let sys_edge_b = build_gemma4_system_prompt("gemma4:e4b", "English", "Arabic", &[], None);
@@ -852,5 +884,6 @@ mod tests {
         let sys_12b_a = build_gemma4_system_prompt("gemma4:12b", "English", "Arabic", &[], None);
         let sys_12b_b = build_gemma4_system_prompt("gemma4:12b", "English", "Arabic", &[], None);
         assert_eq!(sys_12b_a, sys_12b_b);
+        assert!(sys_12b_a.contains("Never copy, echo, or translate speaker/addressee metadata"));
     }
 }

@@ -18,7 +18,10 @@ fn tg_numbered_line_re() -> Option<&'static Regex> {
 
 fn tg_terms_header_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    static_regex(&RE, r"(?i)^\s*\((?:Terms|المصطلحات)\s*:")
+    static_regex(
+        &RE,
+        r"(?i)^\s*(?:\((?:Terms|المصطلحات)\s*:|\[Speaker & Gender Metadata\b)",
+    )
 }
 
 pub fn lang_code_lookup(lang: &str) -> (&'static str, &'static str) {
@@ -68,6 +71,7 @@ pub fn build_static_translategemma_prefix(source_lang: &str, target_lang: &str) 
          while adhering to {tgt_name} grammar, vocabulary, and cultural sensitivities.\n\
          {arabic_rules}\
          Produce only the {tgt_name} translation, without any additional explanations or commentary. \
+         Never copy, echo, or translate speaker/addressee metadata or gender tags. \
          Please translate the following {src_name} text into {tgt_name}:\n\n"
     )
 }
@@ -107,17 +111,24 @@ pub fn build_translategemma_user_prompt(
         format!("(Terms: {})\n", term_hints.join(", "))
     };
 
+    let hint_entries: Vec<(String, &SubtitleCue)> = cues
+        .iter()
+        .map(|c| (format!("[{}]", c.id), c))
+        .collect();
+    let hints_block = crate::prompt_builder::format_actor_hints_section(&hint_entries)
+        .map(|s| format!("{s}\n\n"))
+        .unwrap_or_default();
+
     let cue_lines: Vec<String> = cues
         .iter()
         .map(|c| {
             let (clean, _) = extract_clean_dialogue(&c.text);
             let single_line = clean.replace("\r\n", " \\N ").replace(['\n', '\r'], " \\N ");
-            let spk = crate::prompt_builder::format_cue_actor_prefix(c);
-            format!("[{}] {}{}", c.id, spk, single_line)
+            format!("[{}] {}", c.id, single_line)
         })
         .collect();
 
-    format!("{prefix}{terms_block}{}", cue_lines.join("\n"))
+    format!("{prefix}{terms_block}{hints_block}{}", cue_lines.join("\n"))
 }
 
 pub fn is_prompt_echo(raw: &str) -> bool {
@@ -240,8 +251,12 @@ mod tests {
             &[labeled, unlabeled],
             &[],
         );
-        assert!(prompt.contains("[5] (Eren [male] -> [plural]) Follow me."));
+        assert!(prompt.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
+        assert!(prompt.contains("[5] speaker=Eren (male); addressee=plural"));
+        assert!(prompt.contains("[5] Follow me."));
         assert!(prompt.contains("[6] Quiet!"));
+        assert!(!prompt.contains("[5] (Eren"));
+        assert!(!prompt.contains("[5] Eren:"));
 
         let p1 = build_static_translategemma_prefix("English", "Arabic");
         let p2 = build_static_translategemma_prefix("English", "Arabic");

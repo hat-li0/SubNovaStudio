@@ -13,7 +13,8 @@ use crate::glossary_normalizer::normalize_glossary_terms;
 use crate::local::LocalAIAdapter;
 use crate::prompt_builder::match_batch_glossary;
 use crate::verifier::{
-    detect_untranslated_reason_with_options, postprocess_translation, strip_leaked_actor_prefixes,
+    collect_known_actor_names, detect_untranslated_reason_with_options,
+    postprocess_translation_with_actors, strip_leaked_actor_prefixes_with_actors,
 };
 use crate::{AiError, AiResult};
 use serde::Deserialize;
@@ -460,7 +461,8 @@ pub fn validate_and_finalize_review_patch(
         return Err("unbalanced_ass_braces".to_string());
     }
 
-    let sanitized = strip_leaked_actor_prefixes(raw_candidate, &cue.text);
+    let known_actors = collect_known_actor_names(Some(cue), glossary, series_bible, None);
+    let sanitized = strip_leaked_actor_prefixes_with_actors(raw_candidate, &cue.text, &known_actors);
     if sanitized.trim().is_empty() {
         return Err("empty_candidate".to_string());
     }
@@ -483,8 +485,13 @@ pub fn validate_and_finalize_review_patch(
             return Err("tag_guardian_mismatch".to_string());
         }
     }
-    let mut restored =
-        postprocess_translation(&sanitized, restore_anchor, restore_meta, bidi_rlm_anchor);
+    let mut restored = postprocess_translation_with_actors(
+        &sanitized,
+        restore_anchor,
+        restore_meta,
+        bidi_rlm_anchor,
+        &known_actors,
+    );
 
     if !has_balanced_braces(&restored) || restored.contains(STRAY_PLACEHOLDER_PREFIX) {
         return Err("tag_guardian_unbalanced".to_string());

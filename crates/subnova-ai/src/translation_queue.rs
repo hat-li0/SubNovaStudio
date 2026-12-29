@@ -29,9 +29,10 @@ use crate::review_pass::{
     validate_and_finalize_review_patch, ResolvedReviewModel, SecondPassReviewEngine,
 };
 use crate::verifier::{
-    detect_untranslated_reason_with_dialect, detect_untranslated_reason_with_options,
-    has_leaked_actor_prefix, has_slash_alternative, is_dialect_selected, postprocess_translation,
-    strip_leaked_actor_prefixes, UntranslatedReason,
+    collect_known_actor_names, detect_untranslated_reason_with_dialect,
+    detect_untranslated_reason_with_options, has_leaked_actor_prefix, has_slash_alternative,
+    is_dialect_selected, postprocess_translation_with_actors,
+    strip_leaked_actor_prefixes_with_actors, UntranslatedReason,
 };
 use crate::{AiError, AiResult};
 use futures_util::future::join_all;
@@ -89,20 +90,29 @@ struct BatchOutcome {
 /// Restores formatting, ASS tags, and approved glossary/name normalization consistently.
 fn finalize_translated_cue(
     raw_tr: &str,
-    source_text: &str,
+    cue: &SubtitleCue,
     meta: &FormatMetadata,
     bidi_rlm_anchor: bool,
     glossary: &[GlossaryEntry],
     series_bible: Option<&subnova_core::SeriesBible>,
+    speaker_map: &HashMap<String, String>,
 ) -> String {
-    let mut restored = postprocess_translation(raw_tr, source_text, meta, bidi_rlm_anchor);
-    let protected_src = subnova_subtitles::tag_guardian::protect_ass_tags(source_text);
+    let known_actors =
+        collect_known_actor_names(Some(cue), glossary, series_bible, Some(speaker_map));
+    let mut restored = postprocess_translation_with_actors(
+        raw_tr,
+        &cue.text,
+        meta,
+        bidi_rlm_anchor,
+        &known_actors,
+    );
+    let protected_src = subnova_subtitles::tag_guardian::protect_ass_tags(&cue.text);
     if protected_src.has_tags() {
         let (guarded, _report) =
             subnova_subtitles::tag_guardian::restore_and_repair_ass_tags(&protected_src, &restored);
         restored = guarded;
     }
-    if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(source_text) {
+    if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&cue.text) {
         restored = normalize_glossary_terms(&restored, glossary, series_bible);
     }
     restored
@@ -539,7 +549,17 @@ impl TranslationQueueManager {
                     failed_ids.push(inp.cue.id);
                     continue;
                 };
-                let sanitized_tr = strip_leaked_actor_prefixes(raw_tr, &inp.cue.text);
+                let known_actors = collect_known_actor_names(
+                    Some(&inp.cue),
+                    &project.glossary,
+                    loaded_series_bible.as_ref(),
+                    Some(&project.speaker_map),
+                );
+                let sanitized_tr = strip_leaked_actor_prefixes_with_actors(
+                    raw_tr,
+                    &inp.cue.text,
+                    &known_actors,
+                );
                 if sanitized_tr.trim().is_empty()
                     || detect_untranslated_reason_with_options(
                         &inp.cue.text,
@@ -554,11 +574,12 @@ impl TranslationQueueManager {
                     failed_ids.push(inp.cue.id);
                     continue;
                 }
-                let mut restored = postprocess_translation(
+                let mut restored = postprocess_translation_with_actors(
                     &sanitized_tr,
                     restore_anchor,
                     restore_meta,
                     cfg.bidi_rlm_anchor,
+                    &known_actors,
                 );
                 if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&inp.cue.text) {
                     restored = normalize_glossary_terms(
@@ -754,11 +775,21 @@ impl TranslationQueueManager {
             cfg.custom_system_prompt.as_deref(),
             cfg.custom_instruction.as_deref(),
         );
+        let known_actors = collect_known_actor_names(
+            Some(&cue),
+            &project.glossary,
+            loaded_series_bible.as_ref(),
+            Some(&project.speaker_map),
+        );
         let parsed = parse_alternatives_response(&raw_content, use_numbered);
         let alternatives = parsed
             .into_iter()
             .map(|mut alt| {
-                alt.translation = strip_leaked_actor_prefixes(&alt.translation, &cue.text);
+                alt.translation = strip_leaked_actor_prefixes_with_actors(
+                    &alt.translation,
+                    &cue.text,
+                    &known_actors,
+                );
                 alt
             })
             .filter(|alt| {
@@ -773,11 +804,12 @@ impl TranslationQueueManager {
                 .is_none()
             })
             .map(|alt| {
-                let mut translation = postprocess_translation(
+                let mut translation = postprocess_translation_with_actors(
                     &alt.translation,
                     &restore_anchor,
                     &restore_meta,
                     cfg.bidi_rlm_anchor,
+                    &known_actors,
                 );
                 if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&cue.text) {
                     translation = normalize_glossary_terms(
@@ -1734,11 +1766,12 @@ impl TranslationQueueManager {
                 if let Some(raw_tr) = map.get(&cue.id) {
                     let restored = finalize_translated_cue(
                         raw_tr,
-                        &cue.text,
+                        cue,
                         &meta,
                         cfg.bidi_rlm_anchor,
                         &project.glossary,
                         loaded_series_bible.as_ref(),
+                        &project.speaker_map,
                     );
                     match detect_untranslated_reason_with_options(
                         &cue.text,
@@ -1772,6 +1805,7 @@ impl TranslationQueueManager {
                         | UntranslatedReason::MalformedArabicSpacing
                         | UntranslatedReason::MissingApprovedName
                         | UntranslatedReason::SlashAlternative
+                        | UntranslatedReason::ActorPrefixLeak
                 ) && has_arabic_letters(&current_tr);
                 if !keep_existing {
                     ids_to_clear.push(cue.id);
@@ -2696,11 +2730,12 @@ impl TranslationQueueManager {
             } else if let Some(cached) = cached_by_key.get(&key) {
                 let restored = finalize_translated_cue(
                     cached,
-                    &cue.text,
+                    &cue,
                     &meta,
                     cfg.bidi_rlm_anchor,
                     &project.glossary,
                     env.series_bible,
+                    &project.speaker_map,
                 );
                 out.updates.push((cue.id, restored));
                 out.translated += 1;
@@ -2803,15 +2838,26 @@ impl TranslationQueueManager {
                 for (cue, clean, meta) in &to_translate {
                     let dedup_key = dedup_key_for(clean, cue);
                     if let Some(raw_tr) = translated_map.get(&cue.id) {
+                        let known_actors = collect_known_actor_names(
+                            Some(cue),
+                            &project.glossary,
+                            env.series_bible,
+                            Some(&project.speaker_map),
+                        );
                         let restored = finalize_translated_cue(
                             raw_tr,
-                            &cue.text,
+                            cue,
                             meta,
                             cfg.bidi_rlm_anchor,
                             &project.glossary,
                             env.series_bible,
+                            &project.speaker_map,
                         );
-                        let sanitized_raw = strip_leaked_actor_prefixes(raw_tr, &cue.text);
+                        let sanitized_raw = strip_leaked_actor_prefixes_with_actors(
+                            raw_tr,
+                            &cue.text,
+                            &known_actors,
+                        );
                         if cfg.use_translation_cache
                             && !sanitized_raw.trim().is_empty()
                             && !has_leaked_actor_prefix(&cue.text, &sanitized_raw)
@@ -2830,11 +2876,12 @@ impl TranslationQueueManager {
                             for (dup_cue, dup_meta) in dups {
                                 let dup_restored = finalize_translated_cue(
                                     raw_tr,
-                                    &dup_cue.text,
+                                    &dup_cue,
                                     &dup_meta,
                                     cfg.bidi_rlm_anchor,
                                     &project.glossary,
                                     env.series_bible,
+                                    &project.speaker_map,
                                 );
                                 out.updates.push((dup_cue.id, dup_restored));
                                 out.translated += 1;
@@ -5198,5 +5245,95 @@ mod parallel_wave_tests {
         assert_eq!(summary.reviewed_cues, 0);
         assert_eq!(summary.chunks_total, 0);
         assert_eq!(summary.patched_cues, 0);
+    }
+
+    #[tokio::test]
+    async fn plain_colon_prefix_strips_known_actor_and_retries_then_flags_unknown_without_deleting() {
+        let dir = TempDir::new().expect("tempdir");
+        let mgr = make_test_mgr(&dir);
+
+        let mut project = make_test_project(
+            "plain-colon-prefix-e2e",
+            vec![
+                cue(1, "I know!"),
+                cue(2, "Who are you?"),
+                cue(3, "There is only one thing, we won't give up."),
+            ],
+        );
+        project.glossary = vec![subnova_core::GlossaryEntry {
+            term: "Eren".to_string(),
+            target: "إيرين".to_string(),
+            category: Some("character".to_string()),
+            ..Default::default()
+        }];
+        mgr.db.create_project(&project).expect("create project");
+
+        let server = MockServer::start().await;
+        let call_idx = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let call_idx_clone = call_idx.clone();
+
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(move |_req: &wiremock::Request| {
+                let n = call_idx_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let content = if n == 0 {
+                    r#"[{"id":1,"translation":"إيرين: أعلم!"},{"id":2,"translation":"رجل غريب: من أنت؟"},{"id":3,"translation":"هناك أمر واحد فقط: لن نستسلم."}]"#
+                } else {
+                    // Retry cue 2 still returns unknown 2-word prefix -> must be flagged, never deleted
+                    r#"[{"id":2,"translation":"رجل غريب: من أنت؟"}]"#
+                };
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "choices": [{"message": {"content": content}}]
+                }))
+            })
+            .mount(&server)
+            .await;
+
+        let cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+            "provider": "lmstudio",
+            "endpoint_url": format!("{}/v1", server.uri()),
+            "model": "test-model",
+            "target_lang": "Arabic",
+            "batch_size": 3,
+            "batch_size_explicit": true,
+            "translation_preset": "custom",
+            "use_translation_cache": false,
+            "bidi_rlm_anchor": false
+        }))
+        .expect("config");
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let job = mgr.start_job(project, cfg, ws).await;
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while mgr.is_session_running("plain-colon-prefix-e2e").await {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        assert!(finished.is_ok(), "job did not finish in time");
+
+        let saved = mgr.jobs.read().await.get(&job.id).cloned().expect("job");
+        assert_eq!(saved.status, JobStatus::Completed);
+        assert_eq!(saved.untranslated_cue_ids, vec![2]);
+        // Only cue 2 retried once (1 initial batch + 1 retry = 2 calls)
+        assert_eq!(call_idx.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        let reloaded = mgr
+            .db
+            .get_project("plain-colon-prefix-e2e")
+            .expect("get project")
+            .expect("project exists");
+        let r1 = reloaded.cues.iter().find(|c| c.id == 1).expect("cue 1");
+        let r2 = reloaded.cues.iter().find(|c| c.id == 2).expect("cue 2");
+        let r3 = reloaded.cues.iter().find(|c| c.id == 3).expect("cue 3");
+        // Cue 1: known actor "إيرين:" stripped cleanly
+        assert_eq!(r1.review_status, CueReviewStatus::Draft);
+        assert_eq!(r1.translated_text, "أعلم!");
+        // Cue 2: unknown 2-word prefix retried once, flagged, and NEVER deleted
+        assert_eq!(r2.review_status, CueReviewStatus::Flagged);
+        assert_eq!(r2.translated_text, "رجل غريب: من أنت؟");
+        // Cue 3: real Arabic line with a colon stays unchanged
+        assert_eq!(r3.review_status, CueReviewStatus::Draft);
+        assert_eq!(r3.translated_text, "هناك أمر واحد فقط: لن نستسلم.");
     }
 }

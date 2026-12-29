@@ -1276,14 +1276,18 @@ fn test_batch2c_overlap_shift_multiline_speaker_and_verifier_cache() {
         },
     ];
     let tg_prompt = build_translategemma_user_prompt("English", "Arabic", &cues, &[]);
-    assert!(tg_prompt.contains("[2] Eren: First line \\N Second line"));
+    assert!(tg_prompt.contains("[2] speaker=Eren"));
+    assert!(tg_prompt.contains("[2] First line \\N Second line"));
+    assert!(!tg_prompt.contains("[2] Eren:"));
     assert!(tg_prompt.contains("[3] Ready now"));
 
-    let g4_prompt = build_gemma4_user_prompt("gemma4:e4b", &cues, &[], &[]);
-    assert!(g4_prompt.contains("[1] speaker=Eren"));
-    assert!(g4_prompt.contains("[1] First line \\N Second line"));
-    assert!(!g4_prompt.contains("[1] Eren:"));
-    assert!(g4_prompt.contains("[2] Ready now"));
+    for g4_model in ["gemma4:e4b", "gemma4:26b"] {
+        let g4_prompt = build_gemma4_user_prompt(g4_model, &cues, &[], &[]);
+        assert!(g4_prompt.contains("[1] speaker=Eren"));
+        assert!(g4_prompt.contains("[1] First line \\N Second line"));
+        assert!(!g4_prompt.contains("[1] Eren:"));
+        assert!(g4_prompt.contains("[2] Ready now"));
+    }
 
     let multiline_resp = "[2] سطر أول\nسطر ثانٍ\n[3] جاهز الآن";
     let tg_ml = parse_translategemma_response(multiline_resp, &[2, 3]).unwrap();
