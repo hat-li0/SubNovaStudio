@@ -6,7 +6,19 @@ import {
   setEmbeddedBackendPref as syncEmbeddedBackendPrefToRuntime,
 } from '../components/local-ai/localAiIpc';
 import { DEFAULT_ARABIC_FONT, normalizeStoredArabicFont } from '../core/arabicFonts';
+import { isAutoLanguage, resolveNonSelfTargetLang } from '../core/languages';
 import { api } from '../services/api';
+
+export interface ProjectLanguageBridge {
+  getOpenProjectEffectiveSourceLang: () => string | null;
+  syncOpenProjectLanguages: (sourceLang: string, targetLang: string) => void;
+}
+
+let projectLanguageBridge: ProjectLanguageBridge | null = null;
+
+export function registerProjectLanguageBridge(bridge: ProjectLanguageBridge): void {
+  projectLanguageBridge = bridge;
+}
 
 export const VALID_STYLE_PRESETS: ReadonlyArray<StylePreset> = [
   'faithful_source',
@@ -39,6 +51,10 @@ export const DEFAULT_TRANSLATION_PRESETS: TranslationPresetSpec[] = [
     qa_mode: 'strict',
     glossary_injection: true,
     rich_character_context: false,
+    auto_disable_prev_ctx_for_translategemma: false,
+    recommended_speaker_prepass: true,
+    recommended_second_pass_review: true,
+    recommended_review_flagged_only: false,
   },
   {
     id: 'balanced',
@@ -54,6 +70,10 @@ export const DEFAULT_TRANSLATION_PRESETS: TranslationPresetSpec[] = [
     qa_mode: 'standard',
     glossary_injection: true,
     rich_character_context: false,
+    auto_disable_prev_ctx_for_translategemma: true,
+    recommended_speaker_prepass: null,
+    recommended_second_pass_review: null,
+    recommended_review_flagged_only: null,
   },
   {
     id: 'best_performance',
@@ -69,6 +89,10 @@ export const DEFAULT_TRANSLATION_PRESETS: TranslationPresetSpec[] = [
     qa_mode: 'fast',
     glossary_injection: true,
     rich_character_context: false,
+    auto_disable_prev_ctx_for_translategemma: false,
+    recommended_speaker_prepass: false,
+    recommended_second_pass_review: false,
+    recommended_review_flagged_only: false,
   },
   {
     id: 'anime_context',
@@ -77,13 +101,17 @@ export const DEFAULT_TRANSLATION_PRESETS: TranslationPresetSpec[] = [
     description_en: 'Full speaker, character, gender, and surrounding scene context.',
     description_ar: 'سياق كامل للمتحدثين والشخصيات والجنس مع الحوار المحيط.',
     batch_size: 8,
-    prev_ctx: 3,
+    prev_ctx: 4,
     next_ctx: 1,
     temperature: 0.2,
     repeat_penalty: 1.05,
     qa_mode: 'strict',
     glossary_injection: true,
     rich_character_context: true,
+    auto_disable_prev_ctx_for_translategemma: false,
+    recommended_speaker_prepass: true,
+    recommended_second_pass_review: true,
+    recommended_review_flagged_only: true,
   },
   {
     id: 'custom',
@@ -99,6 +127,10 @@ export const DEFAULT_TRANSLATION_PRESETS: TranslationPresetSpec[] = [
     qa_mode: 'standard',
     glossary_injection: true,
     rich_character_context: false,
+    auto_disable_prev_ctx_for_translategemma: false,
+    recommended_speaker_prepass: null,
+    recommended_second_pass_review: null,
+    recommended_review_flagged_only: null,
   },
 ];
 
@@ -193,6 +225,10 @@ interface SettingsState {
   setEmbeddedBackendPref: (pref: EmbeddedBackendPref) => void;
   setProvider: (provider: TranslationConfig['provider']) => void;
   setModel: (model: string) => void;
+  setSourceLang: (source_lang: string) => void;
+  setTargetLang: (target_lang: string) => void;
+  swapLanguages: () => void;
+  syncLanguagesFromProject: (source_lang: string, target_lang: string) => void;
   setEndpointUrl: (url: string) => void;
   setApiKey: (key: string) => void;
   setPresets: (presets: TranslationPresetSpec[]) => void;
@@ -542,6 +578,10 @@ const initialConfig: TranslationConfig = {
     ...defaultConfig.second_pass_review!,
     ...(storedConfig.second_pass_review ?? {}),
   },
+  speaker_prepass: {
+    ...defaultConfig.speaker_prepass!,
+    ...(storedConfig.speaker_prepass ?? {}),
+  },
   arabic_font_name: normalizeStoredArabicFont(storedConfig.arabic_font_name),
 };
 
@@ -758,11 +798,96 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ config: updated });
   },
 
+  setSourceLang: (source_lang) => {
+    const cur = get().config;
+    const nextSource = (source_lang || '').trim() || 'auto';
+    const adjustedTarget = resolveNonSelfTargetLang(nextSource, cur.target_lang);
+    const nextTarget = adjustedTarget ?? (cur.target_lang || 'Arabic');
+    const updated: TranslationConfig = {
+      ...cur,
+      source_lang: nextSource,
+      target_lang: nextTarget,
+    };
+    saveConfigToStorage(updated);
+    set({ config: updated });
+    projectLanguageBridge?.syncOpenProjectLanguages(nextSource, nextTarget);
+  },
+
+  setTargetLang: (target_lang) => {
+    const cur = get().config;
+    const trimmed = (target_lang || '').trim();
+    const nextTarget = !trimmed || isAutoLanguage(trimmed) ? 'Arabic' : trimmed;
+    const adjustedSource = resolveNonSelfTargetLang(nextTarget, cur.source_lang);
+    const nextSource = adjustedSource ?? (cur.source_lang || 'English');
+    const updated: TranslationConfig = {
+      ...cur,
+      source_lang: nextSource,
+      target_lang: nextTarget,
+    };
+    saveConfigToStorage(updated);
+    set({ config: updated });
+    projectLanguageBridge?.syncOpenProjectLanguages(nextSource, nextTarget);
+  },
+
+  swapLanguages: () => {
+    const cur = get().config;
+    let resolvedSource = cur.source_lang;
+    if (isAutoLanguage(resolvedSource)) {
+      const projLang = projectLanguageBridge?.getOpenProjectEffectiveSourceLang();
+      resolvedSource = projLang && !isAutoLanguage(projLang) ? projLang : 'English';
+    }
+    const nextSource = (cur.target_lang || '').trim() || 'Arabic';
+    let nextTarget = resolvedSource;
+    const adjustedTarget = resolveNonSelfTargetLang(nextSource, nextTarget);
+    if (adjustedTarget) {
+      nextTarget = adjustedTarget;
+    }
+    const updated: TranslationConfig = {
+      ...cur,
+      source_lang: nextSource,
+      target_lang: nextTarget,
+    };
+    saveConfigToStorage(updated);
+    set({ config: updated });
+    projectLanguageBridge?.syncOpenProjectLanguages(nextSource, nextTarget);
+  },
+
+  syncLanguagesFromProject: (source_lang, target_lang) => {
+    const cur = get().config;
+    const nextSource = (source_lang || '').trim() || cur.source_lang || 'English';
+    const rawTarget = (target_lang || '').trim() || cur.target_lang || 'Arabic';
+    const safeTarget = isAutoLanguage(rawTarget) ? 'Arabic' : rawTarget;
+    const nextTarget = resolveNonSelfTargetLang(nextSource, safeTarget) ?? safeTarget;
+    if (cur.source_lang === nextSource && cur.target_lang === nextTarget) return;
+    const updated: TranslationConfig = {
+      ...cur,
+      source_lang: nextSource,
+      target_lang: nextTarget,
+    };
+    saveConfigToStorage(updated);
+    set({ config: updated });
+  },
+
   setPresets: (presets) => set({ presets }),
 
   setTranslationPreset: (presetId) => {
     const cur = get().config;
     const spec = get().presets.find((p) => p.id === presetId);
+    const curPrepass = cur.speaker_prepass ?? defaultConfig.speaker_prepass!;
+    const curReview = cur.second_pass_review ?? defaultConfig.second_pass_review!;
+
+    const nextPrepass =
+      typeof spec?.recommended_speaker_prepass === 'boolean'
+        ? { ...curPrepass, enabled: spec.recommended_speaker_prepass }
+        : curPrepass;
+    let nextReview = curReview;
+    if (typeof spec?.recommended_second_pass_review === 'boolean') {
+      nextReview = { ...nextReview, enabled: spec.recommended_second_pass_review };
+    }
+    if (typeof spec?.recommended_review_flagged_only === 'boolean') {
+      nextReview = { ...nextReview, flagged_only: spec.recommended_review_flagged_only };
+    }
+
     const updated: TranslationConfig =
       presetId !== 'custom' && spec
         ? {
@@ -776,6 +901,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             qa_mode: spec.qa_mode,
             glossary_injection: spec.glossary_injection,
             batch_size_explicit: true,
+            speaker_prepass: nextPrepass,
+            second_pass_review: nextReview,
           }
         : {
             ...cur,

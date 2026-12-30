@@ -7,11 +7,19 @@ import { useToastStore } from '../../store/toastStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { api, CueAlternative } from '../../services/api';
+import { getArabicFontCssFamily } from '../../core/arabicFonts';
+import {
+  getLanguageDirection,
+  isArabicLanguage,
+  isAutoLanguage,
+  isRtlLanguage,
+} from '../../core/languages';
 import { QcAutoFixSummary, QcIssue, QcIssueCategory } from '../../core/types';
 import { ShieldCheck, AlertCircle, AlertTriangle, CheckCircle, Wand2, RefreshCw, BookCheck, Sparkles, Lock, CornerDownRight, Keyboard, Check, Edit3, RotateCcw, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 
 export const QAInspector: React.FC = () => {
   const currentProject = useProjectStore((s) => s.currentProject);
+  const detectedSourceLang = useProjectStore((s) => s.detectedSourceLang);
   const cues = useProjectStore((s) => s.cues);
   const qaWarnings = useProjectStore((s) => s.qaWarnings);
   const activeJobStatus = useProjectStore((s) => s.activeJob?.status);
@@ -19,7 +27,19 @@ export const QAInspector: React.FC = () => {
   const setCues = useProjectStore((s) => s.setCues);
   const setActiveCueId = useProjectStore((s) => s.setActiveCueId);
   const seekTo = usePlayerStore((s) => s.seekTo);
+  const arabicFont = usePlayerStore((s) => s.arabicFont);
+  const config = useSettingsStore((s) => s.config);
   const t = useI18nStore((s) => s.t);
+
+  const rawSourceLang = currentProject?.source_lang || config.source_lang || 'English';
+  const effectiveSourceLang =
+    isAutoLanguage(rawSourceLang) && detectedSourceLang ? detectedSourceLang : rawSourceLang;
+  const sourceLang = isAutoLanguage(effectiveSourceLang) ? 'English' : effectiveSourceLang;
+  const targetLang = currentProject?.target_lang || config.target_lang || 'Arabic';
+  const sourceDir = getLanguageDirection(sourceLang);
+  const targetDir = getLanguageDirection(targetLang);
+  const sourceUsesArabicFont = isArabicLanguage(sourceLang) || isRtlLanguage(sourceLang);
+  const targetUsesArabicFont = isArabicLanguage(targetLang) || isRtlLanguage(targetLang);
   const [isFixing, setIsFixing] = useState(false);
   const [isNormalizing, setIsNormalizing] = useState(false);
   const [isCondensing, setIsCondensing] = useState(false);
@@ -79,7 +99,7 @@ export const QAInspector: React.FC = () => {
       }
     } catch (e: any) {
       if (taskId) useTaskStore.getState().failTask(taskId, e.message);
-      setErrorMessage(`Failed to lint project: ${e.message}`);
+      setErrorMessage(t('qaLintFailedMsg', { error: e.message }));
     } finally {
       setIsLinting(false);
     }
@@ -133,7 +153,7 @@ export const QAInspector: React.FC = () => {
       runLint();
     } catch (e: any) {
       useTaskStore.getState().failTask(taskId, e.message);
-      setErrorMessage(`Auto-fix failed: ${e.message}`);
+      setErrorMessage(t('qaAutoFixFailedMsg', { error: e.message }));
     } finally {
       setIsFixing(false);
     }
@@ -233,14 +253,34 @@ export const QAInspector: React.FC = () => {
     auto_fixable: boolean;
   }> = useMemo(() => {
     if (qcIssues.length > 0) {
-      return qcIssues.map((i) => ({
+      const normalizedQc = qcIssues.map((i) => ({
         cue_id: i.cue_id,
         severity: i.severity,
-        category: i.category,
+        category:
+          i.code === 'gender_mismatch' || i.category === 'gender_mismatch'
+            ? ('gender_mismatch' as QcIssueCategory)
+            : i.category,
         code: i.code,
         message: i.message,
         auto_fixable: i.auto_fixable,
       }));
+      const seenGenderCueIds = new Set(
+        normalizedQc.filter((x) => x.category === 'gender_mismatch').map((x) => x.cue_id)
+      );
+      for (const w of qaWarnings) {
+        if (w.type === 'gender_mismatch' && !seenGenderCueIds.has(w.cue_id)) {
+          seenGenderCueIds.add(w.cue_id);
+          normalizedQc.push({
+            cue_id: w.cue_id,
+            severity: w.severity,
+            category: 'gender_mismatch',
+            code: w.type,
+            message: w.message,
+            auto_fixable: w.auto_fixable,
+          });
+        }
+      }
+      return normalizedQc;
     }
     return qaWarnings.map((w) => ({
       cue_id: w.cue_id,
@@ -258,7 +298,9 @@ export const QAInspector: React.FC = () => {
                   ? 'ass_tag'
                   : w.type === 'glossary_mismatch' || w.type === 'forbidden_term'
                     ? 'glossary'
-                    : 'other',
+                    : w.type === 'gender_mismatch'
+                      ? 'gender_mismatch'
+                      : 'other',
       code: w.type,
       message: w.message,
       auto_fixable: w.auto_fixable,
@@ -282,6 +324,7 @@ export const QAInspector: React.FC = () => {
   );
 
   const categoryBadges: Array<{ key: QcIssueCategory; label: string }> = [
+    { key: 'gender_mismatch', label: t('qcCatGenderMismatch') },
     { key: 'cps', label: t('qcCatCps') },
     { key: 'cpl', label: t('qcCatCpl') },
     { key: 'timing_overlap', label: t('qcCatTimingOverlap') },
@@ -559,7 +602,13 @@ export const QAInspector: React.FC = () => {
                 <span className="text-[10px] text-amber-300 truncate">{activeReviewIssue.message}</span>
               </div>
 
-              <div className="p-2 rounded bg-obsidian-card border border-obsidian-border text-[11px] text-studio-secondary ltr-isolated">
+              <div
+                dir={sourceDir}
+                style={sourceUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
+                className={`p-2 rounded bg-obsidian-card border border-obsidian-border text-[11px] text-studio-secondary text-start ${
+                  sourceUsesArabicFont ? 'arabic-text' : sourceDir === 'ltr' ? 'font-sans ltr-isolated' : 'font-sans'
+                }`}
+              >
                 {activeReviewCue.text}
               </div>
 
@@ -570,8 +619,11 @@ export const QAInspector: React.FC = () => {
                     value={inlineDraft}
                     onChange={(e) => setInlineDraft(e.target.value)}
                     rows={2}
-                    dir="rtl"
-                    className="w-full bg-obsidian-hover border border-indigo-500/60 rounded px-2.5 py-1.5 text-xs text-studio-primary font-arabic outline-none resize-none"
+                    dir={targetDir}
+                    style={targetUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
+                    className={`w-full bg-obsidian-hover border border-indigo-500/60 rounded px-2.5 py-1.5 text-xs text-studio-primary outline-none resize-none text-start ${
+                      targetUsesArabicFont ? 'font-arabic arabic-text' : 'font-sans'
+                    }`}
                   />
                   <div className="flex items-center justify-end gap-1.5">
                     <button
@@ -593,9 +645,12 @@ export const QAInspector: React.FC = () => {
                 </div>
               ) : (
                 <div
-                  dir="rtl"
+                  dir={targetDir}
+                  style={targetUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
                   onDoubleClick={handleOpenInlineEdit}
-                  className="p-2 rounded bg-obsidian-hover/60 border border-obsidian-border text-xs text-studio-primary font-arabic min-h-[2.25rem]"
+                  className={`p-2 rounded bg-obsidian-hover/60 border border-obsidian-border text-xs text-studio-primary min-h-[2.25rem] text-start ${
+                    targetUsesArabicFont ? 'font-arabic arabic-text' : 'font-sans'
+                  }`}
                 >
                   {activeReviewCue.translated_text || t('clickToTranslate')}
                 </div>
@@ -623,7 +678,11 @@ export const QAInspector: React.FC = () => {
                           <span className="px-1.5 py-0.2 rounded bg-cyan-900/80 text-accent-primary font-mono text-[9px] shrink-0 mt-0.5">
                             {idx + 1}
                           </span>
-                          <span dir="rtl" className="font-arabic flex-1">
+                          <span
+                            dir={targetDir}
+                            style={targetUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
+                            className={`flex-1 text-start ${targetUsesArabicFont ? 'font-arabic arabic-text' : 'font-sans'}`}
+                          >
                             {alt.translation}
                           </span>
                         </button>
@@ -825,7 +884,7 @@ export const QAInspector: React.FC = () => {
           </button>
           {categoryBadges.map(({ key, label }) => {
             const count = categoryCounts[key] || 0;
-            if (count === 0) return null;
+            if (count === 0 && key !== 'gender_mismatch') return null;
             return (
               <button
                 key={key}
@@ -890,9 +949,16 @@ export const QAInspector: React.FC = () => {
                 ) : (
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 )}
-                <div className="flex-1 flex flex-col gap-0.5">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="font-mono text-indigo-400 font-semibold">{t('qaCueLabel', { id: warning.cue_id })}</span>
+                <div className="flex-1 flex flex-col gap-1 min-w-0">
+                  <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-indigo-400 font-semibold">{t('qaCueLabel', { id: warning.cue_id })}</span>
+                      {warning.category === 'gender_mismatch' && (
+                        <span className="px-1.5 py-0.5 rounded-badge bg-status-warning/15 border border-status-warning/40 text-status-warning text-[10px] font-semibold">
+                          {t('qcCatGenderMismatch')}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
@@ -939,6 +1005,22 @@ export const QAInspector: React.FC = () => {
                     </div>
                   </div>
                   <p className="text-[11px] text-studio-secondary leading-normal">{warning.message}</p>
+                  {(() => {
+                    const targetCue = cueById.get(warning.cue_id);
+                    const previewText = targetCue?.translated_text?.trim();
+                    if (!previewText) return null;
+                    return (
+                      <div
+                        dir={targetDir}
+                        style={targetUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
+                        className={`text-[11px] text-studio-primary/90 truncate px-2 py-1 rounded bg-obsidian-hover/60 border border-obsidian-border/60 text-start ${
+                          targetUsesArabicFont ? 'arabic-text' : 'font-sans'
+                        }`}
+                      >
+                        {previewText}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             ))}

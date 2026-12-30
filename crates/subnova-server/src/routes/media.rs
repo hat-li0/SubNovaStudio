@@ -8,6 +8,10 @@ use axum::Json;
 use serde::Deserialize;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
+use subnova_core::languages::{
+    canonical_lang_id_opt, detect_language_from_samples, is_arabic_language, is_auto_language,
+    is_rtl_language, resolve_language, resolve_non_self_target_lang,
+};
 use subnova_core::{
     build_muxed_video_filename, get_clean_stem, is_allowed_media_extension,
     is_allowed_upload_extension, is_dir_writable, is_internal_project_dir, now_unix_secs,
@@ -59,6 +63,8 @@ pub struct ExtractTrackRequest {
     pub codec_name: String,
     #[serde(default)]
     pub task_id: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 fn default_subrip() -> String {
@@ -505,6 +511,44 @@ pub async fn extract_track(
     let cues_count = parsed.cues.len();
     proj.cues = parsed.cues;
     proj.raw_ass_header = parsed.raw_ass_header;
+
+    let mut detected_id = detect_language_from_samples(proj.cues.iter().map(|c| c.text.as_str()));
+    if detected_id.is_none() {
+        detected_id = req
+            .language
+            .as_deref()
+            .and_then(resolve_language)
+            .map(|s| s.id);
+    }
+    if detected_id.is_none() {
+        if let Ok(inspect) = state.ffprobe.inspect(Path::new(req.media_path.trim()), None).await {
+            detected_id = inspect
+                .tracks
+                .iter()
+                .find(|t| t.index == req.stream_index)
+                .and_then(|t| t.language.as_deref())
+                .and_then(resolve_language)
+                .map(|s| s.id);
+        }
+    }
+
+    let mut detected_source_lang = None;
+    let mut auto_adjusted_target_lang = None;
+    if let Some(det_id) = detected_id {
+        if let Some(spec) = resolve_language(det_id) {
+            detected_source_lang = Some(spec.english_name.to_string());
+            let should_update = is_auto_language(&proj.source_lang)
+                || (canonical_lang_id_opt(&proj.source_lang) == Some("en") && det_id != "en");
+            if should_update {
+                proj.source_lang = spec.english_name.to_string();
+            }
+        }
+    }
+    if let Some(new_target) = resolve_non_self_target_lang(&proj.source_lang, &proj.target_lang) {
+        proj.target_lang = new_target.to_string();
+        auto_adjusted_target_lang = Some(new_target.to_string());
+    }
+
     proj.updated_at = now_unix_secs();
     let proj_to_save = proj.clone();
     state
@@ -516,6 +560,8 @@ pub async fn extract_track(
         "status": "extracted",
         "cues_count": cues_count,
         "stream_index": req.stream_index,
+        "detected_source_lang": detected_source_lang,
+        "auto_adjusted_target_lang": auto_adjusted_target_lang,
         "project": proj,
     })))
 }
@@ -684,6 +730,8 @@ pub async fn mux_video(
         resolve_unique_output_path(&dest_dir, &target_filename, std::slice::from_ref(&video_path))
     };
 
+    let is_arabic_target = is_arabic_language(&proj.target_lang);
+    let is_rtl_target = is_rtl_language(&proj.target_lang);
     let sub_fmt = if req.mux_type.eq_ignore_ascii_case("hard") || target_format == "mkv" {
         SubtitleFormat::Ass
     } else {
@@ -698,9 +746,10 @@ pub async fn mux_video(
             font_size: req.font_size,
             preserve_source_style: req.preserve_source_style,
             raw_ass_header: proj.raw_ass_header.clone(),
-            bidi_rlm_anchor: req.bidi_rlm_anchor.unwrap_or(true),
-            remap_latin_fonts: true,
+            bidi_rlm_anchor: req.bidi_rlm_anchor.unwrap_or(true) && is_rtl_target,
+            remap_latin_fonts: is_arabic_target,
             fps: 23.976,
+            target_lang: Some(proj.target_lang.clone()),
         },
     );
 
@@ -799,13 +848,34 @@ pub async fn mux_video(
             .collect();
         embedded_fonts = font_refs.len();
 
+        let (effective_mux_lang, effective_track_title) =
+            if let Some(spec) = resolve_language(&proj.target_lang) {
+                let lang = if req.language.trim().is_empty()
+                    || (req.language.eq_ignore_ascii_case("ara") && spec.id != "ar")
+                {
+                    spec.iso639_2.to_string()
+                } else {
+                    req.language.clone()
+                };
+                let title = if req.track_title.trim().is_empty()
+                    || (req.track_title == "SubNova Arabic" && spec.id != "ar")
+                {
+                    format!("SubNova {}", spec.english_name)
+                } else {
+                    req.track_title.clone()
+                };
+                (lang, title)
+            } else {
+                (req.language.clone(), req.track_title.clone())
+            };
+
         soft_mux_with_fonts(
             &video_path,
             &tmp_sub_path,
             &final_output_path,
             target_format,
-            &req.language,
-            &req.track_title,
+            &effective_mux_lang,
+            &effective_track_title,
             &font_refs,
             duration_sec,
             Some(combined),

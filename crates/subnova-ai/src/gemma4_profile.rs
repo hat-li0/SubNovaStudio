@@ -64,7 +64,7 @@ fn actor_metadata_payload_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     static_regex(
         &RE,
-        r"(?i)^\s*(?:speaker|addressee)\s*=\s*[^;\n]+(?:\s*;\s*(?:speaker|addressee)\s*=\s*[^;\n]+)*\s*$",
+        r"(?i)^\s*(?:speaker|addressee|max_chars)\s*=\s*[^;\n]+(?:\s*;\s*(?:speaker|addressee|max_chars)\s*=\s*[^;\n]+)*\s*$",
     )
 }
 
@@ -74,6 +74,49 @@ pub(crate) fn is_echoed_actor_metadata_payload(text: &str) -> bool {
 
 pub(crate) fn is_echoed_prompt_section_header(line: &str) -> bool {
     header_line_re().is_some_and(|re| re.is_match(line))
+}
+
+pub(crate) fn is_readonly_context_header(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    lower.starts_with("[previous context")
+        || lower.starts_with("[upcoming context")
+        || lower.starts_with("[context")
+        || lower.starts_with("[read-only reference")
+}
+
+pub(crate) fn is_translate_section_header(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    lower.starts_with("[translate") || lower.starts_with("[cues to translate")
+}
+
+pub(crate) fn is_bracketed_target_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.contains(" => ") {
+        return false;
+    }
+    let Some(rest) = trimmed.strip_prefix('[') else {
+        return false;
+    };
+    let digits = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    digits > 0 && rest.as_bytes().get(digits) == Some(&b']')
+}
+
+pub(crate) fn is_echoed_context_arrow_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    if !trimmed.contains(" => ") {
+        return false;
+    }
+    let stripped = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("• "))
+        .unwrap_or(trimmed)
+        .trim_start();
+    if let Some(after_hash) = stripped.strip_prefix('#') {
+        let digits = after_hash.bytes().take_while(|b| b.is_ascii_digit()).count();
+        return digits > 0;
+    }
+    false
 }
 
 pub fn is_gemma4_model(model: &str) -> bool {
@@ -200,8 +243,7 @@ pub(crate) fn prompt_requests_dialect(
 }
 
 fn is_arabic_target(target_lang: &str) -> bool {
-    let lower = target_lang.trim().to_lowercase();
-    lower == "ar" || lower.contains("arabic") || lower.contains("عربي")
+    subnova_core::languages::is_arabic_language(target_lang)
 }
 
 fn build_gemma4_system_prompt_inner(
@@ -213,11 +255,13 @@ fn build_gemma4_system_prompt_inner(
     glossary: &[GlossaryEntry],
     custom_instruction: Option<&str>,
 ) -> String {
+    let source_lang = subnova_core::languages::normalize_lang_for_prompt(source_lang);
+    let target_lang = subnova_core::languages::normalize_lang_for_prompt(target_lang);
     let tier = detect_gemma4_tier(model);
     let pinned = extract_static_glossary(glossary, 8);
-    let is_arabic = is_arabic_target(target_lang);
+    let is_arabic = is_arabic_target(&target_lang);
     let requests_dialect =
-        prompt_requests_dialect(dialect_system_prompt, custom_instruction, target_lang);
+        prompt_requests_dialect(dialect_system_prompt, custom_instruction, &target_lang);
 
     let pinned_block = if pinned.is_empty() {
         String::new()
@@ -287,18 +331,46 @@ fn build_gemma4_system_prompt_inner(
         ""
     };
 
+    if !is_arabic {
+        return match tier {
+            Gemma4Tier::Edge => format!(
+                "{edge_register_intro}\
+                 Rules:\n\
+                 - Separate speaker_gender (1st-person predicates) from addressee_gender (2nd-person pronouns/verbs) using metadata, Glossary, vocatives, and context.\n\
+                 - Translate idioms naturally (distinguish attention/protest \"Hey\" from encounter greetings); obey Glossary exactly.\n\
+                 - Keep lines <=42 chars/line (allow 2 balanced lines with \\n when duration permits; strictly respect max_chars=N on tight cues).\n\
+                 - Keep [id] 1-to-1; no ASS/HTML tags, notes, or thinking.\n\
+                 - Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.\n\
+                 Output ONLY lines formatted as:\n\
+                 [id] translated text{pinned_block}{custom_inst}"
+            ),
+            Gemma4Tier::Large12B => format!(
+                "{large_register_intro}\
+                 Rules:\n\
+                 1. NATURAL MEANING & IDIOMS: Translate nouns, titles, and idioms by context into fluent {target_lang} (distinguish attention/protest \"Hey\" from encounter greetings).\n\
+                 2. TIMING & LINE BUDGET: Keep lines <=42 chars/line (allow 2 balanced lines with \\n when duration permits; strictly respect max_chars=N on tight cues).\n\
+                 3. SPEAKER vs ADDRESSEE GENDER: Separate speaker_gender (1st-person predicates) from addressee_gender (2nd-person forms) using metadata, Glossary, vocatives, and surrounding context.\n\
+                 4. STRICT GLOSSARY & 1-TO-1 BOUNDARY: Use exact Glossary terms with zero synonyms; keep each [id] aligned 1-to-1; never merge lines or bleed context.\n\
+                 5. CLEAN TEXT: No ASS/HTML tags, no explanations, no reasoning. Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.\n\
+                 Output ONLY numbered lines in this exact format:\n\
+                 [id] translated text{pinned_block}{custom_inst}"
+            ),
+        };
+    }
+
     match tier {
         Gemma4Tier::Edge => format!(
             "{edge_register_intro}\
              Rules:\n\
              {edge_register_rule}\
-             - Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural; never mix masculine and feminine for the same addressee.\n\
-             - Use feminine forms ONLY when clearly female; never carry them to male speakers.\n\
-             - DEFAULT MASCULINE WHEN AMBIGUOUS: if gender is unclear from speaker tags, Glossary, or context, use standard masculine forms.\n\
-             - Translate idioms naturally (\"Hey\"->«مهلاً/اسمع», \"Hold on\"->«تمهّل/انتظر», \"We're in trouble\"->«وقعنا في ورطة»).\n\
+             - Separate speaker_gender (1st-person: أنا مستعد/أنا مستعدة) from addressee_gender (2nd-person: أنت/أنتِ، اسمع/اسمعي) and match exact singular/dual/plural agreement; never mix masculine and feminine for the same addressee.\n\
+             - Evidence ladder: (1) metadata/speaker tags, (2) Glossary, (3) direct vocatives/self-reference, (4) immediate context. Use feminine ONLY with clear evidence; never carry it to male speakers.\n\
+             - DEFAULT MASCULINE WHEN AMBIGUOUS: if all 4 evidence levels are absent, use standard masculine forms.\n\
+             - Distinguish attention/protest \"Hey!\" (->«مهلاً/اسمع/هيي») from encounter greeting \"Hey\" (->«مرحباً/أهلاً»); translate idioms naturally (\"Hold on\"->«تمهّل/انتظر», \"We're in trouble\"->«وقعنا في ورطة»).\n\
              - Translate common nouns/titles by meaning (\"Commander\"->«القائد», \"Guild\"->«النقابة»); transliterate foreign names phonetically without Arabizing or doubled letters; obey Glossary exactly.\n\
-             - Keep [id] 1-to-1; no English leaks, ASS tags, notes, or thinking.\n\
-             - Never copy, echo, or translate speaker/addressee metadata or gender tags.\n\
+             - Keep <=42 chars/line (allow 2 balanced lines with \\n when duration permits; strictly respect max_chars=N on fast cues).\n\
+             - Keep [id] 1-to-1; no English leaks, ASS/HTML tags, notes, or thinking.\n\
+             - Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.\n\
              Output ONLY lines formatted as:\n\
              [id] الترجمة العربية{edge_examples}{pinned_block}{custom_inst}"
         ),
@@ -306,12 +378,12 @@ fn build_gemma4_system_prompt_inner(
             "{large_register_intro}\
              Rules:\n\
              1. MEANING OVER TRANSLITERATION: Translate nouns, titles, and organizations by meaning (e.g., \"Commander\" -> القائد, \"Guild\" -> النقابة); transliterate foreign names phonetically without Arabizing into Arabic equivalents or using unnatural doubled letters.\n\
-             2. ANTI-LITERAL ARABIC: Translate idioms and urgent calls by context, never literally (\"Hey\" -> «مهلاً/اسمع»; \"Hold on\" -> «تمهّل/انتظر»; \"We're in trouble\" -> «وقعنا في ورطة»).\n\
-             3. GENDER & NUMBER: Strictly preserve masculine/feminine agreement (مذكر/مؤنث) and singular/dual/plural; NEVER mix masculine and feminine forms for the same addressee within a cue or across consecutive turns.\n\
-             4. NO FEMININE OVER-GENERALIZATION: Use feminine verbs/pronouns ONLY when the speaker or addressee is clearly female; never carry feminine forms over to male speakers in the same scene.\n\
-             5. DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
-             6. STRICT GLOSSARY & 1-TO-1 BOUNDARY: Use exact Glossary terms with zero synonyms; keep each [id] aligned 1-to-1; never merge lines or bleed context.\n\
-             7. CLEAN ARABIC: Zero leaked English words, no ASS tags, no explanations, no reasoning. Never copy, echo, or translate speaker/addressee metadata or gender tags.\n\
+             2. ANTI-LITERAL ARABIC & GREETINGS: Distinguish attention/protest interjections (\"Hey!\" / \"Hey, wait\" -> «مهلاً/اسمع/هيي») from encounter greetings (\"Hey, how are you?\" -> «مرحباً/أهلاً»); translate idioms naturally (\"Hold on\" -> «تمهّل/انتظر»; \"We're in trouble\" -> «وقعنا في ورطة»).\n\
+             3. SPEAKER vs ADDRESSEE GENDER: Match exact Arabic gender & number (singular/dual/plural) and separate speaker_gender (1st-person predicates: أنا مستعد vs أنا مستعدة) from addressee_gender (2nd-person pronouns/verbs/imperatives: هل أنت مستعد؟ vs هل أنتِ مستعدة؟); NEVER mix masculine and feminine forms for the same addressee or project speaker gender onto the addressee.\n\
+             4. NO FEMININE OVER-GENERALIZATION: Follow the 4-rung evidence ladder (metadata -> Glossary -> vocatives/self-reference -> surrounding context). Use feminine forms ONLY with clear evidence; never carry them to male speakers.\n\
+             5. DEFAULT MASCULINE WHEN AMBIGUOUS: Only when all 4 evidence levels are absent, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
+             6. STRICT GLOSSARY, TIMING & 1-TO-1 BOUNDARY: Use exact Glossary terms with zero synonyms; keep each [id] aligned 1-to-1; allow 2 balanced lines with \\n when duration permits (<=42 chars/line) and honor max_chars=N on tight cues; never merge lines or bleed context.\n\
+             7. CLEAN ARABIC: Zero leaked English words, no ASS/HTML tags, no explanations, no reasoning. Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.\n\
              {large_register_rule}\
              Output ONLY numbered lines in this exact format:\n\
              [id] النص العربي{pinned_block}{custom_inst}"
@@ -520,6 +592,7 @@ pub fn parse_gemma4_numbered_response(
     let (cleaned, _) = strip_gemma4_thinking(raw);
     let mut parsed_pairs: Vec<(i64, String)> = Vec::new();
     let mut last_line_was_skipped = true;
+    let mut in_readonly_context = false;
 
     for line in cleaned.lines() {
         let trimmed = line.trim();
@@ -528,10 +601,39 @@ pub fn parse_gemma4_numbered_response(
                 // Everything after an echoed upcoming-context header is read-only reference.
                 break;
             }
+            in_readonly_context = true;
+            last_line_was_skipped = true;
+            continue;
+        }
+        if is_readonly_context_header(trimmed) {
+            in_readonly_context = true;
+            last_line_was_skipped = true;
+            continue;
+        }
+        if is_translate_section_header(trimmed) {
+            in_readonly_context = false;
             last_line_was_skipped = true;
             continue;
         }
         if trimmed.is_empty() || is_echoed_prompt_section_header(trimmed) {
+            if trimmed
+                .to_ascii_lowercase()
+                .starts_with("[speaker & gender metadata")
+            {
+                in_readonly_context = false;
+            }
+            last_line_was_skipped = true;
+            continue;
+        }
+        if in_readonly_context {
+            if is_bracketed_target_line(trimmed) {
+                in_readonly_context = false;
+            } else {
+                last_line_was_skipped = true;
+                continue;
+            }
+        }
+        if is_echoed_context_arrow_line(trimmed) {
             last_line_was_skipped = true;
             continue;
         }
@@ -945,6 +1047,76 @@ mod tests {
         let sys_12b_a = build_gemma4_system_prompt("gemma4:12b", "English", "Arabic", &[], None);
         let sys_12b_b = build_gemma4_system_prompt("gemma4:12b", "English", "Arabic", &[], None);
         assert_eq!(sys_12b_a, sys_12b_b);
-        assert!(sys_12b_a.contains("Never copy, echo, or translate speaker/addressee metadata"));
+        assert!(sys_12b_a.contains("Never copy, echo, or translate speaker/addressee"));
+    }
+
+    #[test]
+    fn parse_gemma4_ignores_echoed_max_chars_metadata() {
+        let raw = "\
+[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]
+[10] speaker=Eren (male); max_chars=18
+[11] max_chars=20
+[10] انتظر!
+[11] هيا بنا!";
+        let parsed = parse_gemma4_numbered_response(raw, &[10, 11]);
+        assert_eq!(parsed.get(&10).map(String::as_str), Some("انتظر!"));
+        assert_eq!(parsed.get(&11).map(String::as_str), Some("هيا بنا!"));
+    }
+
+    #[test]
+    fn gemma4_custom_preset_preserves_safety_rules_and_gender_separation() {
+        for model in ["gemma4:e4b", "gemma4:12b"] {
+            let mut cfg: TranslationConfig =
+                serde_json::from_str("{}").expect("default TranslationConfig");
+            cfg.model = model.to_string();
+            cfg.source_lang = "Japanese".to_string();
+            cfg.target_lang = "Arabic".to_string();
+            cfg.style_preset = StylePreset::Custom;
+            cfg.custom_system_prompt = Some("Keep dialogue crisp and dramatic.".to_string());
+            let sys = build_gemma4_system_prompt_for_config(&cfg, &[]);
+            assert!(sys.contains("Keep dialogue crisp and dramatic."));
+            assert!(sys.contains("Japanese"));
+            assert!(sys.contains("Arabic"));
+            assert!(sys.contains("speaker_gender"));
+            assert!(sys.contains("addressee_gender"));
+            assert!(sys.contains("Hey"));
+            assert!(sys.contains("Never copy, echo, or translate speaker/addressee/max_chars"));
+
+            // Empty custom prompt still preserves all safety rules
+            cfg.custom_system_prompt = Some("   ".to_string());
+            let sys_empty = build_gemma4_system_prompt_for_config(&cfg, &[]);
+            assert!(sys_empty.contains("Japanese"));
+            assert!(sys_empty.contains("Arabic"));
+            assert!(sys_empty.contains("Never copy, echo, or translate speaker/addressee/max_chars"));
+        }
+    }
+
+    #[test]
+    fn parse_gemma4_ignores_echoed_previous_context_read_only_lines() {
+        let raw = "\
+[Previous Context - Read Only]
+- #1 Hello => مرحبا
+#2: Wait! => انتظر!
+[Translate]
+[3] كيف حالك؟
+[4] أنا بخير.";
+        let parsed = parse_gemma4_numbered_response(raw, &[3, 4]);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.get(&3).map(String::as_str), Some("كيف حالك؟"));
+        assert_eq!(parsed.get(&4).map(String::as_str), Some("أنا بخير."));
+
+        // Also works without an explicit [Translate] header when bracketed [N] target cues follow
+        let raw_no_header = "\
+[Previous Context - Read Only]
+- #1 Hello => مرحبا
+[10] لننطلق الآن!
+[11] حسناً!";
+        let parsed_no_header = parse_gemma4_numbered_response(raw_no_header, &[10, 11]);
+        assert_eq!(parsed_no_header.len(), 2);
+        assert_eq!(
+            parsed_no_header.get(&10).map(String::as_str),
+            Some("لننطلق الآن!")
+        );
+        assert_eq!(parsed_no_header.get(&11).map(String::as_str), Some("حسناً!"));
     }
 }

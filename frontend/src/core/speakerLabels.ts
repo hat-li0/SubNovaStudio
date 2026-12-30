@@ -1,4 +1,4 @@
-import { CharacterCard, GenderLabel, SubtitleCue } from './types';
+import { CharacterCard, GenderLabel, LabelSource, SubtitleCue } from './types';
 import type { Locale } from './locales';
 
 export const DEFAULT_CLASSIFY_CONFIDENCE_THRESHOLD = 0.65;
@@ -69,8 +69,21 @@ export function isCueNeedsReview(
   confidenceThreshold = DEFAULT_CLASSIFY_CONFIDENCE_THRESHOLD
 ): boolean {
   if (getCueBibleConflict(cue, bibleLookup)) return true;
-  const hasSpeaker = Boolean(cue.classified_speaker?.trim());
+  const hasSpeaker = Boolean(
+    cue.classified_speaker?.trim() ||
+      (cue.label_source === 'heuristic' && cue.speaker?.trim())
+  );
+  const hasAddressee = Boolean(cue.addressee?.trim());
   const hasConcreteGender = Boolean(cue.speaker_gender && cue.speaker_gender !== 'unknown');
+  const hasConcreteAddresseeGender = Boolean(
+    cue.addressee_gender && cue.addressee_gender !== 'unknown'
+  );
+  if (
+    cue.label_source === 'heuristic' &&
+    (hasConcreteGender || hasConcreteAddresseeGender || hasSpeaker || hasAddressee)
+  ) {
+    return false;
+  }
   if (!hasSpeaker || !hasConcreteGender) return true;
   if (
     cue.label_source === 'ai_prepass' &&
@@ -160,6 +173,39 @@ export function formatGenderShort(
   }
 }
 
+export function formatLabelSource(
+  source: LabelSource | null | undefined,
+  locale: Locale
+): string {
+  if (!source) return '';
+  if (locale === 'ar') {
+    switch (source) {
+      case 'heuristic':
+        return 'استنتاج تلقائي';
+      case 'ass_name':
+        return 'ملف الترجمة';
+      case 'diarization':
+        return 'تمييز صوتي';
+      case 'ai_prepass':
+        return 'تصنيف الذكاء';
+      case 'manual':
+        return 'يدوي';
+    }
+  }
+  switch (source) {
+    case 'heuristic':
+      return 'Auto-inferred';
+    case 'ass_name':
+      return 'ASS Tag';
+    case 'diarization':
+      return 'Diarization';
+    case 'ai_prepass':
+      return 'AI Pre-Pass';
+    case 'manual':
+      return 'Manual';
+  }
+}
+
 export function formatCompactCueActorBadge(
   cue: SubtitleCue,
   locale: Locale
@@ -199,7 +245,7 @@ export function formatCompactCueActorBadge(
   }
   if (cue.label_source) {
     const conf = typeof cue.label_confidence === 'number' ? ` ${Math.round(cue.label_confidence * 100)}%` : '';
-    parts.push(`${cue.label_source}${conf}`);
+    parts.push(`${formatLabelSource(cue.label_source, locale)}${conf}`);
   }
 
   return { text, tooltip: parts.join(' | ') };

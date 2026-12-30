@@ -564,20 +564,56 @@ impl Database {
                     continue;
                 }
 
-                let next_speaker = merge_opt_string(cur_speaker, &patch.classified_speaker);
-                let next_speaker_gender =
-                    merge_opt_gender(cur_speaker_gender, &patch.speaker_gender);
-                let next_addressee = merge_opt_string(cur_addressee, &patch.addressee);
-                let next_addressee_gender =
-                    merge_opt_gender(cur_addressee_gender, &patch.addressee_gender);
-                let next_confidence = match &patch.label_confidence {
-                    None => cur_confidence,
-                    Some(None) => None,
-                    Some(Some(v)) => {
-                        if v.is_finite() {
-                            Some((*v as f64).clamp(0.0, 1.0))
-                        } else {
-                            None
+                let incoming_source = if mark_manual {
+                    Some(LabelSource::Manual)
+                } else {
+                    match &patch.label_source {
+                        None => None,
+                        Some(None) => None,
+                        Some(Some(s)) => Some(*s),
+                    }
+                };
+                let incoming_lower_precedence = match (cur_source, incoming_source) {
+                    (Some(cur), Some(inc)) => inc.precedence_rank() < cur.precedence_rank(),
+                    _ => false,
+                };
+
+                let next_speaker = if incoming_lower_precedence && cur_speaker.is_some() {
+                    cur_speaker
+                } else {
+                    merge_opt_string(cur_speaker, &patch.classified_speaker)
+                };
+                let next_speaker_gender = if incoming_lower_precedence
+                    && cur_speaker_gender.is_some_and(|g| g.is_known())
+                {
+                    cur_speaker_gender
+                } else {
+                    merge_opt_gender(cur_speaker_gender, &patch.speaker_gender)
+                };
+                let next_addressee = if incoming_lower_precedence && cur_addressee.is_some() {
+                    cur_addressee
+                } else {
+                    merge_opt_string(cur_addressee, &patch.addressee)
+                };
+                let next_addressee_gender = if incoming_lower_precedence
+                    && cur_addressee_gender.is_some_and(|g| g.is_known())
+                {
+                    cur_addressee_gender
+                } else {
+                    merge_opt_gender(cur_addressee_gender, &patch.addressee_gender)
+                };
+                let next_confidence = if incoming_lower_precedence && cur_confidence.is_some() {
+                    cur_confidence
+                } else {
+                    match &patch.label_confidence {
+                        None => cur_confidence,
+                        Some(None) => None,
+                        Some(Some(v)) => {
+                            if v.is_finite() {
+                                Some((*v as f64).clamp(0.0, 1.0))
+                            } else {
+                                None
+                            }
                         }
                     }
                 };
@@ -589,6 +625,8 @@ impl Database {
                 let explicit_clear_source = matches!(patch.label_source, Some(None));
                 let next_source = if mark_manual && !(all_semantic_none && explicit_clear_source) {
                     Some(LabelSource::Manual)
+                } else if incoming_lower_precedence {
+                    cur_source
                 } else {
                     match &patch.label_source {
                         None => cur_source,
@@ -881,9 +919,76 @@ impl Database {
         Ok(out)
     }
 
+    pub fn get_cached_translations_for_langs(
+        &self,
+        keys: &[String],
+        source_lang: &str,
+        target_lang: &str,
+    ) -> DbResult<HashMap<String, String>> {
+        let mut out = HashMap::new();
+        if keys.is_empty() {
+            return Ok(out);
+        }
+        let src_id = subnova_core::languages::canonical_lang_id_or(source_lang, "en");
+        let tgt_id = subnova_core::languages::canonical_lang_id_or(target_lang, "ar");
+        let conn = self.conn()?;
+        for chunk in keys.chunks(SQLITE_IN_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT cache_key, source_text, translated_text
+                 FROM translation_cache
+                 WHERE source_lang = ? AND target_lang = ? AND cache_key IN ({placeholders})"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let mut params_vec: Vec<Value> = Vec::with_capacity(chunk.len() + 2);
+            params_vec.push(Value::Text(src_id.to_string()));
+            params_vec.push(Value::Text(tgt_id.to_string()));
+            for k in chunk {
+                params_vec.push(Value::Text(k.clone()));
+            }
+            let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for r in rows {
+                let (k, src, tgt) = r?;
+                if is_valid_cache_translation_for_langs(&src, &tgt, src_id, tgt_id) {
+                    out.insert(k, tgt);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn put_cached_translations(
         &self,
         entries: &[(String, String, String, String, String)],
+    ) -> DbResult<usize> {
+        let with_langs: Vec<(String, String, String, String, String, String, String)> = entries
+            .iter()
+            .map(|(k, s, t, m, p)| {
+                (
+                    k.clone(),
+                    s.clone(),
+                    t.clone(),
+                    m.clone(),
+                    p.clone(),
+                    "en".to_string(),
+                    "ar".to_string(),
+                )
+            })
+            .collect();
+        self.put_cached_translations_for_langs(&with_langs)
+    }
+
+    pub fn put_cached_translations_for_langs(
+        &self,
+        entries: &[(String, String, String, String, String, String, String)],
     ) -> DbResult<usize> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -892,15 +997,25 @@ impl Database {
         {
             let mut stmt = tx.prepare_cached(
                 "
-                INSERT INTO translation_cache (cache_key, source_text, translated_text, model, style_preset, updated_at)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                INSERT INTO translation_cache (
+                    cache_key, source_text, translated_text, model, style_preset,
+                    source_lang, target_lang, updated_at
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                 ON CONFLICT(cache_key) DO UPDATE SET
                     translated_text = excluded.translated_text,
+                    source_lang = excluded.source_lang,
+                    target_lang = excluded.target_lang,
                     updated_at = excluded.updated_at
                 ",
             )?;
-            for (key, source_text, translated_text, model, style_preset) in entries {
-                if !is_valid_cache_translation(source_text, translated_text) {
+            for (key, source_text, translated_text, model, style_preset, source_lang, target_lang) in
+                entries
+            {
+                let src_id = subnova_core::languages::canonical_lang_id_or(source_lang, "en");
+                let tgt_id = subnova_core::languages::canonical_lang_id_or(target_lang, "ar");
+                if !is_valid_cache_translation_for_langs(source_text, translated_text, src_id, tgt_id)
+                {
                     continue;
                 }
                 stmt.execute(params![
@@ -909,6 +1024,8 @@ impl Database {
                     translated_text,
                     model,
                     style_preset,
+                    src_id,
+                    tgt_id,
                     now
                 ])?;
                 inserted += 1;
@@ -947,19 +1064,23 @@ impl Database {
         let _ = backup_database_if_exists(&self.db_path, "cache_cleanup")?;
         let conn = self.conn()?;
         let mut stmt = conn.prepare(
-            "SELECT cache_key, source_text, translated_text FROM translation_cache",
+            "SELECT cache_key, source_text, translated_text,
+                    COALESCE(source_lang, 'en'), COALESCE(target_lang, 'ar')
+             FROM translation_cache",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
             ))
         })?;
         let mut bad_keys = Vec::new();
         for row in rows {
-            let (key, src, tgt) = row?;
-            if !is_valid_cache_translation(&src, &tgt) {
+            let (key, src, tgt, src_lang, tgt_lang) = row?;
+            if !is_valid_cache_translation_for_langs(&src, &tgt, &src_lang, &tgt_lang) {
                 bad_keys.push(key);
             }
         }
@@ -1772,19 +1893,53 @@ pub fn make_translation_cache_key(
     style_preset: &str,
     glossary_hash: &str,
 ) -> String {
-    let payload = format!(
-        "{}|{}|{}|{}",
-        source_text.trim(),
-        model.trim(),
-        style_preset.trim(),
-        glossary_hash
-    );
+    make_translation_cache_key_for_langs(source_text, model, style_preset, glossary_hash, "en", "ar")
+}
+
+pub fn make_translation_cache_key_for_langs(
+    source_text: &str,
+    model: &str,
+    style_preset: &str,
+    glossary_hash: &str,
+    source_lang: &str,
+    target_lang: &str,
+) -> String {
+    let src_id = subnova_core::languages::canonical_lang_id_or(source_lang, "en");
+    let tgt_id = subnova_core::languages::canonical_lang_id_or(target_lang, "ar");
+    let payload = if src_id == "en" && tgt_id == "ar" {
+        format!(
+            "{}|{}|{}|{}",
+            source_text.trim(),
+            model.trim(),
+            style_preset.trim(),
+            glossary_hash
+        )
+    } else {
+        format!(
+            "{}|{}|{}|{}|{}|{}",
+            source_text.trim(),
+            model.trim(),
+            style_preset.trim(),
+            glossary_hash,
+            src_id,
+            tgt_id
+        )
+    };
     let mut hasher = Sha256::new();
     hasher.update(payload.as_bytes());
     format!("{:x}", hasher.finalize())
 }
 
 pub fn is_valid_cache_translation(source_text: &str, translated_text: &str) -> bool {
+    is_valid_cache_translation_for_langs(source_text, translated_text, "en", "ar")
+}
+
+pub fn is_valid_cache_translation_for_langs(
+    source_text: &str,
+    translated_text: &str,
+    source_lang: &str,
+    target_lang: &str,
+) -> bool {
     let tgt = translated_text.trim();
     if tgt.is_empty() {
         return false;
@@ -1794,9 +1949,19 @@ pub fn is_valid_cache_translation(source_text: &str, translated_text: &str) -> b
     if src_has_letters && src.to_lowercase() == tgt.to_lowercase() {
         return false;
     }
-    let src_has_latin_word = has_latin_word(src);
-    let tgt_has_arabic = tgt.chars().any(is_arabic_char);
-    !(src_has_latin_word && !tgt_has_arabic && has_latin_word(tgt))
+    let tgt_id = subnova_core::languages::canonical_lang_id_or(target_lang, "ar");
+    let src_id = subnova_core::languages::canonical_lang_id_or(source_lang, "en");
+    if tgt_id == "ar" {
+        let src_has_latin_word = has_latin_word(src);
+        let tgt_has_arabic = tgt.chars().any(is_arabic_char);
+        if src_has_latin_word && !tgt_has_arabic && has_latin_word(tgt) {
+            return false;
+        }
+    }
+    if src_has_letters && src_id != tgt_id && !subnova_core::languages::text_matches_target_script(tgt, tgt_id) {
+        return false;
+    }
+    true
 }
 
 fn is_arabic_char(c: char) -> bool {
@@ -2230,5 +2395,197 @@ mod tests {
             .unwrap();
         assert_eq!(third.restored_count, 0);
         assert_eq!(third.skipped_locked_ids, vec![3]);
+    }
+
+    #[test]
+    fn multilingual_translation_cache_isolates_pairs_and_keeps_valid_non_arabic() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("lang_cache.sqlite3")).unwrap();
+
+        let key_es = make_translation_cache_key_for_langs("Good morning", "m1", "p1", "gh", "English", "Spanish");
+        let key_ar = make_translation_cache_key_for_langs("Good morning", "m1", "p1", "gh", "English", "Arabic");
+        assert_ne!(key_es, key_ar);
+
+        let inserted = db
+            .put_cached_translations_for_langs(&[
+                (
+                    key_es.clone(),
+                    "Good morning".to_string(),
+                    "Buenos días".to_string(),
+                    "m1".to_string(),
+                    "p1".to_string(),
+                    "English".to_string(),
+                    "Spanish".to_string(),
+                ),
+                (
+                    key_ar.clone(),
+                    "Good morning".to_string(),
+                    "صباح الخير".to_string(),
+                    "m1".to_string(),
+                    "p1".to_string(),
+                    "en".to_string(),
+                    "ar".to_string(),
+                ),
+            ])
+            .unwrap();
+        assert_eq!(inserted, 2);
+
+        // Cleanup must keep valid Spanish and Arabic rows
+        let deleted = db.cleanup_polluted_translation_cache().unwrap();
+        assert_eq!(deleted, 0);
+
+        let es_hits = db
+            .get_cached_translations_for_langs(&[key_es.clone(), key_ar.clone()], "en", "es")
+            .unwrap();
+        assert_eq!(es_hits.len(), 1);
+        assert_eq!(es_hits.get(&key_es).map(String::as_str), Some("Buenos días"));
+
+        let ar_hits = db
+            .get_cached_translations_for_langs(&[key_es, key_ar.clone()], "English", "Arabic")
+            .unwrap();
+        assert_eq!(ar_hits.len(), 1);
+        assert_eq!(ar_hits.get(&key_ar).map(String::as_str), Some("صباح الخير"));
+    }
+
+    #[test]
+    fn update_cue_labels_guarded_respects_label_source_precedence_rank() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("precedence.sqlite3")).unwrap();
+        let pid = "p-prec".to_string();
+        let proj = Project {
+            id: pid.clone(),
+            name: "Precedence".to_string(),
+            work_id: None,
+            series_bible_id: None,
+            media_path: None,
+            media_filename: None,
+            media_duration_sec: None,
+            source_dir: None,
+            original_filename: None,
+            raw_ass_header: None,
+            source_lang: "en".to_string(),
+            target_lang: "ar".to_string(),
+            style_preset: "modern_standard_arabic".to_string(),
+            created_at: 0.0,
+            updated_at: 0.0,
+            cues: vec![SubtitleCue {
+                id: 1,
+                start_ms: 0,
+                end_ms: 1000,
+                text: "Hello".to_string(),
+                classified_speaker: Some("Eren".to_string()),
+                speaker_gender: Some(GenderLabel::Male),
+                label_source: Some(LabelSource::AiPrepass),
+                ..Default::default()
+            }],
+            glossary: vec![],
+            speaker_map: HashMap::new(),
+        };
+        db.save_project(&proj).unwrap();
+
+        // Heuristic (rank 1) must NOT overwrite AiPrepass (rank 4) speaker/gender,
+        // but MAY fill missing addressee fields without downgrading label_source.
+        let patch = CueLabelPatchItem {
+            cue_id: 1,
+            classified_speaker: Some(Some("WrongName".to_string())),
+            speaker_gender: Some(Some(GenderLabel::Female)),
+            addressee: Some(Some("Mikasa".to_string())),
+            addressee_gender: Some(Some(GenderLabel::Female)),
+            label_confidence: Some(Some(0.5)),
+            label_source: Some(Some(LabelSource::Heuristic)),
+        };
+        db.update_cue_labels_guarded(&pid, &[patch], false, false, false)
+            .unwrap();
+        let reloaded = db.get_project(&pid).unwrap().unwrap();
+        assert_eq!(reloaded.cues[0].classified_speaker.as_deref(), Some("Eren"));
+        assert_eq!(reloaded.cues[0].speaker_gender, Some(GenderLabel::Male));
+        assert_eq!(reloaded.cues[0].addressee.as_deref(), Some("Mikasa"));
+        assert_eq!(reloaded.cues[0].addressee_gender, Some(GenderLabel::Female));
+        assert_eq!(reloaded.cues[0].label_source, Some(LabelSource::AiPrepass));
+    }
+
+    #[test]
+    fn translation_cache_isolates_language_pairs_and_preserves_non_arabic_on_purge() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("lang_cache.sqlite3")).unwrap();
+
+        let k_ja_en = make_translation_cache_key_for_langs(
+            "ありがとう",
+            "gpt-5",
+            "natural",
+            "gh1",
+            "ja",
+            "en",
+        );
+        let k_en_es = make_translation_cache_key_for_langs(
+            "Hello there",
+            "gpt-5",
+            "natural",
+            "gh1",
+            "en",
+            "es",
+        );
+        let k_en_ar_polluted = make_translation_cache_key_for_langs(
+            "Good morning everyone",
+            "gpt-5",
+            "natural",
+            "gh1",
+            "en",
+            "ar",
+        );
+
+        let inserted = db
+            .put_cached_translations_for_langs(&[
+                (
+                    k_ja_en.clone(),
+                    "ありがとう".to_string(),
+                    "Thank you".to_string(),
+                    "gpt-5".to_string(),
+                    "natural".to_string(),
+                    "Japanese".to_string(),
+                    "English".to_string(),
+                ),
+                (
+                    k_en_es.clone(),
+                    "Hello there".to_string(),
+                    "¡Hola!".to_string(),
+                    "gpt-5".to_string(),
+                    "natural".to_string(),
+                    "English".to_string(),
+                    "Spanish".to_string(),
+                ),
+            ])
+            .unwrap();
+        assert_eq!(inserted, 2);
+
+        // Manually inject a polluted Latin translation for an en->ar row
+        {
+            let conn = db.conn().unwrap();
+            conn.execute(
+                "INSERT INTO translation_cache (cache_key, source_text, translated_text, model, style_preset, source_lang, target_lang, updated_at)
+                 VALUES (?1, 'Good morning everyone', 'Good morning all', 'gpt-5', 'natural', 'en', 'ar', 1)",
+                [&k_en_ar_polluted],
+            )
+            .unwrap();
+        }
+
+        let purged = db.cleanup_polluted_translation_cache().unwrap();
+        assert_eq!(purged, 1, "only polluted en->ar entry should be purged");
+
+        let ja_en_hits = db
+            .get_cached_translations_for_langs(&[k_ja_en.clone()], "ja", "en")
+            .unwrap();
+        assert_eq!(ja_en_hits.get(&k_ja_en).map(String::as_str), Some("Thank you"));
+
+        let en_es_hits = db
+            .get_cached_translations_for_langs(&[k_en_es.clone()], "en", "es")
+            .unwrap();
+        assert_eq!(en_es_hits.get(&k_en_es).map(String::as_str), Some("¡Hola!"));
+
+        // Wrong target language lookup must not hit
+        let wrong_lang = db
+            .get_cached_translations_for_langs(&[k_ja_en], "ja", "ar")
+            .unwrap();
+        assert!(wrong_lang.is_empty());
     }
 }

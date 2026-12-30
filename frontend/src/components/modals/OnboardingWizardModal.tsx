@@ -63,17 +63,19 @@ interface Props {
 type ProviderId = TranslationConfig['provider'];
 type SetupChoice = 'embedded' | 'external';
 
-const LOCAL_PROVIDERS: { id: ProviderId; labelAr: string; labelEn: string }[] = [
-  { id: 'ollama', labelAr: 'Ollama (محلي)', labelEn: 'Ollama (Local)' },
-  { id: 'lmstudio', labelAr: 'LM Studio (محلي)', labelEn: 'LM Studio (Local)' },
+type ProviderLabelKey = Parameters<ReturnType<typeof useI18nStore.getState>['t']>[0];
+
+const LOCAL_PROVIDERS: { id: ProviderId; labelKey: ProviderLabelKey }[] = [
+  { id: 'ollama', labelKey: 'providerOllamaLocal' },
+  { id: 'lmstudio', labelKey: 'providerLmStudioLocal' },
 ];
 
-const CLOUD_PROVIDERS: { id: ProviderId; label: string }[] = [
-  { id: 'gemini', label: 'Google Gemini' },
-  { id: 'openai', label: 'OpenAI' },
-  { id: 'claude', label: 'Anthropic Claude' },
-  { id: 'openrouter', label: 'OpenRouter' },
-  { id: 'deepseek', label: 'DeepSeek' },
+const CLOUD_PROVIDERS: { id: ProviderId; labelKey: ProviderLabelKey }[] = [
+  { id: 'gemini', labelKey: 'providerGemini' },
+  { id: 'openai', labelKey: 'providerOpenAi' },
+  { id: 'claude', labelKey: 'providerClaude' },
+  { id: 'openrouter', labelKey: 'providerOpenRouter' },
+  { id: 'deepseek', labelKey: 'providerDeepSeek' },
 ];
 
 function formatGb(mb: number): string {
@@ -303,11 +305,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
     }
     const trimmed = endpointInput.trim();
     if (!trimmed || !isValidHttpUrl(trimmed)) {
-      setEndpointError(
-        isAr
-          ? 'يرجى إدخال رابط خادم محلي صالح يبدأ بـ http:// أو https://'
-          : 'Please enter a valid server URL starting with http:// or https://'
-      );
+      setEndpointError(t('onbInvalidLocalUrl'));
       return false;
     }
     if (
@@ -316,8 +314,8 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
       /invalid|malformed|url/i.test(testResult.diagnostic_code || '')
     ) {
       setEndpointError(
-        (isAr ? testResult.message_ar : testResult.message_en) ||
-          (isAr ? 'رابط الخادم المحلي غير صالح.' : 'Invalid local server endpoint URL.')
+        (locale === 'ar' ? testResult.message_ar : testResult.message_en) ||
+          t('onbInvalidEndpointFallback')
       );
       return false;
     }
@@ -377,12 +375,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
         setAvailableModelDetails(res.model_details);
       }
     } catch (e: unknown) {
-      const msg =
-        e instanceof Error
-          ? e.message
-          : isAr
-            ? 'فشل الاتصال'
-            : 'Connection failed';
+      const msg = e instanceof Error ? e.message : t('provConnectFailed');
       setTestResult({
         connected: false,
         diagnostic_code: 'unknown_error',
@@ -428,12 +421,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
       markOnboardingCompleted();
       useToastStore
         .getState()
-        .addToast(
-          'success',
-          isAr
-            ? 'تم تجهيز المحرك المدمج وتشغيل النموذج بنجاح'
-            : 'Embedded engine prepared and model started successfully'
-        );
+        .addToast('success', t('onbEmbeddedReadyToast'));
       window.dispatchEvent(new CustomEvent('subnova-health-refresh'));
       setStep(2);
     } catch (err) {
@@ -530,15 +518,15 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
       : localRec?.quality_label_ar || recommendedModel.quality_label_ar
     : '';
   const progressLabel = embeddedProgress
-    ? isAr
+    ? locale === 'ar' && embeddedProgress.item_label_ar
       ? embeddedProgress.item_label_ar
       : embeddedProgress.phase === 'verifying'
-        ? 'Verifying...'
+        ? t('onbPhaseVerifying')
         : embeddedProgress.phase === 'extracting'
-          ? 'Extracting...'
+          ? t('onbPhaseExtracting')
           : embeddedProgress.phase === 'self_testing'
-            ? 'Self-testing...'
-            : embeddedProgress.item_id || 'Downloading...'
+            ? t('onbPhaseSelfTesting')
+            : embeddedProgress.item_id || t('onbPhaseDownloading')
     : '';
 
   return (
@@ -676,11 +664,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="flex items-center gap-1.5 text-studio-primary font-semibold">
                           <Sparkles className="w-4 h-4 text-brand-primary shrink-0" />
-                          <span>
-                            {isAr
-                              ? 'تقييم المحرك المدمج لجهازك'
-                              : 'Embedded Engine Assessment'}
-                          </span>
+                          <span>{t('onbEmbeddedAssessmentTitle')}</span>
                         </span>
                         <span className="rounded-md border border-brand-primary/40 bg-brand-primary/15 px-2 py-0.5 text-[11px] font-semibold text-brand-primary">
                           {recQualityLabel}
@@ -692,7 +676,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       {recommendedModel && (
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-studio-secondary">
                           <span>
-                            {isAr ? 'النموذج المرشح:' : 'Recommended model:'}{' '}
+                            {t('onbRecommendedModelColon')}{' '}
                             <span className="ltr-isolated font-semibold text-studio-primary">
                               {recommendedModel.display_name}
                             </span>
@@ -775,33 +759,27 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           <Zap className="h-4 w-4" aria-hidden="true" />
                         </div>
                         <h3 className={`text-sm font-bold text-studio-primary ${arTextClass}`}>
-                          {isAr
-                            ? 'المحرك المدمج (موصى به — جاهز بضغطة زر)'
-                            : 'Embedded Engine (Recommended — 1-Click Setup)'}
+                          {t('onbEmbeddedCardTitle')}
                         </h3>
                       </div>
                     </div>
 
                     <p className={`text-xs text-studio-secondary leading-relaxed ${arTextClass}`}>
-                      {isAr
-                        ? 'يعمل مباشرة داخل التطبيق دون الحاجة لتثبيت برامج خارجية أو مفاتيح API.'
-                        : 'Runs directly inside the app with no external software or API keys required.'}
+                      {t('onbEmbeddedCardDesc')}
                     </p>
 
                     {/* Hardware & Recommended Model Details */}
                     <div className="space-y-1.5 rounded-lg border border-obsidian-border bg-obsidian-card/80 p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-studio-secondary">
-                          {isAr ? 'البطاقة الرسومية:' : 'GPU:'}
+                          {t('onbGpuColon')}
                         </span>
                         <span className="ltr-isolated truncate font-medium text-studio-primary max-w-[190px]">
                           {primaryGpuName
                             ? primaryGpuVramMb > 0
                               ? `${primaryGpuName} (${formatGb(primaryGpuVramMb)})`
                               : primaryGpuName
-                            : isAr
-                              ? 'المعالج فقط (CPU)'
-                              : 'CPU only'}
+                            : t('onbCpuOnlyValue')}
                         </span>
                       </div>
 
@@ -809,7 +787,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         <>
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-studio-secondary">
-                              {isAr ? 'النموذج المختار:' : 'Selected model:'}
+                              {t('onbSelectedModelColon')}
                             </span>
                             <span className="ltr-isolated font-semibold text-studio-primary truncate">
                               {recommendedModel.display_name}
@@ -844,12 +822,8 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       ) : (
                         <div className={`text-studio-secondary ${arTextClass}`}>
                           {isTauriRuntime()
-                            ? isAr
-                              ? 'سيتم اختيار النموذج الأنسب من الإعدادات.'
-                              : 'The best-fit model will be selected from Settings.'
-                            : isAr
-                              ? 'متاح داخل تطبيق سطح المكتب SubNova Studio.'
-                              : 'Available in the SubNova Studio desktop app.'}
+                            ? t('onbSelectBestFromSettings')
+                            : t('onbDesktopAppOnly')}
                         </div>
                       )}
                     </div>
@@ -858,9 +832,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5 text-[11px] text-status-warning">
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-400" />
                         <span className={arTextClass}>
-                          {isAr
-                            ? 'موارد جهازك محدودة للتشغيل المحلي؛ نوصي باختيار المزوّد السحابي لسرعة وجودة أعلى.'
-                            : 'Your hardware is limited for local inference; we recommend a cloud provider for better speed and quality.'}
+                          {t('onbLimitedHwCloudWarn')}
                         </span>
                       </div>
                     )}
@@ -881,20 +853,12 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         {isSettingUpEmbedded ? (
                           <>
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                            <span>
-                              {isAr
-                                ? 'جاري تجهيز المحرك وتنزيل النموذج...'
-                                : 'Setting up engine and downloading model...'}
-                            </span>
+                            <span>{t('onbSettingUpDownloadingBtn')}</span>
                           </>
                         ) : (
                           <>
                             <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>
-                              {isAr
-                                ? 'تجهيز وتشغيل المحرك الآن'
-                                : 'Setup & Start Engine Now'}
-                            </span>
+                            <span>{t('onbSetupStartNowBtn')}</span>
                           </>
                         )}
                       </button>
@@ -951,16 +915,12 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         <Server className="h-4 w-4" aria-hidden="true" />
                       </div>
                       <h3 className={`text-sm font-bold text-studio-primary ${arTextClass}`}>
-                        {isAr
-                          ? 'مزوّد خارجي أو كلاود (LM Studio / Ollama / Gemini)'
-                          : 'External or Cloud Provider (LM Studio / Ollama / Gemini)'}
+                        {t('onbExternalCardTitle')}
                       </h3>
                     </div>
 
                     <p className={`text-xs text-studio-secondary leading-relaxed ${arTextClass}`}>
-                      {isAr
-                        ? 'مسار مباشر للمستخدمين المتقدمين أو الأجهزة ذات الذاكرة المحدودة للربط مع خادم محلي جاهز أو واجهات السحابة.'
-                        : 'Direct path for advanced users or memory-constrained PCs to connect to an external local server or cloud APIs.'}
+                      {t('onbExternalCardDesc')}
                     </p>
 
                     <div className="space-y-1.5 rounded-lg border border-obsidian-border bg-obsidian-card/80 p-3 text-[11px] text-studio-secondary">
@@ -989,7 +949,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span>{isAr ? 'واجهات السحابة' : 'Cloud APIs'}</span>
+                        <span>{t('onbCloudApisLabel')}</span>
                         <span className="ltr-isolated text-signal-cyan">Gemini / OpenAI / Claude</span>
                       </div>
                     </div>
@@ -997,12 +957,8 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
 
                   <div className="text-[11px] font-semibold text-signal-cyan">
                     {setupChoice === 'external'
-                      ? isAr
-                        ? 'تم الاختيار — أكمل الإعدادات بالأسفل'
-                        : 'Selected — complete setup below'
-                      : isAr
-                        ? 'اضغط لاختيار مزوّد خارجي أو سحابي'
-                        : 'Click to choose an external or cloud provider'}
+                      ? t('onbExternalSelectedHint')
+                      : t('onbExternalClickHint')}
                   </div>
                 </div>
               </div>
@@ -1058,7 +1014,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                         {(selectedMode === 'local_gpu' ? LOCAL_PROVIDERS : CLOUD_PROVIDERS).map(
                           (p) => (
                             <option key={p.id} value={p.id}>
-                              {'label' in p ? p.label : isAr ? p.labelAr : p.labelEn}
+                              {t(p.labelKey)}
                             </option>
                           )
                         )}
@@ -1183,9 +1139,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   <span className="text-studio-secondary">{t('onboardingRecommendedLabel')}</span>
                   <span className="text-studio-primary font-medium">
                     {setupChoice === 'embedded'
-                      ? isAr
-                        ? 'المحرك المدمج (SubNova Embedded)'
-                        : 'SubNova Embedded Engine'
+                      ? t('onbEmbeddedEngineSummary')
                       : selectedMode === 'local_gpu'
                         ? t('onboardingModeLocal')
                         : t('onboardingModeCloud')}
@@ -1200,7 +1154,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 {setupChoice === 'embedded' && recommendedModel && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-studio-secondary">
-                      {isAr ? 'النموذج النشط' : 'Active model'}
+                      {t('onbActiveModelLabel')}
                     </span>
                     <span className="text-emerald-300 font-semibold ltr-isolated">
                       {recommendedModel.display_name}
@@ -1210,11 +1164,7 @@ export const OnboardingWizardModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 {embeddedStatus?.state === 'ready' && (
                   <div className="flex items-center gap-1.5 text-emerald-300 text-[11px] pt-1">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {isAr
-                        ? 'المحرك المدمج يعمل وجاهز للترجمة فوراً.'
-                        : 'The embedded engine is running and ready to translate.'}
-                    </span>
+                    <span>{t('onbEmbeddedRunningReady')}</span>
                   </div>
                 )}
               </div>

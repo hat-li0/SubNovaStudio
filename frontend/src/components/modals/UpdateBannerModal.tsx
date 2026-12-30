@@ -67,7 +67,7 @@ export const UpdateBannerModal: React.FC = () => {
             disabled={isInstalling}
             onClick={dismissUpdateModal}
             className="p-1.5 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-obsidian-hover disabled:opacity-40 transition-colors"
-            aria-label="Close"
+            aria-label={t('closeBtn')}
           >
             <X className="w-4 h-4" />
           </button>

@@ -46,7 +46,7 @@ export const Sidebar: React.FC<Props> = ({
   const CollapseIcon = dir === 'rtl' ? ChevronRight : ChevronLeft;
 
   return (
-    <nav aria-label="Studio tools" className="hidden sm:flex bg-studio-surface border-e border-studio-border-subtle select-none h-full shrink-0">
+    <nav aria-label={t('shellStudioToolsAria')} className="hidden sm:flex bg-studio-surface border-e border-studio-border-subtle select-none h-full shrink-0">
       <div className="w-14 flex flex-col items-center py-3 gap-2.5">
         {tabs.map((tab) => {
           const Icon = tab.icon;

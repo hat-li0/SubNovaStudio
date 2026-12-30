@@ -13,8 +13,8 @@ use subnova_media::scene_detect::{
 };
 use subnova_media::MediaError;
 use subnova_subtitles::qa_linter::{
-    auto_fix_safe_issues, lint_cues, normalize_glossary_terms, scan_qc_issues_with_options,
-    QcScanOptions,
+    auto_fix_safe_issues_for_langs, lint_cues_for_langs, normalize_glossary_terms,
+    scan_qc_issues_for_langs, QcScanOptions,
 };
 use subnova_subtitles::sync_engine::{
     apply_audio_sync_alignment, convert_framerate, enforce_minimum_gap, linear_drift_sync,
@@ -133,7 +133,14 @@ pub async fn lint_project(
         .run_blocking(move |db| db.get_project(&pid))
         .await?
         .ok_or_else(|| ApiError::not_found("Project not found"))?;
-    let warnings = lint_cues(&proj.cues, &proj.glossary, query.cps_limit, query.cpl_limit);
+    let warnings = lint_cues_for_langs(
+        &proj.cues,
+        &proj.glossary,
+        query.cps_limit,
+        query.cpl_limit,
+        &proj.source_lang,
+        &proj.target_lang,
+    );
     let total = warnings.len();
     Ok(Json(serde_json::json!({
         "project_id": project_id,
@@ -153,11 +160,13 @@ pub async fn scan_qc_project(
         .run_blocking(move |db| db.get_project(&pid))
         .await?
         .ok_or_else(|| ApiError::not_found("Project not found"))?;
-    let issues = scan_qc_issues_with_options(
+    let issues = scan_qc_issues_for_langs(
         &proj.cues,
         &proj.glossary,
         query.cps_limit,
         query.cpl_limit,
+        &proj.source_lang,
+        &proj.target_lang,
         QcScanOptions {
             check_diacritics: query.check_diacritics,
         },
@@ -182,8 +191,16 @@ pub async fn auto_fix_project(
                 return Ok(None);
             };
             let _ = db.create_project_snapshot(&pid, "Before auto-fix", "auto_qa_fix", "");
-            let (summary, modified_ids) =
-                auto_fix_safe_issues(&pid, &mut proj.cues, &proj.glossary, 80, 20.0, 42);
+            let (summary, modified_ids) = auto_fix_safe_issues_for_langs(
+                &pid,
+                &mut proj.cues,
+                &proj.glossary,
+                80,
+                20.0,
+                42,
+                &proj.source_lang,
+                &proj.target_lang,
+            );
             let cues_count = proj.cues.len();
             let modified_set: std::collections::HashSet<i64> =
                 modified_ids.into_iter().collect();

@@ -337,14 +337,28 @@ export const api = {
     const formData = new FormData();
     formData.append('file', file);
     if (taskId) formData.append('task_id', taskId);
-    return fetchJson<{ status: string; cues_imported: number; project?: Project }>(`/api/projects/${encodeURIComponent(projectId)}/import`, {
+    return fetchJson<{
+      status: string;
+      cues_imported: number;
+      project?: Project;
+      detected_source_lang?: string | null;
+      auto_adjusted_target_lang?: string | null;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/import`, {
       method: 'POST',
       body: formData,
     });
   },
 
   importLocalSubtitleFile: (projectId: string, filePath: string, taskId?: string) =>
-    fetchJson<{ status: string; cues_imported: number; filename: string; source_dir: string; project?: Project }>(
+    fetchJson<{
+      status: string;
+      cues_imported: number;
+      filename: string;
+      source_dir: string;
+      project?: Project;
+      detected_source_lang?: string | null;
+      auto_adjusted_target_lang?: string | null;
+    }>(
       `/api/projects/${encodeURIComponent(projectId)}/import-local`,
       {
         method: 'POST',
@@ -576,7 +590,13 @@ export const api = {
     }),
 
   extractTrack: (projectId: string, mediaPath: string, streamIndex: number, codecName = 'subrip', taskId?: string) =>
-    fetchJson<{ status: string; cues_count: number; project?: Project }>('/api/media/extract-track', {
+    fetchJson<{
+      status: string;
+      cues_count: number;
+      project?: Project;
+      detected_source_lang?: string | null;
+      auto_adjusted_target_lang?: string | null;
+    }>('/api/media/extract-track', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ project_id: projectId, media_path: mediaPath, stream_index: streamIndex, codec_name: codecName, task_id: taskId }),

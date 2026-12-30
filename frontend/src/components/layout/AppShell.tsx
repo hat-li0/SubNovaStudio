@@ -623,7 +623,7 @@ export const AppShell: React.FC = () => {
                 } else if (st === 'failed') {
                   useToastStore
                     .getState()
-                    .addToast('error', tr('speakerToastFailed', { error: msg.data.error || 'Unknown error' }));
+                    .addToast('error', tr('speakerToastFailed', { error: msg.data.error || tr('unknownError') }));
                 } else if (st === 'cancelled') {
                   useToastStore.getState().addToast('info', tr('speakerToastCancelled'));
                 }
@@ -894,7 +894,7 @@ export const AppShell: React.FC = () => {
             <div className="hidden sm:flex shrink-0">
               <SplitPaneResizer
                 orientation="vertical"
-                ariaLabel="Resize inspector panel"
+                ariaLabel={t('shellResizeInspectorAria')}
                 onResize={(delta) => setSidebarWidth((w) => Math.max(260, Math.min(480, w + delta)))}
               />
             </div>
@@ -918,7 +918,7 @@ export const AppShell: React.FC = () => {
               <div className="hidden sm:block shrink-0">
                 <SplitPaneResizer
                   orientation="horizontal"
-                  ariaLabel="Resize video and subtitle grid split"
+                  ariaLabel={t('shellResizeVideoSplitAria')}
                   onResize={(delta) =>
                     setTopPaneHeightPct((pct) => {
                       const next = pct + (delta / Math.max(400, window.innerHeight)) * 100;
@@ -971,7 +971,7 @@ export const AppShell: React.FC = () => {
       {/* Mobile Bottom Action Bar */}
       {!focusMode && (
         <nav
-          aria-label="Studio tools"
+          aria-label={t('shellStudioToolsAria')}
           className="sm:hidden flex items-center justify-around bg-studio-surface border-t border-studio-border shrink-0 px-1 py-0.5 select-none"
         >
           {mobileTabs.map((tab) => {

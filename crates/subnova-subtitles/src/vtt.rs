@@ -151,6 +151,7 @@ pub fn parse_vtt(content: &str) -> Vec<SubtitleCue> {
 }
 
 pub fn serialize_vtt(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
+    let do_bidi = opts.should_anchor_bidi();
     let mut sorted: Vec<&SubtitleCue> = cues.iter().collect();
     sorted.sort_by_key(|c| (c.start_ms, c.id));
 
@@ -172,7 +173,7 @@ pub fn serialize_vtt(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
                 } else {
                     &cue.translated_text
                 };
-                if opts.bidi_rlm_anchor {
+                if do_bidi {
                     anchor_arabic_bidi(raw)
                 } else {
                     raw.to_string()
@@ -182,7 +183,7 @@ pub fn serialize_vtt(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
                 if cue.translated_text.trim().is_empty() {
                     cue.text.clone()
                 } else {
-                    let tr = if opts.bidi_rlm_anchor {
+                    let tr = if do_bidi {
                         anchor_arabic_bidi(&cue.translated_text)
                     } else {
                         cue.translated_text.clone()

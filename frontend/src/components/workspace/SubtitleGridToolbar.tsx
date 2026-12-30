@@ -152,7 +152,7 @@ export const SubtitleGridToolbar: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setSearchTerm('')}
-                aria-label="Clear search"
+                aria-label={t('clearSearchAria')}
                 className="text-studio-secondary hover:text-studio-primary"
               >
                 <X className="w-3 h-3" />

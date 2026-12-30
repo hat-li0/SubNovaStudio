@@ -80,11 +80,12 @@ fn has_styles_section(header: &str) -> bool {
     lower.contains("[v4+ styles]") || lower.contains("[v4 styles]")
 }
 
-fn synthesize_rtl_ass_header(
+fn synthesize_preview_ass_header(
     font_name: &str,
     font_size: u32,
     play_res_x: u32,
     play_res_y: u32,
+    encoding: u32,
 ) -> String {
     format!(
         "[Script Info]\n\
@@ -97,7 +98,7 @@ ScaledBorderAndShadow: yes\n\
 \n\
 [V4+ Styles]\n\
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-Style: Default,{font_name},{font_size},&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,2.5,1.2,2,60,60,48,178"
+Style: Default,{font_name},{font_size},&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,2.5,1.2,2,60,60,48,{encoding}"
     )
 }
 
@@ -107,11 +108,16 @@ pub fn build_live_ass_preview(
     font_name: &str,
     font_size: u32,
 ) -> LiveAssPreviewResponse {
-    let font = if font_name.trim().is_empty() {
-        "Cairo"
+    let is_arabic = subnova_core::languages::is_arabic_language(&project.target_lang);
+    let is_rtl = subnova_core::languages::is_rtl_language(&project.target_lang);
+    let font = if font_name.trim().is_empty()
+        || (!is_arabic && font_name.trim().eq_ignore_ascii_case("cairo"))
+    {
+        if is_arabic { "Cairo" } else { "Arial" }
     } else {
         font_name.trim()
     };
+    let encoding = if is_arabic { 178 } else { 1 };
     let size = if font_size == 0 { 54 } else { font_size };
 
     let raw_ass_header = match project.raw_ass_header.as_deref().filter(|h| !h.trim().is_empty()) {
@@ -119,13 +125,14 @@ pub fn build_live_ass_preview(
         Some(raw) => {
             let res_x = extract_play_res(raw, "PlayResX").unwrap_or(DEFAULT_PLAY_RES_X);
             let res_y = extract_play_res(raw, "PlayResY").unwrap_or(DEFAULT_PLAY_RES_Y);
-            Some(synthesize_rtl_ass_header(font, size, res_x, res_y))
+            Some(synthesize_preview_ass_header(font, size, res_x, res_y, encoding))
         }
-        None => Some(synthesize_rtl_ass_header(
+        None => Some(synthesize_preview_ass_header(
             font,
             size,
             DEFAULT_PLAY_RES_X,
             DEFAULT_PLAY_RES_Y,
+            encoding,
         )),
     };
 
@@ -135,9 +142,10 @@ pub fn build_live_ass_preview(
         font_size: size,
         preserve_source_style: true,
         raw_ass_header,
-        bidi_rlm_anchor: true,
-        remap_latin_fonts: true,
+        bidi_rlm_anchor: is_rtl,
+        remap_latin_fonts: is_arabic,
         fps: 23.976,
+        target_lang: Some(project.target_lang.clone()),
     };
 
     let ass_content = serialize_subtitles(SubtitleFormat::Ass, &project.cues, &opts);
@@ -266,5 +274,29 @@ mod tests {
         assert!(bilingual.ass_content.contains("صباح الخير"));
         assert!(bilingual.ass_content.contains("Good morning"));
         assert!(bilingual.ass_content.contains("SubNova_Source"));
+    }
+
+    #[test]
+    fn non_arabic_target_preview_skips_cairo_and_rlm_anchor() {
+        let cues = vec![SubtitleCue {
+            id: 1,
+            start_ms: 1000,
+            end_ms: 4000,
+            text: "こんにちは".to_string(),
+            translated_text: "¡Hola! ¿Cómo estás?".to_string(),
+            ..Default::default()
+        }];
+        let mut project = sample_project("spanish.srt", None, cues);
+        project.source_lang = "Japanese".to_string();
+        project.target_lang = "Spanish".to_string();
+
+        let resp = build_live_ass_preview(&project, ExportMode::Translated, "Cairo", 54);
+        assert!(
+            resp.ass_content.contains("Style: Default,Arial,54"),
+            "non-Arabic target should not force Cairo font:\n{}",
+            resp.ass_content
+        );
+        assert!(resp.ass_content.contains("¡Hola! ¿Cómo estás?"));
+        assert!(!resp.ass_content.contains('\u{200F}'));
     }
 }

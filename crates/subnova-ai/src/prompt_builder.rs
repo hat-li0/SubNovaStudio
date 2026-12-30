@@ -111,8 +111,7 @@ pub fn prompt_requests_dialect(text: &str) -> bool {
 }
 
 pub(crate) fn is_arabic_target(target_lang: &str) -> bool {
-    let lower = target_lang.trim().to_lowercase();
-    lower == "ar" || lower.contains("arabic") || lower.contains("arab") || lower.contains("عربي")
+    subnova_core::languages::is_arabic_language(target_lang)
 }
 
 pub fn is_local_provider(provider: &ProviderId) -> bool {
@@ -152,8 +151,10 @@ pub fn apply_preset_and_model_defaults(config: &TranslationConfig) -> Translatio
         TranslationPresetSetting::Custom => "custom",
     });
 
+    let mut auto_disable_tg = true;
     if let Some(pid) = preset_id_str {
         if let Some(spec) = presets.iter().find(|p| p.id == pid) {
+            auto_disable_tg = spec.auto_disable_prev_ctx_for_translategemma;
             if !cfg.batch_size_explicit {
                 if let Some(bs) = spec.batch_size {
                     cfg.batch_size = bs;
@@ -183,7 +184,10 @@ pub fn apply_preset_and_model_defaults(config: &TranslationConfig) -> Translatio
         Some(TranslationPresetSetting::Custom)
     );
     let is_tg = is_translategemma_model(&cfg.model);
-    if (is_tg || cfg.small_model_mode == Some(true)) && !cfg.force_prev_ctx && !is_custom {
+    if ((is_tg && auto_disable_tg) || cfg.small_model_mode == Some(true))
+        && !cfg.force_prev_ctx
+        && !is_custom
+    {
         cfg.context_prev_count = 0;
         cfg.context_next_count = 0;
     }
@@ -287,6 +291,16 @@ pub fn compute_prompt_context_hash(config: &TranslationConfig) -> String {
             .trim()
             .as_bytes(),
     );
+    let src_id = subnova_core::languages::canonical_lang_id_or(&config.source_lang, "en");
+    if src_id != "en" {
+        hasher.update(b"\x1f");
+        hasher.update(src_id.as_bytes());
+    }
+    let tgt_id = subnova_core::languages::canonical_lang_id_or(&config.target_lang, "ar");
+    if tgt_id != "ar" {
+        hasher.update(b"\x1f");
+        hasher.update(tgt_id.as_bytes());
+    }
     let hex = format!("{:x}", hasher.finalize());
     hex[..16].to_string()
 }
@@ -347,7 +361,8 @@ fn resolve_cue_actor_parts(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    let chosen_speaker = if cue.label_source == Some(LabelSource::Manual) {
+    let src_rank = cue.label_source.map(|s| s.precedence_rank()).unwrap_or(0);
+    let chosen_speaker = if src_rank >= LabelSource::Manual.precedence_rank() {
         cls_spk.or(raw_spk)
     } else if let Some(raw) = raw_spk {
         if is_raw_diarization_speaker(raw) && cls_spk.is_some() {
@@ -431,12 +446,25 @@ fn format_actor_hint_value(name: Option<&str>, gender: Option<GenderLabel>) -> O
     }
 }
 
+/// Computes a compact per-cue character budget hint (`max_chars=N`) ONLY for tight/fast cues
+/// (`<= 24` chars at the target reading speed). Returns `None` for normal or untimed cues.
+pub fn compute_cue_max_chars_hint(cue: &SubtitleCue, target_cps: f64) -> Option<usize> {
+    let dur_ms = cue.end_ms - cue.start_ms;
+    if dur_ms <= 0 {
+        return None;
+    }
+    let dur_sec = (dur_ms as f64) / 1000.0;
+    let budget = ((dur_sec * target_cps.clamp(12.0, 25.0)).floor() as usize).clamp(10, 84);
+    (budget <= 24).then_some(budget)
+}
+
 /// Formats resolved speaker/addressee metadata as structured read-only key-value hints
 /// (never using `(-> ...)` or `[male]`/`[female]` dialogue-like prefixes).
-/// Returns `None` when no actor or gender metadata is present (0 extra tokens).
+/// Also appends `max_chars=N` for tight/fast cues when timed.
+/// Returns `None` when no actor, gender, or tight-budget metadata is present (0 extra tokens).
 pub fn format_cue_actor_hint_metadata(cue: &SubtitleCue) -> Option<String> {
     let (chosen_speaker, spk_gender, addr, addr_gender) = resolve_cue_actor_parts(cue);
-    let mut parts = Vec::with_capacity(2);
+    let mut parts = Vec::with_capacity(3);
 
     if let Some(val) = format_actor_hint_value(chosen_speaker, spk_gender) {
         parts.push(format!("speaker={val}"));
@@ -444,6 +472,10 @@ pub fn format_cue_actor_hint_metadata(cue: &SubtitleCue) -> Option<String> {
 
     if let Some(val) = format_actor_hint_value(addr, addr_gender) {
         parts.push(format!("addressee={val}"));
+    }
+
+    if let Some(max_chars) = compute_cue_max_chars_hint(cue, 20.0) {
+        parts.push(format!("max_chars={max_chars}"));
     }
 
     if parts.is_empty() {
@@ -505,8 +537,9 @@ pub fn make_cue_dedup_actor_key(cue: &SubtitleCue) -> Option<String> {
     }
 }
 
-/// Builds a session dedup key incorporating cue classification metadata when present.
-/// Byte-identical to `make_session_dedup_key_with_context` when unlabeled.
+/// Builds a session dedup key incorporating cue classification metadata and tight-cue
+/// duration bucket (`max_chars <= 24`) when present.
+/// Byte-identical to `make_session_dedup_key_with_context` when unlabeled and non-tight.
 pub fn make_session_dedup_key_for_cue(
     clean_text: &str,
     cue: &SubtitleCue,
@@ -519,9 +552,14 @@ pub fn make_session_dedup_key_for_cue(
         glossary_hash,
         context_hash,
     );
-    match make_cue_dedup_actor_key(cue) {
+    let with_act = match make_cue_dedup_actor_key(cue) {
         Some(act) => format!("{base}||act:{act}"),
         None => base,
+    };
+    match compute_cue_max_chars_hint(cue, 20.0) {
+        Some(mc) if mc <= 16 => format!("{with_act}||tight:16"),
+        Some(_) => format!("{with_act}||tight:24"),
+        None => with_act,
     }
 }
 
@@ -1074,8 +1112,9 @@ pub fn build_system_prompt(
     glossary: &[GlossaryEntry],
     is_small_local: bool,
 ) -> String {
-    let source_lang = &config.source_lang;
-    let target_lang = &config.target_lang;
+    let source_lang = subnova_core::languages::normalize_lang_for_prompt(&config.source_lang);
+    let target_lang = subnova_core::languages::normalize_lang_for_prompt(&config.target_lang);
+    let is_arabic = is_arabic_target(&target_lang);
     let is_tg = is_translategemma_model(&config.model);
 
     let custom_instruction_str = config
@@ -1086,38 +1125,41 @@ pub fn build_system_prompt(
         .map(|s| format!("\n\nSPECIAL DIRECTIVE FOR THIS BATCH: {s}"))
         .unwrap_or_default();
 
+    let custom_style_trimmed = config
+        .custom_system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     let requests_dialect = (matches!(config.style_preset, StylePreset::Custom)
-        && config
-            .custom_system_prompt
-            .as_deref()
-            .is_some_and(prompt_requests_dialect))
+        && custom_style_trimmed.is_some_and(prompt_requests_dialect))
         || config
             .custom_instruction
             .as_deref()
             .is_some_and(prompt_requests_dialect)
-        || prompt_requests_dialect(target_lang);
+        || prompt_requests_dialect(&target_lang);
+
+    let default_style = if is_arabic {
+        "Natural Modern Standard Arabic (العربية الفصحى السلسة)"
+    } else {
+        "Natural, concise subtitle dialogue"
+    };
+    let effective_style_desc = if matches!(config.style_preset, StylePreset::Custom) {
+        custom_style_trimmed.unwrap_or(default_style)
+    } else {
+        let desc = style_preset_description(&config.style_preset);
+        if desc.is_empty() {
+            default_style
+        } else {
+            desc
+        }
+    };
 
     if config.isolated_retry {
-        let is_arabic = is_arabic_target(target_lang);
         let json_contract = if is_small_local || is_tg {
             "{\"translations\": [{\"id\": 1, \"translation\": \"...\"}]}"
         } else {
             "[{\"id\": 1, \"translation\": \"...\"}]"
-        };
-        let default_style = if is_arabic {
-            "Natural Modern Standard Arabic"
-        } else {
-            "Natural, concise subtitle dialogue"
-        };
-        let style_desc = if matches!(config.style_preset, StylePreset::Custom) {
-            config
-                .custom_system_prompt
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(default_style)
-        } else {
-            style_preset_description(&config.style_preset)
         };
         if requests_dialect {
             let lang_rule = if is_arabic {
@@ -1127,23 +1169,23 @@ pub fn build_system_prompt(
             };
             return format!(
                 "Translate this single {source_lang} subtitle line into concise, natural {target_lang}, honoring the requested style/dialect.\n\
-                 Style: {style_desc}\n\
-                 {lang_rule} Never copy, echo, or translate speaker/addressee metadata or gender tags.{custom_instruction_str}\n\n\
+                 Style: {effective_style_desc}\n\
+                 {lang_rule} Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.{custom_instruction_str}\n\n\
                  Return ONLY valid JSON:\n{json_contract}"
             );
         }
         if is_arabic {
             return format!(
                 "Translate this single {source_lang} subtitle line into concise, natural Modern Standard Arabic (العربية الفصحى المعاصرة).\n\
-                 Style: {style_desc}\n\
-                 Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes. Use approved glossary character names and never output slash alternatives like «توقف/توقفي». Never copy, echo, or translate speaker/addressee metadata or gender tags.{custom_instruction_str}\n\n\
+                 Style: {effective_style_desc}\n\
+                 Translate every word into Arabic with zero English words, no dialect, no ASS tags, and no notes. Separate speaker_gender (1st-person predicates) from addressee_gender (2nd-person pronouns/verbs/imperatives). Use approved glossary character names and never output slash alternatives like «توقف/توقفي». Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.{custom_instruction_str}\n\n\
                  Return ONLY valid JSON:\n{json_contract}"
             );
         }
         return format!(
             "Translate this single {source_lang} subtitle line into concise, natural {target_lang}.\n\
-             Style: {style_desc}\n\
-             No ASS tags and no notes. Never copy, echo, or translate speaker/addressee metadata or gender tags.{custom_instruction_str}\n\n\
+             Style: {effective_style_desc}\n\
+             No ASS tags and no notes. Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.{custom_instruction_str}\n\n\
              Return ONLY valid JSON:\n{json_contract}"
         );
     }
@@ -1156,61 +1198,84 @@ pub fn build_system_prompt(
     let glossary_str = build_glossary_block(active_glossary, is_small_local, is_tg);
 
     if is_small_local || is_tg {
-        let tg_style = if matches!(config.style_preset, StylePreset::Custom) {
-            config
-                .custom_system_prompt
-                .as_deref()
-                .unwrap_or("Natural Modern Standard Arabic")
+        if !is_arabic {
+            return format!(
+                "Translate {source_lang} subtitles to {target_lang}.\n\
+                 Style: {effective_style_desc}\n\
+                 Rules:\n\
+                 - MEANING & NATURAL DIALOGUE: Translate idioms, titles, and calls by contextual meaning into natural, fluent {target_lang} (distinguish attention/protest \"Hey\" from encounter greetings).\n\
+                 - TIMING & LINE BUDGET: Keep lines concise (<=42 chars/line; up to 2 balanced lines separated by \\n when duration permits; strictly honor max_chars=N hints on tight cues).\n\
+                 - STRICT LINE BOUNDARY: Map each [id] 1-to-1; NEVER merge lines or pull words from the next line [N+1].\n\
+                 - NO CONTEXT BLEED: Reference lines are read-only; never copy or repeat prior lines.\n\
+                 - SPEAKER & ADDRESSEE GENDER: Separate speaker_gender (1st-person predicates) from addressee_gender (2nd-person forms) using metadata, Glossary, vocatives, and context.\n\
+                 - STRICT GLOSSARY & CLEAN TAGS: Use exact Glossary terms with zero synonym switching; emit no ASS/HTML tags or notes.\n\
+                 - Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.{glossary_str}{custom_instruction_str}\n\n\
+                 Return ONLY valid JSON:\n\
+                 {{\"translations\": [{{\"id\": 1, \"translation\": \"translated text\"}}]}}"
+            );
+        }
+
+        let dialect_rule = if requests_dialect {
+            "- REGISTER: Honor the explicitly requested Arabic dialect/style while keeping natural subtitle pacing.\n"
         } else {
-            style_preset_description(&config.style_preset)
+            "- REGISTER: Use fluent, natural Modern Standard Arabic (العربية الفصحى السلسة) with no colloquial dialect and no stiff literal calques.\n"
         };
         return format!(
             "Translate {source_lang} subtitles to {target_lang}.\n\
-             Style: {tg_style}\n\
+             Style: {effective_style_desc}\n\
              Rules:\n\
+             {dialect_rule}\
              - MEANING OVER TRANSLITERATION: Translate nouns/titles/organizations by meaning (e.g. \"Commander\"->\"القائد\", \"Guild\"->\"النقابة\"); transliterate foreign names phonetically without Arabizing into Arabic/religious equivalents or using unnatural doubled letters.\n\
-             - ANTI-LITERAL ARABIC: Translate idioms and urgent calls by context, never literally (\"Hey\"->«مهلاً/اسمع»; \"Hold on\"->«تمهّل/انتظر»; \"We're in trouble\"->«وقعنا في ورطة»).\n\
-             - CONTEXTUAL & TIMING ACCURACY: Natural dialogue, <=42 chars/line, no filler.\n\
+             - ANTI-LITERAL ARABIC & GREETINGS: Distinguish attention/protest interjections (\"Hey!\" / \"Hey, wait\" -> «مهلاً / اسمع / هيي») from encounter greetings (\"Hey, how are you?\" -> «مرحباً / أهلاً»); translate idioms naturally (\"Hold on\"->«تمهّل/انتظر»; \"We're in trouble\"->«وقعنا في ورطة»).\n\
+             - CONTEXTUAL & TIMING ACCURACY: Natural dialogue, <=42 chars/line (allow 2 balanced lines with \\n when duration permits; strictly respect max_chars=N on fast cues), no filler.\n\
              - STRICT LINE BOUNDARY: Map each [id] 1-to-1; NEVER pull words or phrases from the next line [N+1].\n\
              - NO CONTEXT BLEED: Reference lines are read-only; never copy or repeat prior lines.\n\
-             - GENDER & NUMBER: Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural from context; NEVER mix masculine and feminine forms for the same addressee within a cue or across consecutive turns.\n\
-             - NO FEMININE OVER-GENERALIZATION: لا تستخدم صيغة التأنيث إلا إذا كان السياق أو الاسم يشير بوضوح إلى الشخصية الأنثوية، ولا تعمّمها على المتحدثين الذكور في نفس المشهد.\n\
-             - DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
+             - SPEAKER vs ADDRESSEE GENDER: Strictly match Arabic gender & number (singular/dual/plural) and separate speaker_gender (governs 1st-person predicates: أنا مستعد vs أنا مستعدة) from addressee_gender (governs 2nd-person pronouns/verbs/imperatives: هل أنت مستعد؟/اسمع vs هل أنتِ مستعدة؟/اسمعي). Never mix masculine and feminine for the same addressee, and never project speaker gender onto the addressee.\n\
+             - EVIDENCE LADDER & DEFAULT MASCULINE WHEN AMBIGUOUS: Determine gender in order: (1) cue speaker/addressee metadata, (2) Glossary/Characters, (3) direct vocatives or self-reference in the line, (4) immediate surrounding context. NO FEMININE OVER-GENERALIZATION: لا تستخدم صيغة التأنيث إلا بقرينة واضحة ولا تعمّمها على المتحدثين الذكور. Only if all 4 evidence levels are absent, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n\
              - STRICT GLOSSARY: Use exact Glossary terms with zero synonym switching.\n\
-             - Never copy, echo, or translate speaker/addressee metadata or gender tags.\n\
-             - Zero Leaked English: Translate every word into Arabic; no ASS tags, metadata labels, or notes.{glossary_str}{custom_instruction_str}\n\n\
+             - Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.\n\
+             - Zero Leaked English: Translate every word into Arabic; no ASS/HTML tags, metadata labels, or notes.\n\
+             Examples: Male addressee -> «هل أنت مستعد؟ / اسمع جيداً» | Female addressee -> «هل أنتِ مستعدة؟ / اسمعي جيداً».{glossary_str}{custom_instruction_str}\n\n\
              Return ONLY valid JSON:\n\
              {{\"translations\": [{{\"id\": 1, \"translation\": \"...\"}}]}}"
         );
     }
 
-    if matches!(config.style_preset, StylePreset::Custom) {
-        if let Some(custom_sys) = config
-            .custom_system_prompt
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return format!(
-                "{custom_sys}{glossary_str}{custom_instruction_str}\n\n\
-                 OUTPUT (STRICT JSON ARRAY ONLY):\n\
-                 [{{\"id\": 1, \"translation\": \"النص المترجم\"}}]"
-            );
-        }
+    if !is_arabic {
+        return format!(
+            "You are SubNova AI, a subtitle localizer ({source_lang} -> {target_lang}).\n\n\
+             RULES:\n\
+             1. Style: {effective_style_desc}\n\
+             2. NATURAL MEANING & IDIOMS: Translate nouns, titles, idioms, and interjections by contextual meaning into fluent {target_lang} (distinguish attention/protest \"Hey\" from encounter greetings).\n\
+             3. TIMING & LINE BUDGET: Keep each line concise (<= 42 chars/line; up to 2 balanced lines separated by \\n when duration permits; strictly honor max_chars=N hints on tight cues).\n\
+             4. STRICT LINE BOUNDARY: Map each [id] 1-to-1; never merge or split lines, and NEVER pull words from the next line [N+1].\n\
+             5. CLEAN TEXT & TAG PROTECTION: Use exact Glossary terms with zero synonym switching. Emit no ASS tags ({{...}}), HTML tags, backslashes, or notes. Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.\n\
+             6. SPEAKER & ADDRESSEE GENDER: Separate speaker_gender (1st-person predicates) from addressee_gender (2nd-person forms) using metadata, Characters/Glossary, vocatives, and surrounding context. NO CONTEXT BLEED.{glossary_str}{custom_instruction_str}\n\n\
+             OUTPUT (STRICT JSON ARRAY ONLY):\n\
+             [{{\"id\": 1, \"translation\": \"translated text\"}}]"
+        );
     }
 
-    let style_desc = style_preset_description(&config.style_preset);
+    let register_note = if requests_dialect {
+        "Honor the requested Arabic dialect/style naturally without stiff literal phrasing."
+    } else {
+        "Use fluent, natural Modern Standard Arabic (العربية الفصحى السلسة) without colloquialisms or literal calques."
+    };
+
     format!(
         "You are SubNova AI, a subtitle localizer ({source_lang} -> {target_lang}).\n\n\
          RULES:\n\
-         1. Style: {style_desc}\n\
-         2. MEANING OVER TRANSLITERATION (ترجمة المعنى لا التعريب الحرفي): Translate every meaningful noun, creature, rank, title, organization, and idiom into its true contextual Arabic meaning — NEVER phonetically transliterate English words (e.g., \"Commander\" -> \"القائد\" NOT \"كوماندر\", \"Guild\" -> \"النقابة\" NOT \"غيلد\"). Transliterate foreign personal names phonetically without Arabizing into Arabic/religious equivalents or using unnatural doubled Arabic letters, unless listed in Glossary.\n\
-         3. ANTI-LITERAL & TIMING ACCURACY: Translate idioms and urgent calls by contextual meaning, never literally (\"Hey\" -> «مهلاً/اسمع» NOT «مرحباً»; \"Hold on\" -> «تمهّل/انتظر»; \"We're in trouble\" -> «وقعنا في ورطة») and keep each line concise (<= 42 chars/line).\n\
+         1. Style: {effective_style_desc} ({register_note})\n\
+         2. MEANING OVER TRANSLITERATION (ترجمة المعنى لا التعريب الحرفي): Translate every meaningful noun, creature, rank, title, organization, and idiom into its true contextual Arabic meaning — NEVER phonetically transliterate foreign words (e.g., \"Commander\" -> \"القائد\" NOT \"كوماندر\", \"Guild\" -> \"النقابة\" NOT \"غيلد\"). Transliterate foreign personal names phonetically without Arabizing into Arabic/religious equivalents or using unnatural doubled Arabic letters, unless listed in Glossary.\n\
+         3. ANTI-LITERAL, GREETINGS & TIMING ACCURACY: Distinguish attention/protest interjections (\"Hey!\" / \"Hey, wait\" -> «مهلاً / اسمع / هيي») from encounter greetings (\"Hey, how are you?\" -> «مرحباً / أهلاً»); translate idioms naturally (\"Hold on\" -> «تمهّل/انتظر»; \"We're in trouble\" -> «وقعنا في ورطة»). Keep each line <= 42 chars/line (allow 2 balanced lines with \\n when duration permits; strictly respect max_chars=N hints on fast cues).\n\
          4. STRICT LINE BOUNDARY: Map each [id] 1-to-1; never merge or split lines. NEVER pull words or phrases from the next line [N+1].\n\
-         5. Zero Leaked English & Clean Text: Translate every English word unless listed in Glossary. Use exact Glossary terms with zero synonym switching. No ASS tags ({{...}}), backslashes, or notes. Never copy, echo, or translate speaker/addressee metadata or gender tags.\n\
-         6. Gender, Number & Context: Match speaker/addressee gender (مذكر/مؤنث) and singular/dual/plural from Characters & Previous/Upcoming Context. NEVER mix masculine and feminine forms for the same addressee within a cue or across consecutive turns. NO CONTEXT BLEED (do not repeat previous endings).\n   \
-         - NO FEMININE OVER-GENERALIZATION: لا تستخدم صيغة التأنيث إلا إذا كان السياق أو الاسم يشير بوضوح إلى الشخصية الأنثوية، ولا تعمّمها على المتحدثين الذكور في نفس المشهد.\n\
-         - DEFAULT MASCULINE WHEN AMBIGUOUS: If speaker/addressee gender is not clearly established by speaker tags, Glossary/Characters, or context, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.{glossary_str}{custom_instruction_str}\n\n\
+         5. Zero Leaked Source Words & Clean Text: Translate every non-Arabic word unless listed in Glossary. Use exact Glossary terms with zero synonym switching. No ASS tags ({{...}}), HTML tags, backslashes, or notes. Never copy, echo, or translate speaker/addressee/max_chars metadata or gender tags.\n\
+         6. Gender, Number & Context (4-Rung Evidence Ladder):\n   \
+         - SEPARATE SPEAKER vs ADDRESSEE GENDER: Match exact Arabic gender & number (singular/dual/plural). `speaker_gender` governs 1st-person singular predicates (أنا مستعد vs أنا مستعدة); `addressee_gender` governs 2nd-person pronouns, verbs, and imperatives (هل أنت مستعد؟ / اسمع vs هل أنتِ مستعدة؟ / اسمعي). Never project a female speaker's gender onto a male addressee or vice versa, and NEVER mix masculine and feminine forms for the same addressee. NO CONTEXT BLEED.\n   \
+         - EVIDENCE LADDER: Resolve gender strictly in order: (1) explicit cue metadata/speaker tags, (2) Glossary/Characters, (3) direct vocatives or explicit self-reference in the line, (4) immediate surrounding dialogue context.\n   \
+         - NO FEMININE OVER-GENERALIZATION: لا تستخدم صيغة التأنيث إلا إذا كان السياق أو الاسم يشير بوضوح إلى الشخصية الأنثوية، ولا تعمّمها على المتحدثين الذكور في نفس المشهد.\n   \
+         - DEFAULT MASCULINE WHEN AMBIGUOUS: Only when all 4 evidence levels are absent, default to standard Arabic masculine forms (المذكر القياسي) — never guess feminine.\n   \
+         - Paired Examples: Male addressee -> «هل أنت مستعد للذهاب؟ / اسمعني جيداً» | Female addressee -> «هل أنتِ مستعدة للذهاب؟ / اسمعيني جيداً».{glossary_str}{custom_instruction_str}\n\n\
          OUTPUT (STRICT JSON ARRAY ONLY):\n\
          [{{\"id\": 1, \"translation\": \"النص المترجم\"}}]"
     )
@@ -1278,8 +1343,10 @@ pub fn build_user_prompt(
                 format!("[{}] {}", c.id, clean)
             })
             .collect();
+        let tgt_label = subnova_core::languages::normalize_lang_for_prompt(&config.target_lang)
+            .to_ascii_uppercase();
         parts.push(format!(
-            "[TRANSLATE THIS LINE TO ARABIC JSON]\n{}",
+            "[TRANSLATE THIS LINE TO {tgt_label} JSON]\n{}",
             cue_lines.join("\n")
         ));
         return parts.join("\n\n");
@@ -1335,8 +1402,10 @@ pub fn build_user_prompt(
                 format!("[{}] {}", c.id, clean)
             })
             .collect();
+        let tgt_label = subnova_core::languages::normalize_lang_for_prompt(&config.target_lang)
+            .to_ascii_uppercase();
         parts.push(format!(
-            "[TRANSLATE ONLY THE LINES BELOW TO ARABIC JSON]\n{}",
+            "[TRANSLATE ONLY THE LINES BELOW TO {tgt_label} JSON]\n{}",
             cue_lines.join("\n")
         ));
         if !next_lines.is_empty() {
@@ -2607,5 +2676,99 @@ mod gender_speaker_tests {
         let hint3 = format_cue_actor_hint_metadata(&cue3).unwrap_or_default();
         assert_eq!(hint3, "speaker=Eren (male)");
         assert!(!hint3.contains('[') && !hint3.contains(']'));
+    }
+
+    #[test]
+    fn custom_style_preserves_language_pair_tags_and_anti_echo_and_ignores_empty() {
+        let mut cfg = test_config();
+        cfg.style_preset = StylePreset::Custom;
+        cfg.custom_system_prompt = Some("   ".to_string());
+        let empty_custom_cloud = build_system_prompt(&cfg, &[], false);
+        assert!(empty_custom_cloud.contains("English -> Arabic"));
+        assert!(empty_custom_cloud.contains("Never copy, echo, or translate"));
+        assert!(empty_custom_cloud.contains("No ASS tags"));
+
+        cfg.custom_system_prompt = Some("Keep dialogue sharp and punchy.".to_string());
+        let custom_cloud = build_system_prompt(&cfg, &[], false);
+        assert!(custom_cloud.contains("Keep dialogue sharp and punchy."));
+        assert!(custom_cloud.contains("English -> Arabic"));
+        assert!(custom_cloud.contains("STRICT LINE BOUNDARY"));
+        assert!(custom_cloud.contains("Never copy, echo, or translate"));
+
+        cfg.source_lang = "Japanese".to_string();
+        cfg.target_lang = "Spanish".to_string();
+        let es_cloud = build_system_prompt(&cfg, &[], false);
+        assert!(es_cloud.contains("Japanese -> Spanish"));
+        assert!(!es_cloud.contains("العربية الفصحى"));
+        assert!(!es_cloud.contains("المذكر القياسي"));
+    }
+
+    #[test]
+    fn tight_cue_emits_max_chars_hint_and_buckets_dedup_key() {
+        let normal_cue = SubtitleCue {
+            id: 1,
+            start_ms: 0,
+            end_ms: 3000,
+            text: "Wait!".to_string(),
+            ..Default::default()
+        };
+        let tight_cue = SubtitleCue {
+            id: 2,
+            start_ms: 0,
+            end_ms: 900,
+            text: "Wait!".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(compute_cue_max_chars_hint(&normal_cue, 20.0), None);
+        assert_eq!(compute_cue_max_chars_hint(&tight_cue, 20.0), Some(18));
+        assert_eq!(
+            format_cue_actor_hint_metadata(&tight_cue).as_deref(),
+            Some("max_chars=18")
+        );
+        assert_ne!(
+            make_session_dedup_key_for_cue("Wait!", &normal_cue, "g1", "c1"),
+            make_session_dedup_key_for_cue("Wait!", &tight_cue, "g1", "c1")
+        );
+    }
+
+    #[test]
+    fn prompt_context_hash_normalizes_english_and_separates_other_langs() {
+        let mut c1 = test_config();
+        c1.source_lang = "en".to_string();
+        c1.target_lang = "ar".to_string();
+        let mut c2 = test_config();
+        c2.source_lang = "English".to_string();
+        c2.target_lang = "Arabic".to_string();
+        let mut c3 = test_config();
+        c3.source_lang = "Japanese".to_string();
+        c3.target_lang = "Arabic".to_string();
+        assert_eq!(
+            compute_prompt_context_hash(&c1),
+            compute_prompt_context_hash(&c2)
+        );
+        assert_ne!(
+            compute_prompt_context_hash(&c1),
+            compute_prompt_context_hash(&c3)
+        );
+    }
+
+    #[test]
+    fn translategemma_preserves_context_for_best_quality_and_anime_context_presets() {
+        let mut cfg = test_config();
+        cfg.model = "translategemma:4b".to_string();
+        cfg.translation_preset = Some(TranslationPresetSetting::BestQuality);
+        let best = apply_preset_and_model_defaults(&cfg);
+        assert_eq!(best.context_prev_count, 4);
+        assert_eq!(best.context_next_count, 2);
+
+        cfg.translation_preset = Some(TranslationPresetSetting::AnimeContext);
+        let anime = apply_preset_and_model_defaults(&cfg);
+        assert_eq!(anime.context_prev_count, 4);
+        assert_eq!(anime.context_next_count, 1);
+
+        cfg.translation_preset = Some(TranslationPresetSetting::Balanced);
+        let balanced = apply_preset_and_model_defaults(&cfg);
+        assert_eq!(balanced.context_prev_count, 0);
+        assert_eq!(balanced.context_next_count, 0);
     }
 }

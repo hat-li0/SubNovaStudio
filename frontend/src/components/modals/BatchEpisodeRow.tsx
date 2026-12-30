@@ -156,6 +156,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
           type="checkbox"
           checked={isSelected}
           disabled={disabled}
+          aria-label={t('batchSelectEpisodeAria', { name: item.filename })}
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => {
             e.stopPropagation();
@@ -219,7 +220,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
             value={selectedTrack ?? defaultTrack}
             onChange={(e) => onTrackChange(Number(e.target.value))}
             disabled={disabled}
-            aria-label="Subtitle track"
+            aria-label={t('batchSubTrackAria')}
             className="bg-obsidian-hover border border-obsidian-border rounded px-2 py-1 text-[11px] text-studio-secondary outline-none cursor-pointer max-w-[200px]"
           >
             {item.tracks.map((t) => {
@@ -239,7 +240,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
               type="button"
               onClick={onMoveUp}
               disabled={index === 0}
-              aria-label="Move up"
+              aria-label={t('batchMoveUpAria')}
               className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary disabled:opacity-25"
             >
               <ArrowUp className="w-3.5 h-3.5" />
@@ -248,7 +249,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
               type="button"
               onClick={onMoveDown}
               disabled={index === total - 1}
-              aria-label="Move down"
+              aria-label={t('batchMoveDownAria')}
               className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary disabled:opacity-25"
             >
               <ArrowDown className="w-3.5 h-3.5" />
@@ -256,7 +257,7 @@ export const BatchEpisodeRow: React.FC<Props> = ({
             <button
               type="button"
               onClick={onRemove}
-              aria-label="Remove from queue"
+              aria-label={t('batchRemoveQueueAria')}
               className="p-1 rounded hover:bg-rose-950/60 text-studio-muted hover:text-rose-400"
             >
               <Trash2 className="w-3.5 h-3.5" />

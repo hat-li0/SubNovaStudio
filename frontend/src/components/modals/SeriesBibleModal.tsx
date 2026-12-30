@@ -125,7 +125,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
             : list[0]?.id ?? null;
       setSelectedId(targetId);
     } catch (e: any) {
-      addToast('error', e?.message || 'Failed to load series bibles');
+      addToast('error', e?.message || t('seriesBibleLoadFailed'));
     } finally {
       setIsLoading(false);
     }
@@ -187,7 +187,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
       await loadBibles(res.bible.id);
       addToast('success', res.bible.title);
     } catch (err: any) {
-      addToast('error', err?.message || 'Failed to create series bible');
+      addToast('error', err?.message || t('seriesBibleCreateFailed'));
     } finally {
       setIsSaving(false);
     }
@@ -206,7 +206,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
       setBibles((prev) => prev.map((b) => (b.id === res.bible.id ? res.bible : b)));
       addToast('success', t('saved'));
     } catch (err: any) {
-      addToast('error', err?.message || 'Failed to save series bible');
+      addToast('error', err?.message || t('seriesBibleSaveFailed'));
     } finally {
       setIsSaving(false);
     }
@@ -228,7 +228,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
           }
           await loadBibles(null);
         } catch (err: any) {
-          addToast('error', err?.message || 'Failed to delete series bible');
+          addToast('error', err?.message || t('seriesBibleDeleteFailed'));
         } finally {
           setIsSaving(false);
         }
@@ -248,7 +248,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
         nextBibleId ? t('seriesBibleBoundActive') : t('seriesBibleUnbindProject')
       );
     } catch (err: any) {
-      addToast('error', err?.message || 'Failed to bind project');
+      addToast('error', err?.message || t('seriesBibleBindFailed'));
     } finally {
       setIsSaving(false);
     }
@@ -295,7 +295,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
       setCharDraft(EMPTY_CHAR_DRAFT);
       await loadBibles(activeBible.id);
     } catch (err: any) {
-      addToast('error', err?.message || 'Failed to save character card');
+      addToast('error', err?.message || t('seriesBibleCharSaveFailed'));
     } finally {
       setIsSaving(false);
     }
@@ -308,7 +308,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
       await api.deleteCharacterCard(activeBible.id, charId);
       await loadBibles(activeBible.id);
     } catch (err: any) {
-      addToast('error', err?.message || 'Failed to delete character');
+      addToast('error', err?.message || t('seriesBibleCharDeleteFailed'));
     } finally {
       setIsSaving(false);
     }
@@ -408,6 +408,31 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
         return t('genderNeutral');
       default:
         return t('genderUnknown');
+    }
+  };
+
+  const formalityLabel = (val?: string | null) => {
+    switch ((val || '').toLowerCase()) {
+      case 'formal':
+        return t('charFormFormal');
+      case 'casual':
+        return t('charFormCasual');
+      case 'royal':
+        return t('charFormRoyal');
+      case 'military':
+        return t('charFormMilitary');
+      case 'polite':
+        return t('charFormPolite');
+      case 'archaic':
+        return t('charFormArchaic');
+      case 'stoic':
+        return t('charFormStoic');
+      case 'slang':
+        return t('charFormSlang');
+      case 'childlike':
+        return t('charFormChildlike');
+      default:
+        return val || t('charFormCasual');
     }
   };
 
@@ -549,13 +574,15 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 <select
                   value={newFormality}
                   onChange={(e) => setNewFormality(e.target.value)}
+                  aria-label={t('seriesBibleFormalityLabel')}
                   className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                 >
-                  <option value="formal">Formal</option>
-                  <option value="casual">Casual</option>
-                  <option value="royal">Royal</option>
-                  <option value="military">Military</option>
-                  <option value="archaic">Archaic</option>
+                  <option value="formal">{t('charFormFormal')}</option>
+                  <option value="casual">{t('charFormCasual')}</option>
+                  <option value="royal">{t('charFormRoyal')}</option>
+                  <option value="military">{t('charFormMilitary')}</option>
+                  <option value="polite">{t('charFormPolite')}</option>
+                  <option value="archaic">{t('charFormArchaic')}</option>
                 </select>
                 <textarea
                   rows={2}
@@ -620,7 +647,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       </div>
                     )}
                     <div className="text-[10px] text-studio-muted mt-1 tabular-nums">
-                      {bible.characters.length} • {bible.default_formality}
+                      {bible.characters.length} • {formalityLabel(bible.default_formality)}
                     </div>
                   </button>
                 );
@@ -723,13 +750,15 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       <select
                         value={editFormality}
                         onChange={(e) => setEditFormality(e.target.value)}
+                        aria-label={t('seriesBibleFormalityLabel')}
                         className="w-full px-2.5 py-1.5 text-xs rounded bg-obsidian-elevated border border-obsidian-border text-studio-primary"
                       >
-                        <option value="formal">Formal</option>
-                        <option value="casual">Casual</option>
-                        <option value="royal">Royal</option>
-                        <option value="military">Military</option>
-                        <option value="archaic">Archaic</option>
+                        <option value="formal">{t('charFormFormal')}</option>
+                        <option value="casual">{t('charFormCasual')}</option>
+                        <option value="royal">{t('charFormRoyal')}</option>
+                        <option value="military">{t('charFormMilitary')}</option>
+                        <option value="polite">{t('charFormPolite')}</option>
+                        <option value="archaic">{t('charFormArchaic')}</option>
                       </select>
                     </div>
                   </div>
@@ -823,14 +852,15 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                           onChange={(e) =>
                             setCharDraft((d) => ({ ...d, speech_register: e.target.value }))
                           }
+                          aria-label={t('charFormalityLabel')}
                           className="px-2.5 py-1.5 text-xs rounded bg-obsidian-canvas border border-obsidian-border text-studio-primary"
                         >
-                          <option value="formal">Formal</option>
-                          <option value="casual">Casual</option>
-                          <option value="royal">Royal</option>
-                          <option value="military">Military</option>
-                          <option value="polite">Polite</option>
-                          <option value="archaic">Archaic</option>
+                          <option value="formal">{t('charFormFormal')}</option>
+                          <option value="casual">{t('charFormCasual')}</option>
+                          <option value="royal">{t('charFormRoyal')}</option>
+                          <option value="military">{t('charFormMilitary')}</option>
+                          <option value="polite">{t('charFormPolite')}</option>
+                          <option value="archaic">{t('charFormArchaic')}</option>
                         </select>
                       </div>
 
@@ -942,6 +972,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                               <button
                                 type="button"
                                 onClick={() => handleDeleteCharacter(card.id)}
+                                aria-label={t('seriesBibleDeleteCharAria', { name: card.name })}
                                 className="p-1 rounded text-studio-muted hover:text-rose-400"
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -954,7 +985,7 @@ export const SeriesBibleModal: React.FC<Props> = ({ isOpen, onClose }) => {
                               {genderLabel(card.gender)}
                             </span>
                             <span className="px-1.5 py-0.5 rounded bg-obsidian-elevated border border-obsidian-border text-studio-secondary">
-                              {card.speech_register}
+                              {formalityLabel(card.speech_register)}
                             </span>
                             {card.pronoun_lock && (
                               <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300">

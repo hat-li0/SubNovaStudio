@@ -40,8 +40,41 @@ function saveBatchPrefs(prefs: BatchPrefs) {
 
 const initialBatchPrefs = loadBatchPrefs();
 import { TranslationConfig, StylePreset } from '../core/types';
+import {
+  isAutoLanguage,
+  resolveLanguage,
+  resolveNonSelfTargetLang,
+} from '../core/languages';
+import { useSettingsStore } from './settingsStore';
+import { useProjectStore } from './projectStore';
+
+const STANDARD_DEFAULT_SUFFIXES = new Set([
+  '',
+  '.ara',
+  '.eng',
+  '.jpn',
+  '.kor',
+  '.zho',
+  '.spa',
+  '.fra',
+  '.deu',
+  '.ita',
+  '.por',
+  '.rus',
+  '.tur',
+]);
+
+function maybeAutoUpdateSuffix(currentSuffix: string, nextTargetLang: string): string {
+  const normalized = (currentSuffix || '').trim().toLowerCase();
+  if (!STANDARD_DEFAULT_SUFFIXES.has(normalized)) {
+    return currentSuffix;
+  }
+  return resolveLanguage(nextTargetLang)?.defaultSuffix ?? '.ara';
+}
 
 export interface BatchOverrides {
+  source_lang: string;
+  target_lang: string;
   batch_size: number;
   concurrency: number;
   temperature: number;
@@ -110,6 +143,7 @@ interface BatchState {
   setPauseExportOnErrors: (val: boolean) => void;
   overridesCustomized: boolean;
   setOverride: <K extends keyof BatchOverrides>(key: K, value: BatchOverrides[K]) => void;
+  swapBatchLanguages: () => void;
   syncOverridesFromConfig: (config: TranslationConfig) => void;
   scanFolder: (path: string) => Promise<void>;
   addManualFile: (filePath: string, filename: string) => void;
@@ -152,7 +186,11 @@ function persistBatchPrefs(s: BatchState) {
   });
 }
 
+const initialSettingsConfig = useSettingsStore.getState().config;
+
 const DEFAULT_OVERRIDES: BatchOverrides = {
+  source_lang: initialSettingsConfig.source_lang || 'English',
+  target_lang: initialSettingsConfig.target_lang || 'Arabic',
   batch_size: 8,
   concurrency: 1,
   temperature: 0.15,
@@ -238,16 +276,81 @@ export const useBatchStore = create<BatchState>((set, get) => ({
   },
   clearError: () => set({ errorMessage: null }),
 
-  setOverride: (key, value) =>
-    set((s) => ({
-      overridesCustomized: true,
-      overrides: { ...s.overrides, [key]: value },
-    })),
+  setOverride: (key, value) => {
+    set((s) => {
+      const nextOverrides: BatchOverrides = { ...s.overrides, [key]: value };
+      let nextSuffix = s.outputSuffix;
+
+      if (key === 'source_lang') {
+        const nextSrc = (String(value) || '').trim() || 'auto';
+        nextOverrides.source_lang = nextSrc;
+        const adjustedTarget = resolveNonSelfTargetLang(nextSrc, s.overrides.target_lang);
+        if (adjustedTarget) {
+          nextOverrides.target_lang = adjustedTarget;
+          nextSuffix = maybeAutoUpdateSuffix(s.outputSuffix, adjustedTarget);
+        }
+      } else if (key === 'target_lang') {
+        const rawTgt = (String(value) || '').trim();
+        const nextTgt = !rawTgt || isAutoLanguage(rawTgt) ? 'Arabic' : rawTgt;
+        nextOverrides.target_lang = nextTgt;
+        const adjustedSource = resolveNonSelfTargetLang(nextTgt, s.overrides.source_lang);
+        if (adjustedSource) {
+          nextOverrides.source_lang = adjustedSource;
+        }
+        nextSuffix = maybeAutoUpdateSuffix(s.outputSuffix, nextTgt);
+      }
+
+      return {
+        overridesCustomized: true,
+        overrides: nextOverrides,
+        outputSuffix: nextSuffix,
+      };
+    });
+    if (key === 'source_lang' || key === 'target_lang') {
+      persistBatchPrefs(get());
+    }
+  },
+
+  swapBatchLanguages: () => {
+    set((s) => {
+      let resolvedSource = s.overrides.source_lang;
+      if (isAutoLanguage(resolvedSource)) {
+        const projState = useProjectStore.getState();
+        const candidate =
+          projState.detectedSourceLang || projState.currentProject?.source_lang || null;
+        resolvedSource = candidate && !isAutoLanguage(candidate) ? candidate : 'English';
+      }
+      const nextSource = (s.overrides.target_lang || '').trim() || 'Arabic';
+      let nextTarget = resolvedSource;
+      const adjustedTarget = resolveNonSelfTargetLang(nextSource, nextTarget);
+      if (adjustedTarget) {
+        nextTarget = adjustedTarget;
+      }
+      const nextSuffix = maybeAutoUpdateSuffix(s.outputSuffix, nextTarget);
+      return {
+        overridesCustomized: true,
+        outputSuffix: nextSuffix,
+        overrides: {
+          ...s.overrides,
+          source_lang: nextSource,
+          target_lang: nextTarget,
+        },
+      };
+    });
+    persistBatchPrefs(get());
+  },
 
   syncOverridesFromConfig: (config) => {
     if (get().overridesCustomized) return;
+    const nextSource = config.source_lang || 'English';
+    const rawTarget = config.target_lang || 'Arabic';
+    const nextTarget = resolveNonSelfTargetLang(nextSource, rawTarget) ?? rawTarget;
+    const nextSuffix = maybeAutoUpdateSuffix(get().outputSuffix, nextTarget);
     set({
+      outputSuffix: nextSuffix,
       overrides: {
+        source_lang: nextSource,
+        target_lang: nextTarget,
         batch_size: config.batch_size || 8,
         concurrency: config.concurrency || 1,
         temperature: config.temperature ?? 0.15,
@@ -457,6 +560,8 @@ export const useBatchStore = create<BatchState>((set, get) => ({
 
     const mergedConfig: TranslationConfig = {
       ...baseConfig,
+      source_lang: overrides.source_lang || baseConfig.source_lang,
+      target_lang: overrides.target_lang || baseConfig.target_lang,
       translation_preset: 'custom',
       batch_size_explicit: true,
       force_prev_ctx: true,
@@ -544,6 +649,8 @@ export const useBatchStore = create<BatchState>((set, get) => ({
 
     const mergedConfig: TranslationConfig = {
       ...baseConfig,
+      source_lang: overrides.source_lang || baseConfig.source_lang,
+      target_lang: overrides.target_lang || baseConfig.target_lang,
       translation_preset: 'custom',
       batch_size_explicit: true,
       force_prev_ctx: true,

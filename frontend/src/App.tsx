@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { AppShell } from './components/layout/AppShell';
 import { bootstrapTauriSession } from './services/api';
+import { useI18nStore } from './store/i18nStore';
 
 export const App: React.FC = () => {
+  const t = useI18nStore((s) => s.t);
+  const dir = useI18nStore((s) => s.dir);
   const [ready, setReady] = useState(
     () => typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__
   );
@@ -21,16 +24,17 @@ export const App: React.FC = () => {
   if (!ready) {
     return (
       <div
+        dir={dir}
         role="status"
         aria-live="polite"
-        aria-label="Initializing SubNova Studio"
+        aria-label={t('appInitializingAria')}
         className="flex h-screen w-screen flex-col overflow-hidden bg-studio-canvas text-studio-primary select-none"
       >
         <header className="relative flex h-10 shrink-0 items-center justify-between border-b border-studio-border-subtle bg-studio-surface px-4">
           <div className="flex items-center gap-2.5">
             <span className="h-2 w-2 rounded-full bg-accent-primary" />
             <span className="text-[15px] font-semibold tracking-tight text-studio-primary">
-              SubNova Studio
+              {t('appTitle')}
             </span>
           </div>
           <div className="h-2 w-24 rounded-full bg-studio-elevated" />
@@ -44,7 +48,7 @@ export const App: React.FC = () => {
               <div className="subnova-indeterminate-bar h-full rounded-full bg-accent-primary" />
             </div>
             <span className="text-xs font-medium text-studio-secondary">
-              Starting studio session...
+              {t('appStartingSession')}
             </span>
           </div>
         </main>

@@ -9,11 +9,44 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path as StdPath, PathBuf};
+use subnova_core::languages::{
+    canonical_lang_id_opt, detect_language_from_samples, is_arabic_language, is_auto_language,
+    is_rtl_language, resolve_language, resolve_non_self_target_lang,
+};
 use subnova_core::{
     build_subtitle_filename, get_clean_stem, is_dir_writable, is_internal_project_dir,
     now_unix_secs, resolve_destination_info, resolve_unique_output_path, sanitize_upload_filename,
     CueDeltaPatch, CueReviewStatus, Project, ProjectSummary, SubtitleCue,
 };
+
+fn detect_and_apply_project_languages(
+    proj: &mut Project,
+    fallback_lang: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let detected_id = detect_language_from_samples(proj.cues.iter().map(|c| c.text.as_str()))
+        .or_else(|| fallback_lang.and_then(resolve_language).map(|s| s.id));
+
+    let mut detected_source_lang = None;
+    let mut auto_adjusted_target_lang = None;
+
+    if let Some(det_id) = detected_id {
+        if let Some(spec) = resolve_language(det_id) {
+            detected_source_lang = Some(spec.english_name.to_string());
+            let should_update_source = is_auto_language(&proj.source_lang)
+                || (canonical_lang_id_opt(&proj.source_lang) == Some("en") && det_id != "en");
+            if should_update_source {
+                proj.source_lang = spec.english_name.to_string();
+            }
+        }
+    }
+
+    if let Some(new_target) = resolve_non_self_target_lang(&proj.source_lang, &proj.target_lang) {
+        proj.target_lang = new_target.to_string();
+        auto_adjusted_target_lang = Some(new_target.to_string());
+    }
+
+    (detected_source_lang, auto_adjusted_target_lang)
+}
 use subnova_db::projects_db::CueUpdate;
 use subnova_subtitles::{
     decode_subtitle_bytes, parse_subtitles, serialize_subtitles, ExportMode, SerializeOptions,
@@ -356,6 +389,8 @@ pub async fn import_subtitles_multipart(
     if let Some(ref fname) = filename {
         proj.original_filename = Some(fname.clone());
     }
+    let (detected_source_lang, auto_adjusted_target_lang) =
+        detect_and_apply_project_languages(&mut proj, None);
     proj.updated_at = now_unix_secs();
     let proj_to_save = proj.clone();
     state
@@ -367,6 +402,8 @@ pub async fn import_subtitles_multipart(
         "status": "success",
         "cues_imported": cues_imported,
         "filename": filename.unwrap_or_else(|| "subtitles.srt".to_string()),
+        "detected_source_lang": detected_source_lang,
+        "auto_adjusted_target_lang": auto_adjusted_target_lang,
         "project": proj,
     })))
 }
@@ -417,6 +454,8 @@ pub async fn import_local_subtitle_file(
     if !source_dir.is_empty() {
         proj.source_dir = Some(source_dir.clone());
     }
+    let (detected_source_lang, auto_adjusted_target_lang) =
+        detect_and_apply_project_languages(&mut proj, None);
     proj.updated_at = now_unix_secs();
     let proj_to_save = proj.clone();
     state
@@ -429,6 +468,8 @@ pub async fn import_local_subtitle_file(
         "cues_imported": cues_imported,
         "filename": filename,
         "source_dir": source_dir,
+        "detected_source_lang": detected_source_lang,
+        "auto_adjusted_target_lang": auto_adjusted_target_lang,
         "project": proj,
     })))
 }
@@ -484,6 +525,8 @@ pub async fn save_subtitle_to_disk(
         .unwrap_or(&proj.name);
     let suggested_filename = build_subtitle_filename(base_name, fmt.ext());
 
+    let is_arabic_target = is_arabic_language(&proj.target_lang);
+    let is_rtl_target = is_rtl_language(&proj.target_lang);
     let serialized = serialize_subtitles(
         fmt,
         &proj.cues,
@@ -493,9 +536,10 @@ pub async fn save_subtitle_to_disk(
             font_size: req.font_size,
             preserve_source_style: req.preserve_source_style,
             raw_ass_header: proj.raw_ass_header.clone(),
-            bidi_rlm_anchor: req.bidi_rlm_anchor,
-            remap_latin_fonts: true,
+            bidi_rlm_anchor: req.bidi_rlm_anchor && is_rtl_target,
+            remap_latin_fonts: is_arabic_target,
             fps: 23.976,
+            target_lang: Some(proj.target_lang.clone()),
         },
     );
 
@@ -686,6 +730,8 @@ pub async fn export_subtitle_download(
         ApiError::bad_request(format!("Unsupported subtitle format: {}", query.format))
     })?;
 
+    let is_arabic_target = is_arabic_language(&proj.target_lang);
+    let is_rtl_target = is_rtl_language(&proj.target_lang);
     let serialized = serialize_subtitles(
         fmt,
         &proj.cues,
@@ -695,9 +741,10 @@ pub async fn export_subtitle_download(
             font_size: query.font_size,
             preserve_source_style: query.preserve_source_style,
             raw_ass_header: proj.raw_ass_header.clone(),
-            bidi_rlm_anchor: query.bidi_rlm_anchor,
-            remap_latin_fonts: true,
+            bidi_rlm_anchor: query.bidi_rlm_anchor && is_rtl_target,
+            remap_latin_fonts: is_arabic_target,
             fps: 23.976,
+            target_lang: Some(proj.target_lang.clone()),
         },
     );
 

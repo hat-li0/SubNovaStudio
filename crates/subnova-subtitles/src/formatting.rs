@@ -170,7 +170,11 @@ pub fn normalize_stutter(text: &str, glossary: &[String]) -> String {
 }
 
 pub fn clean_corrupted_backslashes(text: &str) -> String {
-    let mut out = text.replace(['¿', '¡'], "");
+    let mut out = if subnova_core::languages::has_arabic_char(text) {
+        text.replace(['¿', '¡'], "")
+    } else {
+        text.to_string()
+    };
     out = out.replace("\\\\N", "\\N").replace("\\\\n", "\\n").replace("\\\\h", "\\h");
     if let Some(re) = corrupted_arabic_backslash_re() {
         out = re.replace_all(&out, "$1").into_owned();
@@ -747,8 +751,17 @@ pub fn fix_arabic_orthography(text: &str) -> String {
 
 pub fn restore_formatting(
     clean_translation: &str,
+    source_text: &str,
+    meta: &FormatMetadata,
+) -> String {
+    restore_formatting_for_lang(clean_translation, source_text, meta, "ar")
+}
+
+pub fn restore_formatting_for_lang(
+    clean_translation: &str,
     _source_text: &str,
     meta: &FormatMetadata,
+    target_lang: &str,
 ) -> String {
     let mut work = clean_corrupted_backslashes(clean_translation);
     work = strip_raw_byte_tokens_and_stray_html(&work);
@@ -765,7 +778,10 @@ pub fn restore_formatting(
         return String::new();
     }
 
-    work = balance_arabic_lines(&work, meta.line_count);
+    let is_arabic = subnova_core::languages::is_arabic_language(target_lang);
+    if is_arabic {
+        work = balance_arabic_lines(&work, meta.line_count);
+    }
 
     if let Some((open, close)) = &meta.bracket_pair {
         if !work.starts_with(open) && !work.ends_with(close) {
@@ -774,7 +790,9 @@ pub fn restore_formatting(
     }
 
     work = balance_html_inline_tags(&work);
-    work = fix_arabic_orthography(&work);
+    if is_arabic {
+        work = fix_arabic_orthography(&work);
+    }
 
     sanitize_ass_tags(&format!("{}{}{}", meta.leading_tags, work, meta.trailing_tags))
 }
@@ -911,10 +929,8 @@ fn anchor_single_arabic_segment(seg: &str) -> String {
     }
     let visible_line = any_ass_tag_re()
         .map_or(std::borrow::Cow::Borrowed(seg), |re| re.replace_all(seg, ""));
-    let has_arabic = visible_line
-        .chars()
-        .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
-    if !has_arabic {
+    let has_rtl = subnova_core::languages::has_rtl_script_char(&visible_line);
+    if !has_rtl {
         return seg.to_string();
     }
 
@@ -1018,6 +1034,15 @@ fn is_song_style_name(style_lower: &str) -> bool {
 }
 
 pub fn is_non_translatable_cue(cue: &SubtitleCue, skip_songs: bool, skip_signs: bool) -> bool {
+    is_non_translatable_cue_for_lang(cue, skip_songs, skip_signs, "en")
+}
+
+pub fn is_non_translatable_cue_for_lang(
+    cue: &SubtitleCue,
+    skip_songs: bool,
+    skip_signs: bool,
+    source_lang: &str,
+) -> bool {
     if symbol_font_re().is_some_and(|re| re.is_match(&cue.text)) {
         return true;
     }
@@ -1066,10 +1091,15 @@ pub fn is_non_translatable_cue(cue: &SubtitleCue, skip_songs: bool, skip_signs: 
         if is_song_style_name(&style_lower) {
             return true;
         }
-        let has_latin = clean.chars().any(|c| c.is_ascii_alphabetic());
-        let has_kana = clean.chars().any(is_cjk_or_kana);
-        if has_kana && !has_latin {
+        if clean.contains('♪') || clean.contains('♫') {
             return true;
+        }
+        if !subnova_core::languages::is_cjk_or_japanese_language(source_lang) {
+            let has_latin = clean.chars().any(|c| c.is_ascii_alphabetic());
+            let has_kana = clean.chars().any(is_cjk_or_kana);
+            if has_kana && !has_latin {
+                return true;
+            }
         }
     }
 
@@ -1348,5 +1378,63 @@ mod tests {
                 "expected style '{style}' to be kept when skip_songs=true"
             );
         }
+    }
+
+    #[test]
+    fn is_non_translatable_cue_for_lang_keeps_japanese_and_chinese_dialogue_and_skips_music_notes() {
+        let ja_dialogue = SubtitleCue {
+            id: 1,
+            start_ms: 0,
+            end_ms: 2500,
+            text: "こんにちは、元気ですか？".to_string(),
+            style: Some("Default".to_string()),
+            ..Default::default()
+        };
+        assert!(is_non_translatable_cue_for_lang(&ja_dialogue, true, false, "en"));
+        assert!(!is_non_translatable_cue_for_lang(&ja_dialogue, true, false, "ja"));
+        assert!(!is_non_translatable_cue_for_lang(&ja_dialogue, true, false, "Japanese"));
+
+        let zh_dialogue = SubtitleCue {
+            id: 2,
+            start_ms: 0,
+            end_ms: 2500,
+            text: "我们一起去学校吧。".to_string(),
+            style: Some("Default".to_string()),
+            ..Default::default()
+        };
+        assert!(!is_non_translatable_cue_for_lang(&zh_dialogue, true, false, "zh"));
+
+        let ja_song_note = SubtitleCue {
+            id: 3,
+            start_ms: 0,
+            end_ms: 2500,
+            text: "♪ 夢を追いかけて ♪".to_string(),
+            style: Some("Default".to_string()),
+            ..Default::default()
+        };
+        assert!(is_non_translatable_cue_for_lang(&ja_song_note, true, false, "ja"));
+
+        let ja_karaoke = SubtitleCue {
+            id: 4,
+            start_ms: 0,
+            end_ms: 2500,
+            text: r"{\k30}夢を".to_string(),
+            style: Some("Default".to_string()),
+            ..Default::default()
+        };
+        assert!(is_non_translatable_cue_for_lang(&ja_karaoke, true, false, "ja"));
+    }
+
+    #[test]
+    fn clean_corrupted_backslashes_preserves_spanish_inverted_punctuation() {
+        assert_eq!(clean_corrupted_backslashes("¿Qué pasa? ¡Hola!"), "¿Qué pasa? ¡Hola!");
+        assert_eq!(clean_corrupted_backslashes("¿مرحبا¡"), "مرحبا");
+    }
+
+    #[test]
+    fn anchor_arabic_bidi_supports_general_rtl_scripts() {
+        let hebrew = "שלום עולם!";
+        let anchored = anchor_arabic_bidi(hebrew);
+        assert_eq!(anchored, "\u{200F}שלום עולם!\u{200F}");
     }
 }

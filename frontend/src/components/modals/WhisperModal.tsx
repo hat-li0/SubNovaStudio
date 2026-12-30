@@ -12,6 +12,7 @@ import {
   Play,
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { applyImportLanguageDetection } from '../../services/mediaTasks';
 import { WhisperStatusResponse, WhisperTranscribeResponse } from '../../core/types';
 import { useProjectStore } from '../../store/projectStore';
 import { useI18nStore } from '../../store/i18nStore';
@@ -170,6 +171,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
       const updatedProject = await api.getProject(currentProject.id);
       if (useProjectStore.getState().currentProject?.id === updatedProject.id) {
         useProjectStore.getState().syncProjectFromServer(updatedProject);
+        applyImportLanguageDetection(res);
       }
       useToastStore.getState().addToast(
         res.gpu_fallback_to_cpu ? 'warning' : 'success',
@@ -228,7 +230,7 @@ export const WhisperModal: React.FC<WhisperModalProps> = ({ isOpen, onClose }) =
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-obsidian-hover transition-colors"
-            aria-label="Close"
+            aria-label={t('closeBtn')}
           >
             <X className="w-4 h-4" />
           </button>

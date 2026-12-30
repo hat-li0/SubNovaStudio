@@ -93,13 +93,51 @@ fn infer_gender_from_arabic(clean_tr: &str) -> Option<&'static str> {
     let has_fem = words.iter().any(|&w| {
         matches!(
             w,
-            "هي" | "أنتِ" | "قالت" | "كانت" | "تقول" | "تفعل" | "ذهبت" | "جاءت" | "أختي"
+            "هي" | "أنتِ"
+                | "انتِ"
+                | "قالت"
+                | "كانت"
+                | "ذهبت"
+                | "جاءت"
+                | "فعلت"
+                | "رأت"
+                | "سمعت"
+                | "علمت"
+                | "أرادت"
+                | "أختي"
+                | "ابنتي"
+                | "والدتي"
+                | "أمي"
+                | "سيدتي"
+                | "فتاة"
+                | "امرأة"
+                | "إنها"
+                | "أنها"
         )
     });
     let has_masc = words.iter().any(|&w| {
         matches!(
             w,
-            "هو" | "أنتَ" | "قال" | "كان" | "يقول" | "يفعل" | "ذهب" | "جاء" | "أخي"
+            "هو" | "أنتَ"
+                | "انتَ"
+                | "قال"
+                | "كان"
+                | "يقول"
+                | "يفعل"
+                | "ذهب"
+                | "جاء"
+                | "فعل"
+                | "رأى"
+                | "سمع"
+                | "أخي"
+                | "ابني"
+                | "والدي"
+                | "أبي"
+                | "سيدي"
+                | "رجل"
+                | "فتى"
+                | "إنه"
+                | "أنه"
         )
     });
     match (has_fem, has_masc) {
@@ -675,5 +713,13 @@ mod tests {
         let mikasa = tracker.locked_terms().iter().find(|e| e.term == "Mikasa");
         assert!(mikasa.is_some(), "{:?}", tracker.locked_terms());
         assert_eq!(mikasa.and_then(|m| m.gender.as_deref()), None);
+    }
+
+    #[test]
+    fn ambiguous_imperfect_verbs_taqul_and_tafal_do_not_infer_female() {
+        assert_eq!(infer_gender_from_arabic("ماذا تفعل؟"), None);
+        assert_eq!(infer_gender_from_arabic("ماذا تقول؟"), None);
+        assert_eq!(infer_gender_from_arabic("هي قالت إنها ذهبت"), Some("female"));
+        assert_eq!(infer_gender_from_arabic("هو قال إنه ذهب"), Some("male"));
     }
 }

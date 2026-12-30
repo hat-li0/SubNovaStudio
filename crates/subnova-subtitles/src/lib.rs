@@ -85,6 +85,22 @@ pub struct SerializeOptions {
     pub bidi_rlm_anchor: bool,
     pub remap_latin_fonts: bool,
     pub fps: f64,
+    pub target_lang: Option<String>,
+}
+
+impl SerializeOptions {
+    pub fn effective_target_lang(&self) -> &str {
+        self.target_lang.as_deref().unwrap_or("ar")
+    }
+
+    pub fn should_anchor_bidi(&self) -> bool {
+        self.bidi_rlm_anchor
+            && subnova_core::languages::is_rtl_language(self.effective_target_lang())
+    }
+
+    pub fn should_apply_arabic_processing(&self) -> bool {
+        subnova_core::languages::is_arabic_language(self.effective_target_lang())
+    }
 }
 
 impl Default for SerializeOptions {
@@ -98,6 +114,7 @@ impl Default for SerializeOptions {
             bidi_rlm_anchor: true,
             remap_latin_fonts: true,
             fps: 23.976,
+            target_lang: None,
         }
     }
 }

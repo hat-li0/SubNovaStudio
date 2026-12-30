@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use subnova_core::{static_regex, GlossaryEntry, SeriesBible, StylePreset, SubtitleCue};
 use subnova_subtitles::formatting::{
-    anchor_arabic_bidi, extract_clean_dialogue, restore_formatting, FormatMetadata,
+    anchor_arabic_bidi, extract_clean_dialogue, restore_formatting_for_lang, FormatMetadata,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,7 @@ pub enum UntranslatedReason {
     ActorPrefixLeak,
     MissingApprovedName,
     SlashAlternative,
+    GenderMismatch,
 }
 
 impl UntranslatedReason {
@@ -33,6 +34,7 @@ impl UntranslatedReason {
             Self::ActorPrefixLeak => "actor_prefix_leak",
             Self::MissingApprovedName => "missing_approved_name",
             Self::SlashAlternative => "slash_alternative",
+            Self::GenderMismatch => "gender_mismatch",
         }
     }
 }
@@ -1263,8 +1265,7 @@ pub fn detect_untranslated_reason_with_options(
         return Some(UntranslatedReason::ActorPrefixLeak);
     }
 
-    let is_arabic_target = target_lang.trim().to_ascii_lowercase().contains("arab")
-        || target_lang.trim().eq_ignore_ascii_case("ar");
+    let is_arabic_target = subnova_core::languages::is_arabic_language(target_lang);
 
     if is_arabic_target && !has_arabic(&clean_tgt) {
         let all_whitelisted = latin_word_re().is_some_and(|re| {
@@ -1322,6 +1323,28 @@ pub fn detect_untranslated_reason_with_options(
                 return Some(UntranslatedReason::SlashAlternative);
             }
         }
+    } else {
+        let has_target_letters = clean_tgt.chars().any(char::is_alphabetic);
+        let exact_glossary_whitelisted = glossary.iter().any(|g| {
+            (g.keep_original && g.term.trim().eq_ignore_ascii_case(clean_tgt.trim()))
+                || (!g.target.trim().is_empty()
+                    && g.target.trim().eq_ignore_ascii_case(clean_tgt.trim()))
+        });
+        let all_latin_whitelisted = latin_word_re().is_some_and(|re| {
+            let mut saw_any = false;
+            let all_ok = re.find_iter(&clean_tgt).all(|m| {
+                saw_any = true;
+                is_whitelisted_latin_word(m.as_str(), glossary, false)
+            });
+            saw_any && all_ok
+        });
+        if has_target_letters
+            && !exact_glossary_whitelisted
+            && !all_latin_whitelisted
+            && !subnova_core::languages::text_matches_target_script(&clean_tgt, target_lang)
+        {
+            return Some(UntranslatedReason::UntranslatedRemnant);
+        }
     }
 
     for g in glossary {
@@ -1350,13 +1373,83 @@ pub fn detect_untranslated_reason_with_options(
     None
 }
 
+/// Cue-aware verifier combining standard untranslated/quality checks with deterministic
+/// morphological Arabic gender mismatch detection when speaker/addressee gender is confirmed.
+pub fn detect_untranslated_reason_for_cue(
+    cue: &SubtitleCue,
+    translated_text: &str,
+    target_lang: &str,
+    glossary: &[GlossaryEntry],
+    allow_colloquial_dialect: bool,
+    allow_pronoun_only_for_missing_name: bool,
+) -> Option<UntranslatedReason> {
+    if let Some(reason) = detect_untranslated_reason_with_options(
+        &cue.text,
+        translated_text,
+        target_lang,
+        glossary,
+        allow_colloquial_dialect,
+        allow_pronoun_only_for_missing_name,
+    ) {
+        return Some(reason);
+    }
+
+    if subnova_core::languages::is_arabic_language(target_lang)
+        && subnova_subtitles::qa_linter::detect_arabic_gender_mismatch(cue, translated_text)
+            .is_some()
+    {
+        return Some(UntranslatedReason::GenderMismatch);
+    }
+
+    None
+}
+
+/// Builds an explicit speaker/addressee grammatical gender correction instruction for an
+/// isolated retry when `UntranslatedReason::GenderMismatch` is detected.
+pub fn build_gender_correction_directive(cue: &SubtitleCue) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(sg) = cue.speaker_gender.filter(|g| g.is_known()) {
+        match sg {
+            subnova_core::GenderLabel::Female => parts.push(
+                "Speaker is FEMALE: use feminine 1st-person Arabic predicates (e.g. أنا مستعدة / أنا متأكدة / أنا آسفة).",
+            ),
+            subnova_core::GenderLabel::Male => parts.push(
+                "Speaker is MALE: use masculine 1st-person Arabic predicates (e.g. أنا مستعد / أنا متأكد / أنا آسف).",
+            ),
+            subnova_core::GenderLabel::Plural => {
+                parts.push("Speaker is PLURAL: use plural 1st-person forms.")
+            }
+            subnova_core::GenderLabel::Unknown => {}
+        }
+    }
+    if let Some(ag) = cue.addressee_gender.filter(|g| g.is_known()) {
+        match ag {
+            subnova_core::GenderLabel::Female => parts.push(
+                "Addressee is FEMALE: use feminine 2nd-person Arabic pronouns, verbs, imperatives, and adjectives (e.g. أنتِ، اسمعي، هل أنتِ مستعدة؟).",
+            ),
+            subnova_core::GenderLabel::Male => parts.push(
+                "Addressee is MALE: use masculine 2nd-person Arabic pronouns, verbs, imperatives, and adjectives (e.g. أنتَ، اسمع، هل أنت مستعد؟).",
+            ),
+            subnova_core::GenderLabel::Plural => parts.push(
+                "Addressee is PLURAL: use plural 2nd-person Arabic forms (أنتم / اسمعوا).",
+            ),
+            subnova_core::GenderLabel::Unknown => {}
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("GENDER CORRECTION REQUIRED: {}", parts.join(" ")))
+    }
+}
+
 pub fn postprocess_translation(
     raw_tr: &str,
     source_text: &str,
     meta: &FormatMetadata,
     bidi_rlm_anchor: bool,
 ) -> String {
-    postprocess_translation_with_actors(raw_tr, source_text, meta, bidi_rlm_anchor, &[])
+    postprocess_translation_for_lang(raw_tr, source_text, meta, bidi_rlm_anchor, &[], "ar")
 }
 
 pub fn postprocess_translation_with_actors(
@@ -1366,9 +1459,23 @@ pub fn postprocess_translation_with_actors(
     bidi_rlm_anchor: bool,
     known_actors: &[String],
 ) -> String {
+    postprocess_translation_for_lang(raw_tr, source_text, meta, bidi_rlm_anchor, known_actors, "ar")
+}
+
+pub fn postprocess_translation_for_lang(
+    raw_tr: &str,
+    source_text: &str,
+    meta: &FormatMetadata,
+    bidi_rlm_anchor: bool,
+    known_actors: &[String],
+    target_lang: &str,
+) -> String {
     let sanitized = strip_leaked_actor_prefixes_with_actors(raw_tr, source_text, known_actors);
-    let mut restored = restore_formatting(&sanitized, source_text, meta);
-    if bidi_rlm_anchor && !restored.is_empty() {
+    let mut restored = restore_formatting_for_lang(&sanitized, source_text, meta, target_lang);
+    if bidi_rlm_anchor
+        && !restored.is_empty()
+        && subnova_core::languages::is_rtl_language(target_lang)
+    {
         restored = anchor_arabic_bidi(&restored);
     }
     restored
@@ -2185,5 +2292,90 @@ mod tests {
                 "real Arabic colon line must not be flagged: {tr}"
             );
         }
+    }
+
+    #[test]
+    fn detect_untranslated_reason_for_cue_flags_arabic_gender_mismatch_and_builds_directive() {
+        let male_addr_cue = SubtitleCue {
+            id: 1,
+            text: "Listen to me!".to_string(),
+            addressee_gender: Some(subnova_core::GenderLabel::Male),
+            ..Default::default()
+        };
+        assert_eq!(
+            detect_untranslated_reason_for_cue(&male_addr_cue, "اسمعي جيداً!", "Arabic", &[], false, true),
+            Some(UntranslatedReason::GenderMismatch)
+        );
+        // Zero false positives on ambiguous verb forms ("تكون"), neutral ("بخير"), quotes, and 3rd-person
+        assert_eq!(
+            detect_untranslated_reason_for_cue(&male_addr_cue, "هل تكون جاهزاً؟", "Arabic", &[], false, true),
+            None
+        );
+        assert_eq!(
+            detect_untranslated_reason_for_cue(&male_addr_cue, "هل أنت بخير؟", "Arabic", &[], false, true),
+            None
+        );
+        assert_eq!(
+            detect_untranslated_reason_for_cue(&male_addr_cue, "قالت: «اسمعي جيداً!»", "Arabic", &[], false, true),
+            None
+        );
+        // Non-Arabic targets bypass Arabic morphological gender check
+        assert_eq!(
+            detect_untranslated_reason_for_cue(&male_addr_cue, "Escúchame bien.", "Spanish", &[], false, true),
+            None
+        );
+
+        let female_spk_cue = SubtitleCue {
+            id: 2,
+            text: "I am ready.".to_string(),
+            speaker_gender: Some(subnova_core::GenderLabel::Female),
+            addressee_gender: Some(subnova_core::GenderLabel::Male),
+            ..Default::default()
+        };
+        assert_eq!(
+            detect_untranslated_reason_for_cue(&female_spk_cue, "أنا مستعد.", "Arabic", &[], false, true),
+            Some(UntranslatedReason::GenderMismatch)
+        );
+        let dir = build_gender_correction_directive(&female_spk_cue).expect("directive");
+        assert!(dir.contains("Speaker is FEMALE"));
+        assert!(dir.contains("Addressee is MALE"));
+    }
+
+    #[test]
+    fn non_arabic_target_rejects_wrong_script_and_respects_keep_original_glossary() {
+        let glossary = vec![GlossaryEntry {
+            term: "SubNova".to_string(),
+            target: "SubNova".to_string(),
+            keep_original: true,
+            ..Default::default()
+        }];
+
+        // Arabic target using native/dialect name still uses Arabic validation via is_arabic_language
+        assert_eq!(
+            detect_untranslated_reason("Hello world", "Hello there", "العربية", &[]),
+            Some(UntranslatedReason::NoArabicText)
+        );
+        // Non-Arabic target (Japanese/Russian) rejects wrong-script output
+        assert_eq!(
+            detect_untranslated_reason("Good morning", "Good day", "ja", &[]),
+            Some(UntranslatedReason::UntranslatedRemnant)
+        );
+        assert_eq!(
+            detect_untranslated_reason("Good morning", "おはようございます", "ja", &[]),
+            None
+        );
+        assert_eq!(
+            detect_untranslated_reason("Hello world", "Hola mundo", "ru", &[]),
+            Some(UntranslatedReason::UntranslatedRemnant)
+        );
+        assert_eq!(
+            detect_untranslated_reason("Hello world", "Привет мир", "ru", &[]),
+            None
+        );
+        // Whitelisted keep_original glossary term is allowed on non-Arabic target
+        assert_eq!(
+            detect_untranslated_reason("Welcome to SubNova", "SubNova", "ja", &glossary),
+            None
+        );
     }
 }

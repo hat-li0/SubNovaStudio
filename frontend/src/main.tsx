@@ -9,6 +9,7 @@ import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/600.css';
 import App from './App';
 import ErrorBoundary from './components/common/ErrorBoundary';
+import { translate, useI18nStore } from './store/i18nStore';
 import './index.css';
 
 // Global error banner helper for desktop environment without visible DevTools console
@@ -45,6 +46,7 @@ function showGlobalErrorToast(message: string) {
 
   const closeBtn = document.createElement('button');
   closeBtn.textContent = '✕';
+  closeBtn.setAttribute('aria-label', translate('toastCloseAria'));
   closeBtn.style.background = 'none';
   closeBtn.style.border = 'none';
   closeBtn.style.color = '#fca5a5';
@@ -61,15 +63,15 @@ function showGlobalErrorToast(message: string) {
 
 // Capture unhandled asynchronous promise rejections and errors
 window.addEventListener('unhandledrejection', (event) => {
-  const msg = event.reason?.message || String(event.reason || 'Unhandled Promise Rejection');
+  const msg = event.reason?.message || String(event.reason || translate('unknownError'));
   console.error('Unhandled Promise Rejection:', event.reason);
-  showGlobalErrorToast(`Background error: ${msg}`);
+  showGlobalErrorToast(translate('globalBackgroundError', { message: msg }));
 });
 
 window.addEventListener('error', (event) => {
-  const msg = event.error?.message || event.message || 'Global application error';
+  const msg = event.error?.message || event.message || translate('unknownError');
   console.error('Global Error Captured:', event.error || event.message);
-  showGlobalErrorToast(`Runtime error: ${msg}`);
+  showGlobalErrorToast(translate('globalRuntimeError', { message: msg }));
 });
 
 const rootElement = document.getElementById('root');
@@ -78,17 +80,36 @@ if (!rootElement) {
   console.error('Critical Error: Failed to locate #root DOM element for SubNova Studio.');
   const fallback = document.createElement('div');
   fallback.id = 'root';
+  fallback.dir = useI18nStore.getState().dir;
   fallback.style.padding = '2rem';
   fallback.style.color = '#F3F4F6';
   fallback.style.background = '#0A0B0E';
   fallback.style.fontFamily = '"IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif';
-  fallback.innerHTML = `
-    <h2>Failed to locate #root DOM element for SubNova Studio.</h2>
-    <p style="color:#9CA3AF;margin-top:0.5rem;">The application DOM container was not found. Please reload or restart the application.</p>
-    <button onclick="window.location.reload()" style="margin-top:1rem;padding:8px 16px;background:#38BDF8;color:#06131C;border:none;border-radius:6px;cursor:pointer;font-weight:600;">
-      Reload Application
-    </button>
-  `;
+
+  const heading = document.createElement('h2');
+  heading.textContent = translate('rootMissingTitle');
+  fallback.appendChild(heading);
+
+  const desc = document.createElement('p');
+  desc.style.color = '#9CA3AF';
+  desc.style.marginTop = '0.5rem';
+  desc.textContent = translate('rootMissingDesc');
+  fallback.appendChild(desc);
+
+  const reloadBtn = document.createElement('button');
+  reloadBtn.type = 'button';
+  reloadBtn.textContent = translate('rootMissingReloadBtn');
+  reloadBtn.style.marginTop = '1rem';
+  reloadBtn.style.padding = '8px 16px';
+  reloadBtn.style.background = '#38BDF8';
+  reloadBtn.style.color = '#06131C';
+  reloadBtn.style.border = 'none';
+  reloadBtn.style.borderRadius = '6px';
+  reloadBtn.style.cursor = 'pointer';
+  reloadBtn.style.fontWeight = '600';
+  reloadBtn.onclick = () => window.location.reload();
+  fallback.appendChild(reloadBtn);
+
   document.body.appendChild(fallback);
   throw new Error('Failed to locate #root DOM element');
 }

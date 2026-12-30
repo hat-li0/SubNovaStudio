@@ -6,6 +6,14 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { useWorksStore } from '../../store/worksStore';
 import { isUntranslatedCue } from '../../core/translationStatus';
+import {
+  getLanguageDirection,
+  getLanguageLabel,
+  isArabicLanguage,
+  isAutoLanguage,
+  isRtlLanguage,
+  TextDirection,
+} from '../../core/languages';
 import { SubtitleCue, QAWarning, WorkCharacter } from '../../core/types';
 import { Clock, Sparkles, FolderOpen, Plus } from 'lucide-react';
 import { SubtitleGridRow } from './SubtitleGridRow';
@@ -47,6 +55,7 @@ interface IncrementalStatsCache {
   glossary: typeof EMPTY_CHARACTERS | unknown;
   skipSongs: boolean;
   skipSigns: boolean;
+  sourceLang: string;
   targetLang: string;
   flags: Map<number, CueStatFlags>;
   untranslatedIds: Set<number>;
@@ -64,6 +73,7 @@ interface Props {
 export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) => {
   const parentRef = useRef<HTMLDivElement>(null);
   const currentProject = useProjectStore((s) => s.currentProject);
+  const detectedSourceLang = useProjectStore((s) => s.detectedSourceLang);
   const cues = useProjectStore((s) => s.cues);
   const filterMode = useProjectStore((s) => s.gridFilterMode);
   const setFilterMode = useProjectStore((s) => s.setGridFilterMode);
@@ -83,6 +93,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
   const seekTo = usePlayerStore((s) => s.seekTo);
   const arabicFont = usePlayerStore((s) => s.arabicFont);
   const t = useI18nStore((s) => s.t);
+  const locale = useI18nStore((s) => s.locale);
   const linkedWork = useWorksStore((s) => s.linkedWork);
   const workCharacters = useMemo(() => linkedWork?.characters || EMPTY_CHARACTERS, [linkedWork]);
 
@@ -139,7 +150,17 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
 
   const skipSongs = config.skip_songs ?? true;
   const skipSigns = Boolean(config.skip_signs);
-  const targetLang = config.target_lang || 'Arabic';
+  const rawSourceLang = currentProject?.source_lang || config.source_lang || 'English';
+  const effectiveSourceLang =
+    isAutoLanguage(rawSourceLang) && detectedSourceLang ? detectedSourceLang : rawSourceLang;
+  const sourceLang = isAutoLanguage(effectiveSourceLang) ? 'English' : effectiveSourceLang;
+  const targetLang = currentProject?.target_lang || config.target_lang || 'Arabic';
+  const sourceDir: TextDirection = getLanguageDirection(sourceLang);
+  const targetDir: TextDirection = getLanguageDirection(targetLang);
+  const sourceUsesArabicFont = isArabicLanguage(sourceLang) || isRtlLanguage(sourceLang);
+  const targetUsesArabicFont = isArabicLanguage(targetLang) || isRtlLanguage(targetLang);
+  const sourceHeaderLabel = getLanguageLabel(effectiveSourceLang, locale);
+  const targetHeaderLabel = getLanguageLabel(targetLang, locale);
   const glossary = currentProject?.glossary;
 
   const statsCacheRef = useRef<IncrementalStatsCache | null>(null);
@@ -152,6 +173,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
       prev.glossary === glossary &&
       prev.skipSongs === skipSongs &&
       prev.skipSigns === skipSigns &&
+      prev.sourceLang === sourceLang &&
       prev.targetLang === targetLang;
 
     let untranslated = 0;
@@ -190,7 +212,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
         if (prevCue.review_status === 'flagged') flagged--;
         if (prevCue.review_status === 'locked') locked--;
 
-        const isUntr = isUntranslatedCue(nextCue, glossary, skipSongs, skipSigns, targetLang);
+        const isUntr = isUntranslatedCue(nextCue, glossary, skipSongs, skipSigns, targetLang, sourceLang);
         const isSign = isSignCue(nextCue);
         flagsMap.set(nextCue.id, { untranslated: isUntr, isSign });
         if (isUntr) {
@@ -210,7 +232,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
       flagsMap = new Map<number, CueStatFlags>();
       for (let i = 0; i < cues.length; i++) {
         const c = cues[i];
-        const isUntr = isUntranslatedCue(c, glossary, skipSongs, skipSigns, targetLang);
+        const isUntr = isUntranslatedCue(c, glossary, skipSongs, skipSigns, targetLang, sourceLang);
         const isSign = isSignCue(c);
         flagsMap.set(c.id, { untranslated: isUntr, isSign });
         if (isUntr) {
@@ -231,6 +253,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
       glossary,
       skipSongs,
       skipSigns,
+      sourceLang,
       targetLang,
       flags: flagsMap,
       untranslatedIds: untranslatedSet,
@@ -259,7 +282,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
       signIds: signSet,
       cueById: byId,
     };
-  }, [cues, warningsByCueId, isSignCue, glossary, skipSongs, skipSigns, targetLang]);
+  }, [cues, warningsByCueId, isSignCue, glossary, skipSongs, skipSigns, sourceLang, targetLang]);
 
   const deferredSearchTerm = useDeferredValue(searchTerm);
 
@@ -415,7 +438,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
         <label className="flex items-center gap-2 cursor-pointer min-h-[24px]">
           <input
             type="checkbox"
-            aria-label="Select all cues"
+            aria-label={t('gridSelectAllAria')}
             checked={selectedCueIds.length === cues.length && cues.length > 0}
             onChange={(e) => (e.target.checked ? selectAllCues() : clearSelection())}
             className="rounded-badge border-studio-border bg-studio-hover accent-accent-primary cursor-pointer"
@@ -448,7 +471,7 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
         <div className="flex items-center justify-center">
           <input
             type="checkbox"
-            aria-label="Select all cues"
+            aria-label={t('gridSelectAllAria')}
             checked={selectedCueIds.length === cues.length && cues.length > 0}
             onChange={(e) => (e.target.checked ? selectAllCues() : clearSelection())}
             className="rounded-badge border-studio-border bg-studio-hover accent-accent-primary cursor-pointer"
@@ -458,8 +481,8 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
         <div>{t('colStart')}</div>
         <div>{t('colEnd')}</div>
         <div className="text-center">{t('colDur')}</div>
-        <div className="flex items-center gap-2 pe-3">
-          <span>{t('colSource')}</span>
+        <div className="flex items-center gap-2 pe-3 text-start min-w-0">
+          <span className="truncate">{t('colSourceWithLang', { lang: sourceHeaderLabel })}</span>
           {activeTranslatingCueIds.length > 0 && (
             <button
               type="button"
@@ -475,7 +498,9 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
             </button>
           )}
         </div>
-        <div className="text-start md:border-s md:border-studio-border-subtle md:ps-3">{t('colTarget')}</div>
+        <div className="text-start md:border-s md:border-studio-border-subtle md:ps-3 truncate">
+          {t('colTargetWithLang', { lang: targetHeaderLabel })}
+        </div>
         <div className="text-center">{t('colCps')}</div>
         <div className="text-center">{t('colStatus')}</div>
       </div>
@@ -555,6 +580,10 @@ export const BilingualSubtitleGrid: React.FC<Props> = ({ onOpenProjectsHub }) =>
                   isTranslating={translatingSet.has(cue.id)}
                   warnings={warningsByCueId.get(cue.id) || EMPTY_WARNINGS}
                   arabicFont={arabicFont}
+                  sourceDir={sourceDir}
+                  targetDir={targetDir}
+                  sourceUsesArabicFont={sourceUsesArabicFont}
+                  targetUsesArabicFont={targetUsesArabicFont}
                   totalCues={filteredCues.length}
                   workCharacters={workCharacters}
                   onRowClick={handleRowClick}

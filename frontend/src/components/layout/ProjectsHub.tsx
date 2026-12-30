@@ -4,12 +4,15 @@ import { usePlayerStore } from '../../store/playerStore';
 import { api } from '../../services/api';
 import { MediaTrack } from '../../core/types';
 import { getDemoCues, getDemoGlossary } from '../../core/demoProject';
+import { isAutoLanguage, resolveNonSelfTargetLang } from '../../core/languages';
 import { RecentProjectsList } from './RecentProjectsList';
 import { FolderOpen, Plus, Upload, Sparkles, X, Loader2, Layers, AlertCircle } from 'lucide-react';
 import { useBatchStore } from '../../store/batchStore';
+import { useSettingsStore } from '../../store/settingsStore';
 import { useTaskStore, createTaskId } from '../../store/taskStore';
 import { useToastStore } from '../../store/toastStore';
 import { useI18nStore } from '../../store/i18nStore';
+import { LanguageSelectorBar } from '../common/LanguageSelectorBar';
 import { ingestFileFlow, isDesktopRuntime, openLocalPathFlow, runBackgroundWaveformExtraction } from '../../services/mediaTasks';
 
 interface PendingDropFile {
@@ -34,6 +37,7 @@ export const ProjectsHub: React.FC<Props> = ({
   onConsumePendingDrop,
 }) => {
   const { currentProject, setProject } = useProjectStore();
+  const config = useSettingsStore((s) => s.config);
   const { setVideoSrc, setAudioSrc, setDurationMs, setCurrentTimeMs, setIsPlaying } = usePlayerStore();
   const resetPlayerState = () => {
     setVideoSrc(null);
@@ -43,7 +47,46 @@ export const ProjectsHub: React.FC<Props> = ({
     setIsPlaying(false);
   };
   const t = useI18nStore((s) => s.t);
-  const locale = useI18nStore((s) => s.locale);
+
+  const [newSourceLang, setNewSourceLang] = useState(
+    () => useSettingsStore.getState().config.source_lang || 'English'
+  );
+  const [newTargetLang, setNewTargetLang] = useState(() => {
+    const cfg = useSettingsStore.getState().config;
+    const initSource = cfg.source_lang || 'English';
+    const rawTarget = cfg.target_lang || 'Arabic';
+    const safeTarget = isAutoLanguage(rawTarget) ? 'Arabic' : rawTarget;
+    return resolveNonSelfTargetLang(initSource, safeTarget) ?? safeTarget;
+  });
+
+  const handleChangeNewSourceLang = (source_lang: string) => {
+    const nextSource = (source_lang || '').trim() || 'auto';
+    const adjustedTarget = resolveNonSelfTargetLang(nextSource, newTargetLang);
+    const nextTarget = adjustedTarget ?? (newTargetLang || 'Arabic');
+    setNewSourceLang(nextSource);
+    setNewTargetLang(nextTarget);
+  };
+
+  const handleChangeNewTargetLang = (target_lang: string) => {
+    const trimmed = (target_lang || '').trim();
+    const nextTarget = !trimmed || isAutoLanguage(trimmed) ? 'Arabic' : trimmed;
+    const adjustedSource = resolveNonSelfTargetLang(nextTarget, newSourceLang);
+    const nextSource = adjustedSource ?? (newSourceLang || 'English');
+    setNewSourceLang(nextSource);
+    setNewTargetLang(nextTarget);
+  };
+
+  const handleSwapNewLanguages = () => {
+    const resolvedSource = isAutoLanguage(newSourceLang) ? 'English' : newSourceLang;
+    const nextSource = (newTargetLang || '').trim() || 'Arabic';
+    let nextTarget = resolvedSource;
+    const adjustedTarget = resolveNonSelfTargetLang(nextSource, nextTarget);
+    if (adjustedTarget) {
+      nextTarget = adjustedTarget;
+    }
+    setNewSourceLang(nextSource);
+    setNewTargetLang(nextTarget);
+  };
 
   const [projects, setProjects] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -60,18 +103,22 @@ export const ProjectsHub: React.FC<Props> = ({
       const list = await api.getProjects();
       setProjects(list);
     } catch (e: any) {
-      setErrorMessage(
-        locale === 'ar'
-          ? `تعذّر تحميل المشاريع: ${e.message}`
-          : `Failed to load projects: ${e.message}`
-      );
+      setErrorMessage(t('hubLoadProjectsFailed', { error: e.message }));
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    if (isOpen) loadProjects();
+    if (isOpen) {
+      const cfg = useSettingsStore.getState().config;
+      const initSource = cfg.source_lang || 'English';
+      const rawTarget = cfg.target_lang || 'Arabic';
+      const safeTarget = isAutoLanguage(rawTarget) ? 'Arabic' : rawTarget;
+      setNewSourceLang(initSource);
+      setNewTargetLang(resolveNonSelfTargetLang(initSource, safeTarget) ?? safeTarget);
+      loadProjects();
+    }
   }, [isOpen]);
 
   useEffect(() => {
@@ -112,36 +159,32 @@ export const ProjectsHub: React.FC<Props> = ({
     } catch (e: any) {
       useTaskStore
         .getState()
-        .failTask(
-          taskId,
-          e?.message || (locale === 'ar' ? 'تعذّر تحميل المشروع' : 'Failed to load project')
-        );
+        .failTask(taskId, e?.message || t('hubLoadProjectFailed'));
       // Remove stale/missing project from local state
       setProjects((prev) => prev.filter((p) => p.id !== projId));
-      setErrorMessage(
-        locale === 'ar'
-          ? `المشروع لم يعد موجوداً أو تعذّر تحميله: ${e.message}`
-          : `Project no longer exists or could not be loaded: ${e.message}`
-      );
+      setErrorMessage(t('hubProjectMissingErr', { error: e.message }));
     }
   };
 
   const handleCreateNew = async () => {
     const name =
       newProjectName.trim() ||
-      (locale === 'ar' ? `مشروع ${projects.length + 1}` : `Project ${projects.length + 1}`);
+      t('hubDefaultProjectName', { num: projects.length + 1 });
     setErrorMessage(null);
     try {
       await useProjectStore.getState().flushPendingSave();
-      const newP = await api.createProject(name);
+      const newP = await api.createProject(
+        name,
+        newSourceLang || 'English',
+        newTargetLang || 'Arabic',
+        config.style_preset || 'modern_standard_arabic'
+      );
       setProject(newP);
       resetPlayerState();
       setNewProjectName('');
       onClose();
     } catch (e: any) {
-      setErrorMessage(
-        locale === 'ar' ? `تعذّر إنشاء المشروع: ${e.message}` : `Creation failed: ${e.message}`
-      );
+      setErrorMessage(t('hubCreateProjectFailed', { error: e.message }));
     }
   };
 
@@ -155,9 +198,7 @@ export const ProjectsHub: React.FC<Props> = ({
       }
       setProjects((prev) => prev.filter((p) => p.id !== projId));
     } catch (err: any) {
-      setErrorMessage(
-        locale === 'ar' ? `تعذّر الحذف: ${err.message}` : `Delete failed: ${err.message}`
-      );
+      setErrorMessage(t('hubDeleteProjectFailed', { error: err.message }));
     }
   };
 
@@ -179,6 +220,8 @@ export const ProjectsHub: React.FC<Props> = ({
         parentDir,
         droppedAtMs,
         ingestMode,
+        sourceLang: newSourceLang,
+        targetLang: newTargetLang,
         onOpenExtractor,
         onSuccessClose: onClose,
         onError: (msg) => setErrorMessage(msg),
@@ -296,6 +339,8 @@ export const ProjectsHub: React.FC<Props> = ({
         parentDir,
         fileBlob: file,
         ingestMode: nativePath ? 'native_drop' : 'http_upload',
+        sourceLang: newSourceLang,
+        targetLang: newTargetLang,
         onOpenExtractor,
         onSuccessClose: onClose,
         onError: (msg) => setErrorMessage(msg),
@@ -314,9 +359,7 @@ export const ProjectsHub: React.FC<Props> = ({
       if (!res.file_path || !res.filename) return;
       await handleOpenLocalPath(res.file_path, res.filename, res.parent_dir || undefined, undefined, 'file_dialog');
     } catch (err: any) {
-      setErrorMessage(
-        locale === 'ar' ? `تعذّر فتح الملف: ${err.message}` : `Could not open file: ${err.message}`
-      );
+      setErrorMessage(t('hubOpenFileFailed', { error: err.message }));
     } finally {
       setIsBrowsing(false);
     }
@@ -337,11 +380,7 @@ export const ProjectsHub: React.FC<Props> = ({
     });
     try {
       await useProjectStore.getState().flushPendingSave();
-      const p = await api.createProject(
-        locale === 'ar'
-          ? 'تجريبي: ترجمة Cyberpunk 2077'
-          : 'Demo: Cyberpunk 2077 Subtitles'
-      );
+      const p = await api.createProject(t('hubDemoProjectTitle'));
       p.cues = getDemoCues() as any;
       p.glossary = getDemoGlossary() as any;
       await api.updateProject(p);
@@ -352,15 +391,8 @@ export const ProjectsHub: React.FC<Props> = ({
     } catch (err: any) {
       useTaskStore
         .getState()
-        .failTask(
-          taskId,
-          err?.message || (locale === 'ar' ? 'تعذّر تحميل المشروع التجريبي' : 'Failed to load demo')
-        );
-      setErrorMessage(
-        locale === 'ar'
-          ? `تعذّر تحميل المشروع التجريبي: ${err.message}`
-          : `Failed to load demo: ${err.message}`
-      );
+        .failTask(taskId, err?.message || t('hubLoadDemoFailed'));
+      setErrorMessage(t('hubLoadDemoFailedWithErr', { error: err.message }));
     } finally {
       setIsLoading(false);
     }
@@ -374,20 +406,30 @@ export const ProjectsHub: React.FC<Props> = ({
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-obsidian-border bg-obsidian-hover/50">
           <div className="flex items-center gap-2.5 text-studio-primary font-semibold text-base">
-            <FolderOpen className="w-5 h-5 text-indigo-400" />
+            <FolderOpen className="w-5 h-5 text-accent-primary" />
             <span>{t('projectsHubTitle')}</span>
           </div>
-          <button onClick={onClose} className="p-1 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-studio-elevated">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('closeBtn')}
+            className="p-1 rounded-control text-studio-secondary hover:text-studio-primary hover:bg-studio-elevated"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Error Banner */}
         {errorMessage && (
-          <div className="mx-6 mt-4 p-3 rounded-lg bg-rose-950/70 border border-rose-800/60 text-rose-300 text-xs flex items-center gap-2">
+          <div className="mx-6 mt-4 p-3 rounded-panel bg-status-danger/15 border border-status-danger/40 text-status-danger text-xs flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span className="flex-1">{errorMessage}</span>
-            <button onClick={() => setErrorMessage(null)} className="text-rose-400 hover:text-status-danger">
+            <button
+              type="button"
+              onClick={() => setErrorMessage(null)}
+              aria-label={t('closeBtn')}
+              className="text-status-danger/80 hover:text-status-danger"
+            >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -395,6 +437,17 @@ export const ProjectsHub: React.FC<Props> = ({
 
         {/* Content Body */}
         <div className="p-6 flex flex-col gap-5 overflow-y-auto">
+          {/* Source & Target Language Selector Bar */}
+          <LanguageSelectorBar
+            sourceLang={newSourceLang}
+            targetLang={newTargetLang}
+            onChangeSource={handleChangeNewSourceLang}
+            onChangeTarget={handleChangeNewTargetLang}
+            onSwap={handleSwapNewLanguages}
+            disabled={isUploading}
+            compact
+          />
+
           {/* Instant Drag-and-Drop Zone */}
           <div
             onDragEnter={handleDragEnter}
@@ -402,39 +455,30 @@ export const ProjectsHub: React.FC<Props> = ({
             onDragLeave={handleDragLeave}
             onDrop={handleDropFiles}
             onClick={() => { if (!isUploading) handleNativeBrowseFile(); }}
-            className={`border-2 border-dashed p-6 rounded-xl flex flex-col items-center justify-center gap-2 text-center transition-colors cursor-pointer group ${
+            className={`border-2 border-dashed p-6 rounded-panel flex flex-col items-center justify-center gap-2 text-center transition-colors cursor-pointer group ${
               isDraggingOver
-                ? 'border-indigo-500 bg-indigo-950/20'
-                : 'border-obsidian-border hover:border-indigo-500/70 bg-obsidian-canvas'
+                ? 'border-accent-primary bg-accent-soft'
+                : 'border-obsidian-border hover:border-accent-primary/70 bg-obsidian-canvas'
             }`}
           >
             {isUploading ? (
               <div className="flex flex-col items-center gap-1.5">
-                <Loader2 className="w-8 h-8 text-indigo-400 animate-spin" />
-                {importStage && <span className="text-xs text-indigo-300 font-medium">{importStage}</span>}
+                <Loader2 className="w-8 h-8 text-accent-primary animate-spin" />
+                {importStage && <span className="text-xs text-accent-primary font-medium">{importStage}</span>}
               </div>
             ) : (
-              <div className="w-12 h-12 rounded-full bg-obsidian-hover flex items-center justify-center text-indigo-400 group-hover:scale-105 transition-transform">
+              <div className="w-12 h-12 rounded-full bg-obsidian-hover flex items-center justify-center text-accent-primary group-hover:scale-105 transition-transform">
                 <Upload className="w-6 h-6" />
               </div>
             )}
             <p className="font-semibold text-studio-primary text-sm">
-              {locale === 'ar'
-                ? 'اسحب وأفلت ملف فيديو أو ترجمة هنا'
-                : 'Drag & Drop Video or Subtitle File Here'}
+              {t('hubDragDropTitle')}
             </p>
             <p className="text-xs text-studio-muted max-w-sm">
-              {locale === 'ar' ? (
-                <>
-                  يدعم <span className="font-mono text-studio-secondary ltr-isolated">.mkv, .mp4, .webm</span> و{' '}
-                  <span className="font-mono text-studio-secondary ltr-isolated">.srt, .ass, .vtt</span>
-                </>
-              ) : (
-                <>
-                  Supports <span className="font-mono text-studio-secondary">.mkv, .mp4, .webm</span> and{' '}
-                  <span className="font-mono text-studio-secondary">.srt, .ass, .vtt</span>
-                </>
-              )}
+              {t('hubDragDropFormatsPrefix')}{' '}
+              <span dir="ltr" className="font-mono text-studio-secondary ltr-isolated">.mkv, .mp4, .webm</span>{' '}
+              {t('hubDragDropFormatsAnd')}{' '}
+              <span dir="ltr" className="font-mono text-studio-secondary ltr-isolated">.srt, .ass, .vtt</span>
             </p>
             <div className="flex items-center gap-2 mt-1">
               <button
@@ -443,7 +487,7 @@ export const ProjectsHub: React.FC<Props> = ({
                   e.stopPropagation();
                   handleNativeBrowseFile();
                 }}
-                className="px-3 py-1.5 rounded-lg bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-indigo-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                className="px-3 py-1.5 rounded-control bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-accent-primary text-xs font-medium flex items-center gap-1.5 transition-colors"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span>{t('hubBrowseFile')}</span>
@@ -455,9 +499,9 @@ export const ProjectsHub: React.FC<Props> = ({
                   onClose();
                   useBatchStore.getState().openModal();
                 }}
-                className="px-3 py-1.5 rounded-lg bg-indigo-950/50 hover:bg-indigo-900/50 border border-indigo-800/40 text-indigo-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                className="px-3 py-1.5 rounded-control bg-accent-soft hover:bg-accent-primary/25 border border-accent-primary/40 text-accent-primary text-xs font-medium flex items-center gap-1.5 transition-colors"
               >
-                <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                <Layers className="w-3.5 h-3.5 text-accent-primary" />
                 <span>{t('hubBatchFolder')}</span>
               </button>
             </div>
@@ -469,22 +513,25 @@ export const ProjectsHub: React.FC<Props> = ({
               type="text"
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
-              placeholder={locale === 'ar' ? 'اسم المشروع الجديد...' : 'New project name...'}
-              className="flex-1 bg-obsidian-hover border border-obsidian-border rounded-md px-3 py-2 text-studio-primary text-xs outline-none focus:border-indigo-500"
+              placeholder={t('hubNewProjectPlaceholder')}
+              aria-label={t('hubNewProjectPlaceholder')}
+              className="flex-1 bg-obsidian-hover border border-obsidian-border rounded-control px-3 py-2 text-studio-primary text-xs outline-none focus:border-accent-primary"
             />
             <button
+              type="button"
               onClick={handleCreateNew}
-              className="px-4 py-2 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs flex items-center gap-1.5 transition-colors"
+              className="px-4 py-2 rounded-control bg-accent-primary hover:bg-accent-hover text-accent-ink font-bold text-xs flex items-center gap-1.5 transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{t('projectsHubCreateBtn')}</span>
             </button>
             <button
+              type="button"
               onClick={handleLoadDemo}
-              className="px-3 py-2 rounded-md bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-indigo-300 font-medium text-xs flex items-center gap-1.5 transition-colors"
-              title={locale === 'ar' ? 'تحميل مشروع تجريبي جاهز' : 'Load preloaded sample project'}
+              className="px-3 py-2 rounded-control bg-obsidian-hover hover:bg-studio-elevated border border-obsidian-border text-accent-primary font-medium text-xs flex items-center gap-1.5 transition-colors"
+              title={t('hubLoadDemoTooltip')}
             >
-              <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+              <Sparkles className="w-3.5 h-3.5 text-accent-primary" />
               <span>{t('projectsHubLoadDemoBtn')}</span>
             </button>
           </div>

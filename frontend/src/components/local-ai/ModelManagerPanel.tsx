@@ -198,15 +198,13 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
       if (feedback.tone === 'success') {
         return {
           tone: feedback.tone,
-          title: isAr
-            ? `تم استيراد النموذج بنجاح: ${feedback.entry.display_name}`
-            : `Model imported successfully: ${feedback.entry.display_name}`,
+          title: t('mgrImportSuccessTitle', { name: feedback.entry.display_name }),
           detail: getCompatibilityHint(feedback.entry, locale),
         };
       }
       return {
         tone: feedback.tone,
-        title: isAr ? 'تعذر استيراد ملف GGUF' : 'Could not import GGUF file',
+        title: t('mgrImportErrorTitle'),
         detail: formatLocalAiError(feedback.error),
       };
     }
@@ -214,19 +212,13 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
       if (feedback.tone === 'success') {
         return {
           tone: feedback.tone,
-          title: isAr
-            ? `تم تفعيل النموذج بنجاح: ${feedback.entry.display_name}`
-            : `Model activated successfully: ${feedback.entry.display_name}`,
-          detail: isAr
-            ? 'المحرك المدمج جاهز للعمل على هذا النموذج.'
-            : 'The embedded engine is ready to run this model.',
+          title: t('mgrActivateSuccessTitle', { name: feedback.entry.display_name }),
+          detail: t('mgrActivateSuccessDetail'),
         };
       }
       return {
         tone: feedback.tone,
-        title: isAr
-          ? 'تعذر تفعيل النموذج المحدد'
-          : 'Could not activate the selected model',
+        title: t('mgrActivateErrorTitle'),
         detail: formatLocalAiError(feedback.error),
       };
     }
@@ -235,20 +227,16 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
         tone: feedback.tone,
         title:
           feedback.source === 'catalog'
-            ? isAr
-              ? 'تم حذف النموذج وتحرير المساحة بنجاح'
-              : 'Model deleted and disk space freed'
-            : isAr
-              ? 'تمت إزالة النموذج من القائمة بنجاح'
-              : 'Model removed from the list',
+            ? t('mgrDeleteCatalogSuccess')
+            : t('mgrRemoveListSuccess'),
       };
     }
     return {
       tone: feedback.tone,
-      title: isAr ? 'تعذر حذف النموذج' : 'Could not delete model',
+      title: t('mgrDeleteErrorTitle'),
       detail: formatLocalAiError(feedback.error),
     };
-  }, [feedback, isAr, locale]);
+  }, [feedback, locale, t]);
 
   const loadErrorMessage = loadError !== null ? formatLocalAiError(loadError) : null;
   const isBusy = isImporting || activatingId !== null || deletingId !== null;
@@ -256,7 +244,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
 
   return (
     <section
-      aria-label={isAr ? 'إدارة النماذج المحلية المثبتة' : 'Manage installed local models'}
+      aria-label={t('mgrSectionAria')}
       className={`rounded-panel border border-studio-border bg-studio-surface text-studio-primary ${
         compact ? 'p-3.5 space-y-3' : 'p-5 space-y-4'
       }`}
@@ -265,7 +253,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-studio-border pb-3">
         <div className="space-y-1">
           <h2 className={`text-base font-bold text-studio-primary ${arTextClass}`}>
-            {isAr ? 'إدارة النماذج المثبتة' : 'Installed Models'}
+            {t('mgrHeaderTitle')}
           </h2>
           <div className="flex items-center gap-2 text-xs text-studio-secondary">
             <HardDrive className="h-3.5 w-3.5 shrink-0 text-accent-primary" aria-hidden="true" />
@@ -281,8 +269,8 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
             type="button"
             onClick={() => void loadModels(true)}
             disabled={isLoading || isBusy}
-            aria-label={isAr ? 'تحديث قائمة النماذج' : 'Refresh model list'}
-            title={isAr ? 'تحديث قائمة النماذج' : 'Refresh model list'}
+            aria-label={t('mgrRefreshAria')}
+            title={t('mgrRefreshAria')}
             className="inline-flex min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] items-center justify-center rounded-control border border-studio-border bg-studio-elevated text-studio-secondary transition-colors duration-150 ease-out hover:border-studio-border-strong hover:bg-studio-hover hover:text-studio-primary disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
           >
             <RefreshCw
@@ -319,9 +307,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
             aria-hidden="true"
           />
           <span className={`font-semibold ${arTextClass}`}>
-            {isAr
-              ? 'جاري تجهيز المحرك وتشغيل النموذج...'
-              : 'Preparing engine and starting model...'}
+            {t('mgrPreparingStartingBanner')}
           </span>
         </div>
       )}
@@ -363,7 +349,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            aria-label={isAr ? 'إغلاق التنبيه' : 'Dismiss notification'}
+            aria-label={t('mgrDismissNoticeAria')}
             className="rounded-control p-1.5 text-studio-secondary transition-colors duration-150 ease-out hover:bg-studio-hover hover:text-studio-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -389,23 +375,15 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
       {isLoading ? (
         <div className="flex items-center justify-center gap-2.5 py-8 text-sm text-studio-secondary">
           <Loader2 className="h-4 w-4 animate-spin text-accent-primary" aria-hidden="true" />
-          <span>
-            {isAr
-              ? 'جاري تحميل قائمة النماذج المثبتة...'
-              : 'Loading installed models...'}
-          </span>
+          <span>{t('mgrLoadingModels')}</span>
         </div>
       ) : models.length === 0 && !loadErrorMessage ? (
         <div className="rounded-panel border border-dashed border-studio-border bg-studio-canvas/60 px-4 py-7 text-center space-y-1.5">
           <p className={`text-sm font-semibold text-studio-primary ${arTextClass}`}>
-            {isAr
-              ? 'لا توجد نماذج محلية مثبتة حالياً'
-              : 'No local models installed yet'}
+            {t('mgrEmptyTitle')}
           </p>
           <p className={`text-xs text-studio-secondary ${arTextClass}`}>
-            {isAr
-              ? 'يمكنك تثبيت نموذج من الكتالوج أو استيراد ملف GGUF محفوظ على جهازك مباشرة.'
-              : 'Install a model from the catalog or import a GGUF file saved on your PC.'}
+            {t('mgrEmptyDesc')}
           </p>
         </div>
       ) : (
@@ -500,7 +478,7 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
                       {isActivating ? (
                         <>
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          <span>{isAr ? 'جاري التشغيل...' : 'Starting...'}</span>
+                          <span>{t('mgrStartingBtn')}</span>
                         </>
                       ) : entry.is_active ? (
                         <>
@@ -536,23 +514,19 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
                 {isConfirmingDelete && (
                   <div
                     role="region"
-                    aria-label={isAr ? 'تأكيد حذف النموذج' : 'Confirm model deletion'}
+                    aria-label={t('mgrConfirmDeleteAria')}
                     className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-control border border-status-danger/35 bg-status-danger/10 px-3 py-2.5 text-xs"
                   >
                     <p className={`text-studio-primary ${arTextClass}`}>
                       {entry.source === 'catalog' ? (
                         <>
-                          {isAr
-                            ? 'سيُحذف الملف من القرص وتُحرّر مساحة '
-                            : 'This will delete the file from disk and free '}
+                          {t('mgrDeleteDiskPrefix')}{' '}
                           <span dir="ltr" className="ltr-isolated tabular-nums font-mono font-bold text-studio-primary">
                             {formatSizeGb(entry.size_bytes)}
                           </span>
                         </>
-                      ) : isAr ? (
-                        'إزالة من القائمة فقط — لن يُحذف الملف الأصلي'
                       ) : (
-                        'Remove from list only — the original file will not be deleted'
+                        t('mgrRemoveListOnlyHint')
                       )}
                     </p>
 
@@ -576,12 +550,8 @@ export const ModelManagerPanel: React.FC<ModelManagerPanelProps> = ({
                         )}
                         <span>
                           {entry.source === 'catalog'
-                            ? isAr
-                              ? 'تأكيد الحذف'
-                              : 'Confirm Delete'
-                            : isAr
-                              ? 'إزالة'
-                              : 'Remove'}
+                            ? t('mgrConfirmDeleteBtn')
+                            : t('mgrRemoveBtn')}
                         </span>
                       </button>
                     </div>

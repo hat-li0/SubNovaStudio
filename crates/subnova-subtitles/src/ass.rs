@@ -515,9 +515,16 @@ fn inject_bilingual_style_into_header(header: &str) -> String {
     join_preserved_header_parts(&out.join("\n"), comments, trailing)
 }
 
-fn default_ass_header(font_name: &str, font_size: u32, bilingual: bool) -> String {
-    let effective_font = if is_source_default_font(font_name) {
-        "Cairo"
+fn default_ass_header(
+    font_name: &str,
+    font_size: u32,
+    bilingual: bool,
+    is_arabic_target: bool,
+) -> String {
+    let effective_font = if is_source_default_font(font_name)
+        || (!is_arabic_target && font_name.trim().eq_ignore_ascii_case("cairo"))
+    {
+        if is_arabic_target { "Cairo" } else { "Arial" }
     } else {
         font_name.trim()
     };
@@ -533,10 +540,14 @@ fn default_ass_header(font_name: &str, font_size: u32, bilingual: bool) -> Strin
 
 pub fn serialize_ass(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
     let is_bilingual = opts.mode == ExportMode::Bilingual;
+    let is_arabic_target = opts.should_apply_arabic_processing();
+    let do_bidi = opts.should_anchor_bidi();
     let use_source_default = is_source_default_font(&opts.font_name);
-    let should_remap_fonts =
-        opts.remap_latin_fonts && opts.mode != ExportMode::Source && !use_source_default;
-    let should_fix_arabic = opts.mode != ExportMode::Source;
+    let should_remap_fonts = opts.remap_latin_fonts
+        && is_arabic_target
+        && opts.mode != ExportMode::Source
+        && !use_source_default;
+    let should_fix_arabic = is_arabic_target && opts.mode != ExportMode::Source;
 
     let mut used_default_header = false;
     let mut header = match (&opts.raw_ass_header, opts.preserve_source_style) {
@@ -551,12 +562,22 @@ pub fn serialize_ass(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
                 }
             } else {
                 used_default_header = true;
-                default_ass_header(&opts.font_name, opts.font_size, is_bilingual)
+                default_ass_header(
+                    &opts.font_name,
+                    opts.font_size,
+                    is_bilingual,
+                    is_arabic_target,
+                )
             }
         }
         _ => {
             used_default_header = true;
-            default_ass_header(&opts.font_name, opts.font_size, is_bilingual)
+            default_ass_header(
+                &opts.font_name,
+                opts.font_size,
+                is_bilingual,
+                is_arabic_target,
+            )
         }
     };
     if should_remap_fonts {
@@ -638,7 +659,7 @@ pub fn serialize_ass(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
                 } else {
                     &cue.translated_text
                 };
-                let text = format_line(chosen, true, opts.bidi_rlm_anchor, should_remap_fonts, should_fix_arabic);
+                let text = format_line(chosen, true, do_bidi, should_remap_fonts, should_fix_arabic);
                 out.push_str(&format!(
                     "Dialogue: {},{},{},{},{},{},{},{},{},{}\n",
                     cue.layer, start, end, style, speaker, cue.margin_l, cue.margin_r, cue.margin_v, effect, text
@@ -655,7 +676,7 @@ pub fn serialize_ass(cues: &[SubtitleCue], opts: &SerializeOptions) -> String {
                     let tr_text = format_line(
                         &cue.translated_text,
                         true,
-                        opts.bidi_rlm_anchor,
+                        do_bidi,
                         should_remap_fonts,
                         should_fix_arabic,
                     );
@@ -923,5 +944,27 @@ mod tests {
             "d4 vector drawing altered: {d4}"
         );
         assert!(!d4.contains('\u{200F}'), "d4 vector drawing must not carry RLM: {d4}");
+    }
+
+    #[test]
+    fn serialize_ass_non_arabic_target_skips_cairo_remap_and_rlm() {
+        let cue = SubtitleCue {
+            id: 1,
+            start_ms: 1000,
+            end_ms: 3000,
+            text: "Hello!".to_string(),
+            translated_text: "¡Hola! ¿Cómo estás?".to_string(),
+            style: Some("Default".to_string()),
+            ..Default::default()
+        };
+        let opts = SerializeOptions {
+            mode: ExportMode::Translated,
+            target_lang: Some("Spanish".to_string()),
+            ..Default::default()
+        };
+        let ass = serialize_ass(&[cue], &opts);
+        assert!(ass.contains("Style: Default,Arial,54"), "got:\n{ass}");
+        assert!(ass.contains("¡Hola! ¿Cómo estás?"), "got:\n{ass}");
+        assert!(!ass.contains('\u{200F}'), "did not expect RLM for Spanish");
     }
 }

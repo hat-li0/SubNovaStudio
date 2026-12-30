@@ -82,35 +82,47 @@ interface Props {
   onOpenSupportModal?: () => void;
 }
 
+type SettingsLabelKey = Parameters<ReturnType<typeof useI18nStore.getState>['t']>[0];
+
+const THEME_TEXT_KEYS: Record<
+  'default' | 'light' | 'dark' | 'oled',
+  { label: SettingsLabelKey; desc: SettingsLabelKey }
+> = {
+  default: { label: 'themeDefaultLabel', desc: 'themeDefaultDesc' },
+  light: { label: 'themeLightLabel', desc: 'themeLightDesc' },
+  dark: { label: 'themeDarkLabel', desc: 'themeDarkDesc' },
+  oled: { label: 'themeOledLabel', desc: 'themeOledDesc' },
+};
+
 const STYLE_PRESET_CHOICES: ReadonlyArray<{
   value: StylePreset;
-  labelAr: string;
-  labelEn: string;
+  labelKey: SettingsLabelKey;
 }> = [
-  { value: 'faithful_source', labelAr: 'أمين للنص الأصلي', labelEn: 'Faithful to Source' },
-  {
-    value: 'modern_standard_arabic',
-    labelAr: 'عربية فصحى معاصرة',
-    labelEn: 'Modern Standard Arabic',
-  },
-  { value: 'cinematic', labelAr: 'سينمائي ودرامي', labelEn: 'Cinematic' },
-  { value: 'anime_casual', labelAr: 'أنمي وحوار طبيعي', labelEn: 'Anime & Casual' },
-  { value: 'documentary', labelAr: 'وثائقي وموجز', labelEn: 'Documentary' },
-  { value: 'custom', labelAr: 'مخصص', labelEn: 'Custom' },
+  { value: 'faithful_source', labelKey: 'aiStyleFaithful' },
+  { value: 'modern_standard_arabic', labelKey: 'aiStyleModernStandard' },
+  { value: 'cinematic', labelKey: 'aiStyleCinematic' },
+  { value: 'anime_casual', labelKey: 'aiStyleAnimeCasual' },
+  { value: 'documentary', labelKey: 'aiStyleDocumentary' },
+  { value: 'custom', labelKey: 'aiStyleCustom' },
 ];
 
-const PROVIDER_OPTIONS: Array<{ id: TranslationConfig['provider']; label: string; local: boolean }> = [
-  { id: 'embedded', label: 'Embedded AI (Built-in)', local: true },
+const PROVIDER_OPTIONS: Array<{
+  id: TranslationConfig['provider'];
+  label?: string;
+  labelKey?: SettingsLabelKey;
+  local: boolean;
+}> = [
+  { id: 'embedded', labelKey: 'provEmbeddedBuiltInOption', local: true },
   { id: 'ollama', label: 'Ollama', local: true },
   { id: 'lmstudio', label: 'LM Studio', local: true },
-  { id: 'llamacpp', label: 'llama.cpp Server', local: true },
-  { id: 'vllm', label: 'vLLM', local: true },
-  { id: 'gemini', label: 'Google Gemini', local: false },
-  { id: 'openai', label: 'OpenAI', local: false },
-  { id: 'claude', label: 'Anthropic Claude', local: false },
-  { id: 'deepseek', label: 'DeepSeek', local: false },
-  { id: 'groq', label: 'Groq', local: false },
-  { id: 'openrouter', label: 'OpenRouter', local: false },
+  { id: 'llamacpp', labelKey: 'selectorLlamacppOption', local: true },
+  { id: 'vllm', labelKey: 'selectorVllmOption', local: true },
+  { id: 'gemini', labelKey: 'providerGemini', local: false },
+  { id: 'openai', labelKey: 'providerOpenAi', local: false },
+  { id: 'claude', labelKey: 'providerClaude', local: false },
+  { id: 'deepseek', labelKey: 'providerDeepSeek', local: false },
+  { id: 'groq', labelKey: 'providerGroq', local: false },
+  { id: 'openrouter', labelKey: 'providerOpenRouter', local: false },
 ];
 
 function normalizeSettingsTab(value: unknown): CanonicalTab | null {
@@ -363,42 +375,42 @@ export const ProviderSettingsModal: React.FC<Props> = ({
     () => [
       {
         id: 'appearance' as CanonicalTab,
-        label: isAr ? 'المظهر واللغة' : 'Appearance & Language',
+        label: t('provTabAppearance'),
         icon: Palette,
         keywords: 'theme dark light oled obsidian language arabic english font appearance مظهر سمة ثيم لغة خط عربي إنجليزي أوبسيديان فاتح داكن',
       },
       {
         id: 'providers' as CanonicalTab,
-        label: isAr ? 'مزوّدو الذكاء الاصطناعي' : 'AI Providers & Keys',
+        label: t('provTabProviders'),
         icon: Server,
         keywords: 'provider api key endpoint ollama lmstudio openai gemini claude deepseek groq openrouter vllm llamacpp مزود مفتاح رابط خادم اتصال',
       },
       {
         id: 'embedded_ai' as CanonicalTab,
-        label: isAr ? 'المحرك المدمج والعتاد' : 'Embedded AI & GPU',
+        label: t('provTabEmbedded'),
         icon: Cpu,
         keywords: 'embedded local ai gpu cuda vulkan cpu nvidia amd intel auto backend model manager idle unload محرك مدمج كرت شاشة نماذج تحميل تلقائي',
       },
       {
         id: 'translation' as CanonicalTab,
-        label: isAr ? 'الترجمة والجودة' : 'Translation & Quality',
+        label: t('provTabTranslation'),
         icon: Sparkles,
         keywords: 'translation preset quality style msa rlm bidi u+200f skip songs signs cache glossary bible instruction ترجمة جودة نمط أغاني لافتات كاش ذاكرة',
       },
       {
         id: 'performance' as CanonicalTab,
-        label: isAr ? 'الأداء وسلاسة الجهاز' : 'Performance & Hardware',
+        label: t('provTabPerformance'),
         icon: Gauge,
         keywords: 'performance smooth pc mode gpu yield cooldown concurrency batch ctx webview priority motion reduced effects أداء سلاسة استراحة أولوية مؤثرات',
       },
       {
         id: 'export_workspace' as CanonicalTab,
-        label: isAr ? 'التصدير والحفظ' : 'Export & Workspace',
+        label: t('provTabExportWorkspace'),
         icon: Wrench,
         keywords: 'export workspace logs support bundle update onboarding github gpl license backup تصدير حفظ سجل تحديثات دعم معالج رخصة',
       },
     ],
-    [isAr]
+    [locale, t]
   );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -458,12 +470,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
       }
       window.dispatchEvent(new CustomEvent('subnova-health-refresh'));
     } catch (e: unknown) {
-      const msg =
-        e instanceof Error
-          ? e.message
-          : isAr
-            ? 'فشل الاتصال'
-            : 'Connection failed';
+      const msg = e instanceof Error ? e.message : t('provConnectFailed');
       useTaskStore.getState().failTask(taskId, msg);
       setTestResult({ connected: false, error: msg });
     } finally {
@@ -544,7 +551,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
       ? 'vulkan'
       : embeddedBackendPref;
 
-  const detectedGpuName = hardware?.primary_gpu?.name || (isAr ? 'غير مكتشف (معالج CPU)' : 'None detected (CPU)');
+  const detectedGpuName = hardware?.primary_gpu?.name || t('provNoGpuCpuFallback');
   const resolvedBackendLabel = BACKEND_LABEL[activeResolvedBackend] || activeResolvedBackend.toUpperCase();
 
   const backendOptions: Array<{
@@ -554,25 +561,23 @@ export const ProviderSettingsModal: React.FC<Props> = ({
   }> = [
     {
       id: 'auto',
-      label: isAr ? 'تلقائي (موصى به)' : 'Auto (Recommended)',
-      desc: isAr
-        ? 'CUDA لبطاقات NVIDIA و Vulkan لبطاقات AMD و Intel'
-        : 'CUDA for NVIDIA, Vulkan for AMD & Intel',
+      label: t('provBackendAutoLabel'),
+      desc: t('provBackendAutoDesc'),
     },
     {
       id: 'cuda',
       label: 'CUDA',
-      desc: isAr ? 'فرض تسريع NVIDIA CUDA' : 'Force NVIDIA CUDA acceleration',
+      desc: t('provBackendCudaDesc'),
     },
     {
       id: 'vulkan',
       label: 'Vulkan',
-      desc: isAr ? 'متوافق مع NVIDIA و AMD و Intel' : 'Compatible with NVIDIA, AMD & Intel',
+      desc: t('provBackendVulkanDesc'),
     },
     {
       id: 'cpu',
       label: 'CPU',
-      desc: isAr ? 'تشغيل على المعالج فقط (بدون كرت)' : 'CPU-only execution fallback',
+      desc: t('provBackendCpuDesc'),
     },
   ];
 
@@ -618,15 +623,15 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={isAr ? 'ابحث في الإعدادات...' : 'Search settings...'}
-                aria-label={isAr ? 'ابحث في الإعدادات' : 'Search settings'}
+                placeholder={t('provSearchPlaceholder')}
+                aria-label={t('provSearchAria')}
                 className="w-full ps-8 pe-7 py-1.5 rounded-control bg-studio-canvas border border-studio-border text-xs text-studio-primary placeholder:text-studio-muted outline-none focus:border-accent-primary"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  aria-label={isAr ? 'مسح البحث' : 'Clear search'}
+                  aria-label={t('clearSearchAria')}
                   className="absolute end-2 top-1/2 -translate-y-1/2 text-studio-muted hover:text-studio-primary"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -637,7 +642,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={handleCancel}
-              aria-label={isAr ? 'إغلاق الإعدادات' : 'Close settings'}
+              aria-label={t('provCloseSettingsAria')}
               className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-control text-studio-secondary hover:text-studio-primary hover:bg-studio-hover transition-colors"
             >
               <X className="w-4 h-4" />
@@ -650,12 +655,12 @@ export const ProviderSettingsModal: React.FC<Props> = ({
           {/* Start-side Category Navigation */}
           <nav
             role="tablist"
-            aria-label={isAr ? 'أقسام الإعدادات' : 'Settings categories'}
+            aria-label={t('provCategoriesAria')}
             className="shrink-0 md:w-60 border-b md:border-b-0 md:border-e border-studio-border bg-studio-canvas/70 p-2 md:p-3 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto"
           >
             {filteredCategories.length === 0 ? (
               <div className="px-3 py-4 text-xs text-studio-muted text-center">
-                {isAr ? 'لا توجد أقسام مطابقة' : 'No matching settings'}
+                {t('provNoMatchingCategories')}
               </div>
             ) : (
               filteredCategories.map((cat) => {
@@ -690,12 +695,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                 <div className="space-y-1">
                   <h3 className="text-sm font-bold text-studio-primary flex items-center gap-2">
                     <Palette className="w-4 h-4 text-accent-primary" aria-hidden="true" />
-                    <span>{isAr ? 'المظهر واللغة' : 'Appearance & Language'}</span>
+                    <span>{t('provTabAppearance')}</span>
                   </h3>
                   <p className={`text-xs text-studio-secondary ${arTextClass}`}>
-                    {isAr
-                      ? 'اختر السمة المناسبة لبيئة عملك مع الحفاظ على هوية ألوان SubNova Studio.'
-                      : 'Choose the studio theme that fits your workspace while keeping SubNova brand accents.'}
+                    {t('provAppearanceDesc')}
                   </p>
                 </div>
 
@@ -703,6 +706,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {APP_THEMES.map((item) => {
                     const selected = theme === item.id;
+                    const themeKeys = THEME_TEXT_KEYS[item.id];
                     return (
                       <button
                         key={item.id}
@@ -717,12 +721,12 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-bold text-xs text-studio-primary">
-                            {isAr ? item.labelAr : item.labelEn}
+                            {t(themeKeys.label)}
                           </span>
                           {selected && (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-badge bg-accent-primary text-accent-ink text-[10px] font-bold">
                               <Check className="w-3 h-3" />
-                              {isAr ? 'نشط' : 'Active'}
+                              {t('provThemeActiveBadge')}
                             </span>
                           )}
                         </div>
@@ -740,7 +744,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                           />
                         </div>
                         <p className="text-[11px] text-studio-secondary">
-                          {isAr ? item.descAr : item.descEn}
+                          {t(themeKeys.desc)}
                         </p>
                       </button>
                     );
@@ -752,7 +756,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   <div className="rounded-panel border border-studio-border bg-studio-canvas p-4 space-y-2.5">
                     <div className="flex items-center gap-1.5 font-semibold text-studio-primary">
                       <Languages className="w-4 h-4 text-accent-primary" aria-hidden="true" />
-                      <span>{isAr ? 'لغة الواجهة' : 'Interface Language'}</span>
+                      <span>{t('provInterfaceLangLabel')}</span>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <button
@@ -785,7 +789,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       htmlFor="settings-arabic-font"
                       className="font-semibold text-studio-primary block"
                     >
-                      {isAr ? 'خط الترجمة العربية الافتراضي' : 'Default Arabic Subtitle Font'}
+                      {t('provDefaultArabicFontLabel')}
                     </label>
                     <select
                       id="settings-arabic-font"
@@ -795,7 +799,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     >
                       {ARABIC_FONTS.map((f) => (
                         <option key={f.id} value={f.id}>
-                          {isAr ? `${f.nameAr} (${f.id})` : f.id}
+                          {f.nameAr === f.id ? f.id : `${f.nameAr} (${f.id})`}
                         </option>
                       ))}
                     </select>
@@ -828,12 +832,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                 <div className="space-y-1">
                   <h3 className="text-sm font-bold text-studio-primary flex items-center gap-2">
                     <Server className="w-4 h-4 text-accent-primary" aria-hidden="true" />
-                    <span>{isAr ? 'مزوّدو الذكاء الاصطناعي ومفاتيح API' : 'AI Providers & API Keys'}</span>
+                    <span>{t('provProvidersHeader')}</span>
                   </h3>
                   <p className={`text-xs text-studio-secondary ${arTextClass}`}>
-                    {isAr
-                      ? 'اختر مزوّد الترجمة، واضبط عنوان الخادم أو مفتاح API، ثم اختبر الاتصال.'
-                      : 'Select your translation provider, configure endpoint or API key, and test connectivity.'}
+                    {t('provProvidersDesc')}
                   </p>
                 </div>
 
@@ -842,7 +844,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     htmlFor="settings-provider-select"
                     className="text-xs font-semibold text-studio-primary block"
                   >
-                    {isAr ? 'المزوّد النشط' : 'Active Provider'}
+                    {t('provActiveProviderLabel')}
                   </label>
                   <select
                     id="settings-provider-select"
@@ -854,7 +856,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   >
                     {PROVIDER_OPTIONS.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.label} {p.local ? (isAr ? '(محلي)' : '(Local)') : (isAr ? '(سحابي)' : '(Cloud)')}
+                        {p.labelKey ? t(p.labelKey) : p.label} {p.local ? t('provLocalTag') : t('provCloudTag')}
                       </option>
                     ))}
                   </select>
@@ -864,12 +866,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   <div className="rounded-panel border border-accent-primary/35 bg-accent-soft p-4 flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-0.5">
                       <div className="font-bold text-studio-primary">
-                        {isAr ? 'المزوّد المدمج مفعّل' : 'Embedded AI Engine Active'}
+                        {t('provEmbeddedActiveTitle')}
                       </div>
                       <p className="text-[11px] text-studio-secondary">
-                        {isAr
-                          ? 'انتقل إلى قسم المحرك المدمج والعتاد لإدارة بطاقة الرسوميات والنماذج.'
-                          : 'Switch to Embedded AI & GPU to configure backend acceleration and models.'}
+                        {t('provEmbeddedActiveDesc')}
                       </p>
                     </div>
                     <button
@@ -877,7 +877,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       onClick={() => setActiveTab('embedded_ai')}
                       className="px-3 py-1.5 rounded-control bg-accent-primary hover:bg-accent-hover text-accent-ink font-semibold text-xs transition-colors"
                     >
-                      {isAr ? 'فتح إعدادات المحرك المدمج' : 'Open Embedded AI Settings'}
+                      {t('provOpenEmbeddedSettingsBtn')}
                     </button>
                   </div>
                 ) : (
@@ -886,9 +886,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       <div className="space-y-1.5 rounded-panel border border-studio-border bg-studio-canvas p-4">
                         <label className="text-xs font-semibold text-studio-primary flex items-center gap-1.5">
                           <Server className="w-3.5 h-3.5 text-accent-primary" aria-hidden="true" />
-                          <span>
-                            {isAr ? 'رابط الخادم أو البروكسي' : 'Server or Proxy URL'}
-                          </span>
+                          <span>{t('provServerOrProxyLabel')}</span>
                         </label>
                         <input
                           type="text"
@@ -902,9 +900,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                           className="w-full bg-studio-elevated border border-studio-border rounded-control px-3 py-2 text-studio-primary font-mono text-xs outline-none focus:border-accent-primary"
                         />
                         <p className="text-[11px] text-studio-secondary">
-                          {isAr
-                            ? 'يُستخدم مع Ollama و LM Studio و llama.cpp و vLLM أو الروابط المخصصة.'
-                            : 'Used for Ollama, LM Studio, llama.cpp, vLLM, or custom endpoints.'}
+                          {t('provServerOrProxyHint')}
                         </p>
                       </div>
 
@@ -954,9 +950,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                           className="w-full bg-studio-elevated border border-studio-border rounded-control px-3 py-2 text-studio-primary font-mono text-xs outline-none focus:border-accent-primary"
                         />
                         <p className="text-[11px] text-studio-secondary">
-                          {isAr
-                            ? 'يُحفظ المفتاح مشفراً داخل خزنة النظام الآمنة ولا يُخزّن كنص صريح.'
-                            : 'Keys are stored encrypted in the OS credential vault, never in plain text.'}
+                          {t('provVaultEncryptedHint')}
                         </p>
                       </div>
                     </div>
@@ -970,7 +964,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       >
                         {isTesting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                         <span>
-                          {isAr ? 'اختبار الاتصال مع' : 'Test connection to'}{' '}
+                          {t('provTestConnWith')}{' '}
                           <span dir="ltr" className="ltr-isolated uppercase font-mono">
                             {draftProvider}
                           </span>
@@ -990,9 +984,9 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                               <Check className="w-4 h-4 shrink-0" />
                               <span className="tabular-nums">
                                 {testResult.error ||
-                                  (isAr
-                                    ? `تم الاتصال بنجاح واكتشاف ${testResult.count || 0} نماذج.`
-                                    : `Connected successfully and detected ${testResult.count || 0} models.`)}
+                                  t('provConnectedModelsCount', {
+                                    count: testResult.count || 0,
+                                  })}
                                 {typeof testResult.latencyMs === 'number'
                                   ? ` (${testResult.latencyMs} ms)`
                                   : ''}
@@ -1002,8 +996,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                             <>
                               <XCircle className="w-4 h-4 shrink-0" />
                               <span className="break-words">
-                                {testResult.error ||
-                                  (isAr ? 'فشل الاتصال بالمزوّد' : 'Failed to connect to provider')}
+                                {testResult.error || t('provFailedToConnect')}
                               </span>
                             </>
                           )}
@@ -1022,12 +1015,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   <div className="space-y-1">
                     <h3 className="text-sm font-bold text-studio-primary flex items-center gap-2">
                       <Cpu className="w-4 h-4 text-accent-primary" aria-hidden="true" />
-                      <span>{isAr ? 'المحرك المدمج وتسريع العتاد' : 'Embedded AI & GPU Acceleration'}</span>
+                      <span>{t('provEmbeddedHeader')}</span>
                     </h3>
                     <p className="text-xs text-studio-secondary">
-                      {isAr
-                        ? 'يتحرر المحرك تلقائياً بعد 10 دقائق من الخمول لتوفير ذاكرة كرت الشاشة.'
-                        : 'The engine unloads automatically after 10 minutes idle to free GPU memory.'}
+                      {t('provEmbeddedIdleHint')}
                     </p>
                   </div>
                   <div className="inline-flex items-center rounded-control border border-studio-border bg-studio-canvas p-0.5">
@@ -1040,7 +1031,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                           : 'text-studio-secondary hover:text-studio-primary'
                       }`}
                     >
-                      {isAr ? 'الإعداد والعتاد' : 'Setup & GPU'}
+                      {t('provEmbeddedSubSetup')}
                     </button>
                     <button
                       type="button"
@@ -1062,10 +1053,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="space-y-0.5">
                       <div className="text-xs font-bold text-studio-primary">
-                        {isAr ? 'واجهة تشغيل المحرك المدمج (Backend)' : 'GPU Backend Preference'}
+                        {t('provBackendPrefTitle')}
                       </div>
                       <div className="text-[11px] text-studio-secondary flex flex-wrap items-center gap-1.5">
-                        <span>{isAr ? 'البطاقة المكتشفة:' : 'Detected GPU:'}</span>
+                        <span>{t('provDetectedGpuLabel')}</span>
                         <span dir="ltr" className="font-mono text-studio-primary ltr-isolated">
                           {detectedGpuName}
                         </span>
@@ -1107,7 +1098,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
 
                   {engineStatus?.state && (
                     <div className="text-[11px] text-studio-secondary flex items-center gap-2 pt-1 border-t border-studio-border-subtle">
-                      <span>{isAr ? 'حالة المحرك:' : 'Engine status:'}</span>
+                      <span>{t('provEngineStatusColon')}</span>
                       <span dir="ltr" className="font-mono text-studio-primary ltr-isolated">
                         {engineStatus.state}
                         {engineStatus.backend ? ` (${engineStatus.backend})` : ''}
@@ -1142,12 +1133,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                 <div className="space-y-1">
                   <h3 className="text-sm font-bold text-studio-primary flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-accent-primary" aria-hidden="true" />
-                    <span>{isAr ? 'الترجمة والجودة' : 'Translation & Quality'}</span>
+                    <span>{t('provTabTranslation')}</span>
                   </h3>
                   <p className={`text-xs text-studio-secondary ${arTextClass}`}>
-                    {isAr
-                      ? 'اضبط النمط الافتراضي للترجمة، وقواعد تنسيق العربية، وتصفية الأغاني واللافتات.'
-                      : 'Configure default translation presets, Arabic BiDi formatting, and filtering options.'}
+                    {t('provTranslationDesc')}
                   </p>
                 </div>
 
@@ -1157,7 +1146,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       htmlFor="settings-default-preset"
                       className="text-xs font-semibold text-studio-primary block"
                     >
-                      {isAr ? 'نمط الترجمة الافتراضي' : 'Default Translation Preset'}
+                      {t('provDefaultPresetLabel')}
                     </label>
                     <select
                       id="settings-default-preset"
@@ -1171,7 +1160,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     >
                       {presets.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {isAr ? p.label_ar : p.label_en}
+                          {locale === 'ar' ? p.label_ar : p.label_en}
                         </option>
                       ))}
                     </select>
@@ -1182,7 +1171,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                       htmlFor="settings-style-preset"
                       className="text-xs font-semibold text-studio-primary block"
                     >
-                      {isAr ? 'أسلوب الصياغة العربية' : 'Arabic Style Preset'}
+                      {t('provArabicStylePresetLabel')}
                     </label>
                     <select
                       id="settings-style-preset"
@@ -1192,7 +1181,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     >
                       {STYLE_PRESET_CHOICES.map((preset) => (
                         <option key={preset.value} value={preset.value}>
-                          {isAr ? preset.labelAr : preset.labelEn}
+                          {t(preset.labelKey)}
                         </option>
                       ))}
                     </select>
@@ -1203,12 +1192,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   <label className="flex items-start justify-between gap-3 bg-studio-canvas border border-studio-border rounded-panel p-4 cursor-pointer hover:border-studio-border-strong transition-colors">
                     <div className="space-y-1">
                       <span className="block text-xs font-semibold text-studio-primary">
-                        {isAr ? 'علامة اتجاه عربية (RLM U+200F)' : 'Arabic BiDi RLM Anchor (U+200F)'}
+                        {t('provBidiRlmTitle')}
                       </span>
                       <span className="block text-[11px] text-studio-secondary">
-                        {isAr
-                          ? 'تمنع انقلاب علامات الترقيم والأسماء الإنجليزية داخل الأسطر العربية.'
-                          : 'Prevents punctuation and Latin terms from flipping inside Arabic cues.'}
+                        {t('provBidiRlmDesc')}
                       </span>
                     </div>
                     <input
@@ -1222,12 +1209,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   <label className="flex items-start justify-between gap-3 bg-studio-canvas border border-studio-border rounded-panel p-4 cursor-pointer hover:border-studio-border-strong transition-colors">
                     <div className="space-y-1">
                       <span className="block text-xs font-semibold text-studio-primary">
-                        {isAr ? 'تخزين مؤقت للترجمات (Cache)' : 'Translation Cache'}
+                        {t('provCacheTitle')}
                       </span>
                       <span className="block text-[11px] text-studio-secondary">
-                        {isAr
-                          ? 'إعادة استخدام الأسطر المترجمة سابقاً لتسريع العمل وتقليل التكلفة.'
-                          : 'Reuse identical translated lines to speed up jobs and save tokens.'}
+                        {t('provCacheDesc')}
                       </span>
                     </div>
                     <input
@@ -1241,12 +1226,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   <label className="flex items-start justify-between gap-3 bg-studio-canvas border border-studio-border rounded-panel p-4 cursor-pointer hover:border-studio-border-strong transition-colors">
                     <div className="space-y-1">
                       <span className="block text-xs font-semibold text-studio-primary">
-                        {isAr ? 'تخطي الأغاني والشارات' : 'Skip Songs'}
+                        {t('provSkipSongsTitle')}
                       </span>
                       <span className="block text-[11px] text-studio-secondary">
-                        {isAr
-                          ? 'ترك أسطر الأغاني بدون ترجمة آلية.'
-                          : 'Skip automatic translation for song lyrics cues.'}
+                        {t('provSkipSongsDesc')}
                       </span>
                     </div>
                     <input
@@ -1260,12 +1243,10 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                   <label className="flex items-start justify-between gap-3 bg-studio-canvas border border-studio-border rounded-panel p-4 cursor-pointer hover:border-studio-border-strong transition-colors">
                     <div className="space-y-1">
                       <span className="block text-xs font-semibold text-studio-primary">
-                        {isAr ? 'تخطي اللافتات والنصوص على الشاشة' : 'Skip On-Screen Signs'}
+                        {t('provSkipSignsTitle')}
                       </span>
                       <span className="block text-[11px] text-studio-secondary">
-                        {isAr
-                          ? 'تجاهل أسطر اللافتات أثناء الترجمة التلقائية للحوار.'
-                          : 'Ignore sign/typesetting lines during automatic dialogue translation.'}
+                        {t('provSkipSignsDesc')}
                       </span>
                     </div>
                     <input
@@ -1282,18 +1263,14 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     htmlFor="settings-custom-instruction"
                     className="text-xs font-semibold text-studio-primary block"
                   >
-                    {isAr ? 'تعليمات إضافية مخصصة للترجمة' : 'Custom Translation Instruction'}
+                    {t('provCustomInstLabel')}
                   </label>
                   <textarea
                     id="settings-custom-instruction"
                     rows={3}
                     value={config.custom_instruction || ''}
                     onChange={(e) => setCustomInstruction(e.target.value)}
-                    placeholder={
-                      isAr
-                        ? 'مثال: استخدم ضمائر رسمية للرئيس وتجنب الكلمات العامية...'
-                        : 'Example: Use formal pronouns for executives and avoid slang...'
-                    }
+                    placeholder={t('provCustomInstPlaceholder')}
                     className="w-full bg-studio-elevated border border-studio-border rounded-control px-3 py-2 text-xs text-studio-primary placeholder:text-studio-muted outline-none focus:border-accent-primary resize-y"
                   />
                 </div>
@@ -1309,9 +1286,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     <span>{t('provDesktopGpuTitle')}</span>
                   </h3>
                   <p className={`text-xs text-studio-secondary ${arTextClass}`}>
-                    {isAr
-                      ? 'تحكّم في سلاسة النظام واستراحة كرت الشاشة وأولوية المعالجة أثناء الترجمة المحلية.'
-                      : 'Control system smoothness, GPU cooldown, and process priority during local translation.'}
+                    {t('provPerfDesc')}
                   </p>
                 </div>
 
@@ -1414,12 +1389,12 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                 <div className="rounded-panel border border-studio-border bg-studio-canvas p-4 space-y-3">
                   <div className="flex items-center gap-2 text-xs font-bold text-studio-primary">
                     <SlidersHorizontal className="w-4 h-4 text-accent-indigo" aria-hidden="true" />
-                    <span>{isAr ? 'حدود التوازي والذاكرة' : 'Concurrency & Memory Guards'}</span>
+                    <span>{t('provConcurrencyMemoryTitle')}</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1">
                       <label className="text-[11px] text-studio-secondary block">
-                        {isAr ? 'الطلبات المتزامنة' : 'Concurrency'}
+                        {t('provConcurrencyLabel')}
                       </label>
                       <input
                         type="number"
@@ -1432,7 +1407,8 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     </div>
                     <div className="space-y-1">
                       <label className="text-[11px] text-studio-secondary block">
-                        num_batch {isLocalProvider ? '' : (isAr ? '(محلي فقط)' : '(local only)')}
+                        <span dir="ltr" className="ltr-isolated font-mono">num_batch</span>{' '}
+                        {isLocalProvider ? '' : t('provLocalOnlyTag')}
                       </label>
                       <input
                         type="number"
@@ -1447,7 +1423,8 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     </div>
                     <div className="space-y-1">
                       <label className="text-[11px] text-studio-secondary block">
-                        num_ctx {isLocalProvider ? (isAr ? '(فارغ = تلقائي)' : '(empty = auto)') : ''}
+                        <span dir="ltr" className="ltr-isolated font-mono">num_ctx</span>{' '}
+                        {isLocalProvider ? t('provEmptyAutoTag') : ''}
                       </label>
                       <input
                         type="number"
@@ -1456,7 +1433,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                         step={512}
                         disabled={!isLocalProvider}
                         value={config.local_num_ctx ?? ''}
-                        placeholder="Auto"
+                        placeholder={t('provNumCtxAutoPlaceholder')}
                         onChange={(e) => {
                           const raw = e.target.value.trim();
                           setLocalNumCtx(raw === '' ? null : Number(raw));
@@ -1591,7 +1568,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                     </div>
 
                     <div className="text-[11px] text-studio-secondary flex items-center gap-1.5">
-                      <span>{isAr ? 'ملف السجل:' : 'Log file:'}</span>
+                      <span>{t('provLogFileColon')}</span>
                       <code
                         dir="ltr"
                         className="px-1.5 py-0.5 rounded bg-studio-elevated border border-studio-border font-mono text-studio-primary ltr-isolated"
@@ -1632,9 +1609,7 @@ export const ProviderSettingsModal: React.FC<Props> = ({
                             const msg =
                               e instanceof Error
                                 ? e.message
-                                : isAr
-                                  ? 'تعذر تصدير حزمة الدعم'
-                                  : 'Failed to export support bundle';
+                                : t('provSupportBundleExportFailed');
                             useToastStore.getState().addToast('error', msg);
                           } finally {
                             setIsExportingBundle(false);

@@ -231,6 +231,7 @@ fn serialize_and_parse_ass_roundtrip_with_bidi_rlm_and_font_remap() {
         bidi_rlm_anchor: true,
         remap_latin_fonts: true,
         fps: 23.976,
+        target_lang: None,
     };
 
     let ass = serialize_ass(&cues, &opts);

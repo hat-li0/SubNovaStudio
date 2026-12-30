@@ -7,18 +7,21 @@ use crate::json_repairer::repair_and_parse_translations;
 use crate::local::LocalAIAdapter;
 use crate::prompt_builder::{
     apply_preset_and_model_defaults, build_system_prompt, build_user_prompt,
-    enrich_cues_with_speaker_context, is_local_provider, match_batch_glossary,
-    merge_series_bible_into_glossary,
+    enrich_cues_with_speaker_context, is_local_provider, make_cue_dedup_actor_key,
+    match_batch_glossary, merge_series_bible_into_glossary,
 };
+use crate::review_pass::SecondPassReviewEngine;
+use crate::speaker_classifier::SpeakerClassifierEngine;
 use crate::translategemma_profile::{
-    build_translategemma_user_prompt, parse_translategemma_response,
+    build_translategemma_user_prompt_with_context, parse_translategemma_response,
     should_use_translategemma_fast_profile,
 };
 use crate::translation_queue::WsBroadcastFn;
 use crate::glossary_normalizer::normalize_glossary_terms;
 use crate::verifier::{
-    collect_known_actor_names, detect_untranslated_reason_with_dialect, is_dialect_selected,
-    postprocess_translation_with_actors,
+    build_gender_correction_directive, collect_known_actor_names,
+    detect_untranslated_reason_for_cue, is_dialect_selected, postprocess_translation_for_lang,
+    UntranslatedReason,
 };
 use crate::{AiError, AiResult};
 use std::collections::HashMap;
@@ -35,10 +38,10 @@ use subnova_db::Database;
 use subnova_media::extractor::extract_subtitle_track;
 use subnova_media::muxer::soft_mux;
 use subnova_subtitles::formatting::{
-    extract_clean_dialogue, is_non_translatable_cue, normalize_stutter, FormatMetadata,
+    extract_clean_dialogue, is_non_translatable_cue_for_lang, normalize_stutter, FormatMetadata,
 };
 use subnova_subtitles::qa_linter::{
-    auto_fix_all, lint_cues, sequence_similarity, summarize_qa_warnings,
+    auto_fix_all_for_lang, lint_cues_for_langs, sequence_similarity, summarize_qa_warnings,
 };
 use subnova_subtitles::{
     decode_subtitle_bytes, parse_subtitles, serialize_subtitles, ExportMode, SerializeOptions,
@@ -321,11 +324,46 @@ impl BatchRunnerManager {
         format!("{:x}", hasher.finalize())
     }
 
+    pub fn hash_tm_source_for_cue(
+        source: &str,
+        source_lang: &str,
+        target_lang: &str,
+        cue: &SubtitleCue,
+    ) -> String {
+        use sha2::{Digest, Sha256};
+        let src_id = subnova_core::languages::canonical_lang_id_or(source_lang, "en");
+        let tgt_id = subnova_core::languages::canonical_lang_id_or(target_lang, "ar");
+        let actor_key = make_cue_dedup_actor_key(cue).unwrap_or_default();
+        let mut hasher = Sha256::new();
+        hasher.update(source.trim().as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(src_id.as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(tgt_id.as_bytes());
+        if !actor_key.is_empty() {
+            hasher.update(b"\x1f");
+            hasher.update(actor_key.as_bytes());
+        }
+        format!("{:x}", hasher.finalize())
+    }
+
     pub async fn harvest_episode_tm_to_series(
         &self,
         bible_id: &str,
         episode_id: &str,
         cues: &[SubtitleCue],
+    ) -> AiResult<usize> {
+        self.harvest_episode_tm_to_series_for_langs(bible_id, episode_id, cues, "en", "ar")
+            .await
+    }
+
+    pub async fn harvest_episode_tm_to_series_for_langs(
+        &self,
+        bible_id: &str,
+        episode_id: &str,
+        cues: &[SubtitleCue],
+        source_lang: &str,
+        target_lang: &str,
     ) -> AiResult<usize> {
         let entries: Vec<SeriesTmEntry> = cues
             .iter()
@@ -338,9 +376,12 @@ impl BatchRunnerManager {
                 if subnova_subtitles::tag_guardian::is_vector_drawing_cue(src) {
                     return None;
                 }
+                if !subnova_core::languages::text_matches_target_script(tr, target_lang) {
+                    return None;
+                }
                 Some(SeriesTmEntry {
                     bible_id: bible_id.to_string(),
-                    source_hash: Self::hash_tm_source(src),
+                    source_hash: Self::hash_tm_source_for_cue(src, source_lang, target_lang, c),
                     source_text: src.to_string(),
                     translated_text: tr.to_string(),
                     episode_id: episode_id.to_string(),
@@ -364,11 +405,22 @@ impl BatchRunnerManager {
         bible_id: &str,
         cues: &mut [SubtitleCue],
     ) -> AiResult<usize> {
+        self.propagate_series_tm_to_cues_for_langs(bible_id, cues, "en", "ar")
+            .await
+    }
+
+    pub async fn propagate_series_tm_to_cues_for_langs(
+        &self,
+        bible_id: &str,
+        cues: &mut [SubtitleCue],
+        source_lang: &str,
+        target_lang: &str,
+    ) -> AiResult<usize> {
         let hashes: Vec<String> = cues
             .iter()
             .filter(|c| c.translated_text.trim().is_empty() && !c.text.trim().is_empty())
             .filter(|c| !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&c.text))
-            .map(|c| Self::hash_tm_source(&c.text))
+            .map(|c| Self::hash_tm_source_for_cue(&c.text, source_lang, target_lang, c))
             .collect();
         if hashes.is_empty() {
             return Ok(0);
@@ -386,10 +438,12 @@ impl BatchRunnerManager {
             if !cue.translated_text.trim().is_empty() {
                 continue;
             }
-            let h = Self::hash_tm_source(&cue.text);
+            let h = Self::hash_tm_source_for_cue(&cue.text, source_lang, target_lang, cue);
             if let Some(tr) = hits.get(&h) {
-                cue.translated_text = tr.clone();
-                applied += 1;
+                if subnova_core::languages::text_matches_target_script(tr, target_lang) {
+                    cue.translated_text = tr.clone();
+                    applied += 1;
+                }
             }
         }
         Ok(applied)
@@ -866,22 +920,61 @@ impl BatchRunnerManager {
             .map_err(|e| (BatchEpisodeStatus::Failed, e.to_string()))?;
 
         let mut cues = parsed.cues;
+        // Auto-detect episode source language when configured as auto or English with non-Latin script
+        if let Some(det_id) = subnova_core::languages::detect_language_from_samples(
+            cues.iter().map(|c| c.text.as_str()),
+        ) {
+            let is_non_latin_det = matches!(det_id, "ja" | "zh" | "ko" | "ar" | "ru");
+            let should_update = subnova_core::languages::is_auto_language(&cfg.source_lang)
+                || (subnova_core::languages::canonical_lang_id_opt(&cfg.source_lang) == Some("en")
+                    && is_non_latin_det);
+            if should_update {
+                if let Some(spec) = subnova_core::languages::resolve_language(det_id) {
+                    cfg.source_lang = spec.english_name.to_string();
+                }
+            }
+        }
+        if let Some(new_target) =
+            subnova_core::languages::resolve_non_self_target_lang(&cfg.source_lang, &cfg.target_lang)
+        {
+            cfg.target_lang = new_target.to_string();
+        }
+
         ep.total_cues = cues.len();
         ep.status = BatchEpisodeStatus::Translating;
         let ep_clone = ep.clone();
         let jid = job.id.clone();
         let eid = ep.id.clone();
-        let saved_cues = self
+        let saved_states = self
             .db
             .run_blocking(move |db| {
                 let _ = db.update_batch_episode(&ep_clone);
-                db.load_batch_episode_cues(&jid, &eid)
+                db.load_batch_episode_cue_states(&jid, &eid)
             })
             .await
             .unwrap_or_default();
         for cue in &mut cues {
-            if let Some(tr) = saved_cues.get(&cue.id) {
-                cue.translated_text = tr.clone();
+            if let Some(st) = saved_states.get(&cue.id) {
+                cue.translated_text = st.translated_text.clone();
+                cue.review_status = st.review_status;
+                if st.classified_speaker.is_some() {
+                    cue.classified_speaker = st.classified_speaker.clone();
+                }
+                if st.speaker_gender.is_some() {
+                    cue.speaker_gender = st.speaker_gender;
+                }
+                if st.addressee.is_some() {
+                    cue.addressee = st.addressee.clone();
+                }
+                if st.addressee_gender.is_some() {
+                    cue.addressee_gender = st.addressee_gender;
+                }
+                if st.label_confidence.is_some() {
+                    cue.label_confidence = st.label_confidence;
+                }
+                if st.label_source.is_some() {
+                    cue.label_source = st.label_source;
+                }
             }
         }
         let loaded_bible = self.load_series_bible_for_job(job).await;
@@ -904,15 +997,82 @@ impl BatchRunnerManager {
                 cfg.custom_instruction = Some(combined);
             }
         }
-        if let Some(ref bid) = job.series_bible_id {
-            let _ = self.propagate_series_tm_to_cues(bid, &mut cues).await;
-        }
         let merged_glossary: Vec<GlossaryEntry> = if let Some(ref bible) = loaded_bible {
             merge_series_bible_into_glossary(bible, glossary)
         } else {
             glossary.to_vec()
         };
         let effective_glossary: &[GlossaryEntry] = &merged_glossary;
+
+        // Optional in-memory AI speaker pre-pass (always non-interactive in batch runner)
+        let mut prepass_classified = 0usize;
+        if cfg.speaker_prepass.enabled && !ctrl.cancel.is_cancelled() {
+            let mut spk_engine = SpeakerClassifierEngine::new(self.vault.clone());
+            if let Some(ref rt) = self.embedded_ai {
+                spk_engine = spk_engine.with_embedded_ai(rt.clone());
+            }
+            match spk_engine
+                .classify_cues_in_memory(
+                    &mut cues,
+                    &cfg.source_lang,
+                    effective_glossary,
+                    &speaker_map,
+                    loaded_bible.as_ref(),
+                    &cfg,
+                    ctrl.cancel.clone(),
+                )
+                .await
+            {
+                Ok(summary) => {
+                    prepass_classified = summary.classified_cues;
+                }
+                Err(AiError::Cancelled) => {
+                    return Err((BatchEpisodeStatus::Pending, "Cancelled".to_string()));
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "Batch speaker pre-pass failed ({err}); continuing with deterministic gender resolver"
+                    );
+                }
+            }
+        }
+
+        // Deterministic zero-latency gender & addressee resolver (never overwrites higher-precedence sources)
+        let resolved_gender_cues = crate::gender_resolver::resolve_cues_gender_and_addressee(
+            &mut cues,
+            loaded_bible.as_ref(),
+            None,
+            &speaker_map,
+            effective_glossary,
+        );
+
+        let tm_propagated = if let Some(ref bid) = job.series_bible_id {
+            self.propagate_series_tm_to_cues_for_langs(
+                bid,
+                &mut cues,
+                &cfg.source_lang,
+                &cfg.target_lang,
+            )
+            .await
+            .unwrap_or(0)
+        } else {
+            0
+        };
+        if cfg.speaker_prepass.enabled
+            || prepass_classified > 0
+            || resolved_gender_cues > 0
+            || tm_propagated > 0
+        {
+            let jid = job.id.clone();
+            let eid = ep.id.clone();
+            let snapshot_cues = cues.clone();
+            let _ = self
+                .db
+                .run_blocking(move |db| {
+                    db.save_batch_episode_cue_states(&jid, &eid, &snapshot_cues)
+                })
+                .await;
+        }
         ep.completed_cues = cues
             .iter()
             .filter(|c| !c.translated_text.trim().is_empty())
@@ -934,7 +1094,12 @@ impl BatchRunnerManager {
             .enumerate()
             .filter(|(_, c)| {
                 c.translated_text.trim().is_empty()
-                    && !is_non_translatable_cue(c, cfg.skip_songs, cfg.skip_signs)
+                    && !is_non_translatable_cue_for_lang(
+                        c,
+                        cfg.skip_songs,
+                        cfg.skip_signs,
+                        &cfg.source_lang,
+                    )
             })
             .map(|(i, _)| i)
             .collect();
@@ -1088,7 +1253,7 @@ impl BatchRunnerManager {
                 ));
             };
 
-            let mut db_updates = Vec::new();
+            let mut updated_cue_states: Vec<SubtitleCue> = Vec::new();
             for (cue_orig, _clean, meta) in &chunk_items {
                 if let Some(raw_tr) = map.get(&cue_orig.id) {
                     let known_actors = collect_known_actor_names(
@@ -1097,12 +1262,13 @@ impl BatchRunnerManager {
                         loaded_bible.as_ref(),
                         Some(&speaker_map),
                     );
-                    let mut restored = postprocess_translation_with_actors(
+                    let mut restored = postprocess_translation_for_lang(
                         raw_tr,
                         &cue_orig.text,
                         meta,
                         job.bidi_rlm_anchor,
                         &known_actors,
+                        &cfg.target_lang,
                     );
                     let protected_src =
                         subnova_subtitles::tag_guardian::protect_ass_tags(&cue_orig.text);
@@ -1122,9 +1288,9 @@ impl BatchRunnerManager {
                         );
                     }
                     if let Some(c) = cues.iter_mut().find(|x| x.id == cue_orig.id) {
-                        c.translated_text = restored.clone();
+                        c.translated_text = restored;
+                        updated_cue_states.push(c.clone());
                     }
-                    db_updates.push((cue_orig.id, restored));
                 }
             }
             ep.completed_cues = cues
@@ -1137,7 +1303,7 @@ impl BatchRunnerManager {
             let _ = self
                 .db
                 .run_blocking(move |db| {
-                    let _ = db.save_batch_episode_cues(&jid, &eid, &db_updates);
+                    let _ = db.save_batch_episode_cue_states(&jid, &eid, &updated_cue_states);
                     db.update_batch_episode(&ep_clone)
                 })
                 .await;
@@ -1148,7 +1314,7 @@ impl BatchRunnerManager {
             }
         }
 
-        // Final untranslated verification pass
+        // Final untranslated + gender mismatch verification pass
         let mut isolated_cfg = cfg.clone();
         isolated_cfg.isolated_retry = true;
         let allow_dialect = is_dialect_selected(
@@ -1159,29 +1325,45 @@ impl BatchRunnerManager {
         );
         let prev_retry_count = cfg.context_prev_count.max(2);
         let next_retry_count = cfg.context_next_count.max(1);
-        let mut retry_updates = Vec::new();
+        let mut retry_state_updates: Vec<SubtitleCue> = Vec::new();
         for idx in 0..cues.len() {
             let cue = cues[idx].clone();
             if cue.review_status.is_locked()
-                || is_non_translatable_cue(&cue, cfg.skip_songs, cfg.skip_signs)
+                || is_non_translatable_cue_for_lang(
+                    &cue,
+                    cfg.skip_songs,
+                    cfg.skip_signs,
+                    &cfg.source_lang,
+                )
                 || subnova_subtitles::tag_guardian::is_vector_drawing_cue(&cue.text)
             {
                 continue;
             }
-            if detect_untranslated_reason_with_dialect(
-                &cue.text,
+            let Some(initial_reason) = detect_untranslated_reason_for_cue(
+                &cue,
                 &cue.translated_text,
                 &cfg.target_lang,
                 effective_glossary,
                 allow_dialect,
-            )
-            .is_none()
-            {
+                false,
+            ) else {
                 continue;
-            }
+            };
             let (clean, meta) = extract_clean_dialogue(&cue.text);
             if clean.is_empty() {
                 continue;
+            }
+            let mut retry_cfg = isolated_cfg.clone();
+            if initial_reason == UntranslatedReason::GenderMismatch {
+                if let Some(directive) = build_gender_correction_directive(&cue) {
+                    let combined = match retry_cfg.custom_instruction.take() {
+                        Some(existing) if !existing.trim().is_empty() => {
+                            format!("{existing}\n{directive}")
+                        }
+                        _ => directive,
+                    };
+                    retry_cfg.custom_instruction = Some(combined);
+                }
             }
             let prev_start = idx.saturating_sub(prev_retry_count);
             let prev_ctx = cues[prev_start..idx].to_vec();
@@ -1189,9 +1371,10 @@ impl BatchRunnerManager {
             let next_ctx = cues[(idx + 1)..next_end].to_vec();
             let single = vec![(cue.clone(), clean, meta.clone())];
             let mut recovered = false;
+            let mut final_reason = initial_reason;
             if let Ok(m) = self
                 .translate_batch_chunk(
-                    &isolated_cfg,
+                    &retry_cfg,
                     local_adapter.as_ref(),
                     effective_glossary,
                     &single,
@@ -1209,12 +1392,13 @@ impl BatchRunnerManager {
                         loaded_bible.as_ref(),
                         Some(&speaker_map),
                     );
-                    let mut restored = postprocess_translation_with_actors(
+                    let mut restored = postprocess_translation_for_lang(
                         raw_tr,
                         &cue.text,
                         &meta,
                         job.bidi_rlm_anchor,
                         &known_actors,
+                        &cfg.target_lang,
                     );
                     let protected_src =
                         subnova_subtitles::tag_guardian::protect_ass_tags(&cue.text);
@@ -1231,45 +1415,128 @@ impl BatchRunnerManager {
                         effective_glossary,
                         loaded_bible.as_ref(),
                     );
-                    if crate::verifier::detect_untranslated_reason_with_options(
-                        &cue.text,
+                    match detect_untranslated_reason_for_cue(
+                        &cue,
                         &restored,
                         &cfg.target_lang,
                         effective_glossary,
                         allow_dialect,
                         true,
-                    )
-                    .is_none()
-                    {
-                        cues[idx].translated_text = restored.clone();
-                        retry_updates.push((cue.id, restored));
-                        recovered = true;
+                    ) {
+                        None => {
+                            cues[idx].translated_text = restored;
+                            retry_state_updates.push(cues[idx].clone());
+                            recovered = true;
+                        }
+                        Some(reason) => final_reason = reason,
                     }
                 }
             }
             if !recovered {
-                cues[idx].review_status = CueReviewStatus::Flagged;
+                if !matches!(
+                    cues[idx].review_status,
+                    CueReviewStatus::Locked | CueReviewStatus::Reviewed
+                ) {
+                    cues[idx].review_status = CueReviewStatus::Flagged;
+                }
+                let keep_existing = matches!(
+                    final_reason,
+                    UntranslatedReason::UntranslatedRemnant
+                        | UntranslatedReason::ColloquialDialect
+                        | UntranslatedReason::MalformedArabicSpacing
+                        | UntranslatedReason::MissingApprovedName
+                        | UntranslatedReason::SlashAlternative
+                        | UntranslatedReason::ActorPrefixLeak
+                        | UntranslatedReason::GenderMismatch
+                ) && subnova_core::languages::text_matches_target_script(
+                    &cues[idx].translated_text,
+                    &cfg.target_lang,
+                );
+                if !keep_existing {
+                    cues[idx].translated_text.clear();
+                }
+                retry_state_updates.push(cues[idx].clone());
             }
         }
-        if !retry_updates.is_empty() {
+        if !retry_state_updates.is_empty() {
             let jid = job.id.clone();
             let eid = ep.id.clone();
             let _ = self
                 .db
-                .run_blocking(move |db| db.save_batch_episode_cues(&jid, &eid, &retry_updates))
+                .run_blocking(move |db| {
+                    db.save_batch_episode_cue_states(&jid, &eid, &retry_state_updates)
+                })
                 .await;
         }
+
+        // Optional in-memory second-pass semantic & gender review
+        if cfg.second_pass_review.enabled && !ctrl.cancel.is_cancelled() {
+            let mut rev_engine = SecondPassReviewEngine::new(self.vault.clone());
+            if let Some(ref rt) = self.embedded_ai {
+                rev_engine = rev_engine.with_embedded_ai(rt.clone());
+            }
+            match rev_engine
+                .review_cues_in_memory(
+                    &cfg,
+                    &mut cues,
+                    effective_glossary,
+                    loaded_bible.as_ref(),
+                    &speaker_map,
+                    allow_dialect,
+                    job.bidi_rlm_anchor,
+                    &ctrl.cancel,
+                )
+                .await
+            {
+                Ok(rev_sum) if rev_sum.patched_cues > 0 => {
+                    let jid = job.id.clone();
+                    let eid = ep.id.clone();
+                    let snapshot_cues = cues.clone();
+                    let _ = self
+                        .db
+                        .run_blocking(move |db| {
+                            db.save_batch_episode_cue_states(&jid, &eid, &snapshot_cues)
+                        })
+                        .await;
+                }
+                Ok(_) => {}
+                Err(AiError::Cancelled) => {
+                    return Err((BatchEpisodeStatus::Pending, "Cancelled".to_string()));
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "Batch second-pass review failed ({err}); keeping Pass 1 drafts"
+                    );
+                }
+            }
+        }
+
         if let Some(ref bid) = job.series_bible_id {
-            let _ = self.harvest_episode_tm_to_series(bid, &ep.id, &cues).await;
+            let _ = self
+                .harvest_episode_tm_to_series_for_langs(
+                    bid,
+                    &ep.id,
+                    &cues,
+                    &cfg.source_lang,
+                    &cfg.target_lang,
+                )
+                .await;
         }
 
         // Optional post-translation QA Gate (with lock-safe auto-fix) before export/mux
         if job.run_qa_gate {
             let mut auto_fixes_count = 0usize;
             if job.auto_fix_before_export {
-                auto_fixes_count = auto_fix_all(&mut cues, 80);
+                auto_fixes_count = auto_fix_all_for_lang(&mut cues, 80, &cfg.target_lang);
             }
-            let warnings = lint_cues(&cues, glossary, 20.0, 42);
+            let warnings = lint_cues_for_langs(
+                &cues,
+                glossary,
+                20.0,
+                42,
+                &cfg.source_lang,
+                &cfg.target_lang,
+            );
             let summary = summarize_qa_warnings(
                 &warnings,
                 job.auto_fix_before_export,
@@ -1303,10 +1570,17 @@ impl BatchRunnerManager {
             BatchSubFormat::Ass => SubtitleFormat::Ass,
             BatchSubFormat::Srt => SubtitleFormat::Srt,
         };
-        let suffix = if job.output_suffix.trim().is_empty() {
-            ".ara"
+        let is_arabic_target = subnova_core::languages::is_arabic_language(&cfg.target_lang);
+        let is_rtl_target = subnova_core::languages::is_rtl_language(&cfg.target_lang);
+        let target_spec = subnova_core::languages::resolve_language(&cfg.target_lang);
+        let suffix: String = if job.output_suffix.trim().is_empty()
+            || (job.output_suffix.trim() == ".ara" && !is_arabic_target)
+        {
+            target_spec
+                .map(|s| s.default_suffix.to_string())
+                .unwrap_or_else(|| ".ara".to_string())
         } else {
-            job.output_suffix.trim()
+            job.output_suffix.trim().to_string()
         };
         let base_stem = match ep.custom_output_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(c) => sanitize_upload_filename(c),
@@ -1323,8 +1597,9 @@ impl BatchRunnerManager {
                 font_name: cfg.arabic_font_name.clone(),
                 preserve_source_style: job.preserve_source_style,
                 raw_ass_header: parsed.raw_ass_header.clone(),
-                bidi_rlm_anchor: job.bidi_rlm_anchor,
-                remap_latin_fonts: true,
+                bidi_rlm_anchor: job.bidi_rlm_anchor && is_rtl_target,
+                remap_latin_fonts: is_arabic_target,
+                target_lang: Some(cfg.target_lang.clone()),
                 ..Default::default()
             },
         );
@@ -1370,13 +1645,17 @@ impl BatchRunnerManager {
             );
             let ws = ws_broadcast.clone();
             let bid = job.id.clone();
+            let mux_lang = target_spec.map(|s| s.iso639_2).unwrap_or("ara");
+            let mux_title = target_spec
+                .map(|s| format!("SubNova {}", s.english_name))
+                .unwrap_or_else(|| "SubNova Arabic".to_string());
             let muxed = soft_mux(
                 Path::new(&ep.file_path),
                 &sub_out_path,
                 &video_out_path,
                 "mkv",
-                "ara",
-                "SubNova Arabic",
+                mux_lang,
+                &mux_title,
                 0.0,
                 Some(ctrl.cancel.clone()),
                 |pct| {
@@ -1564,10 +1843,10 @@ impl BatchRunnerManager {
         );
 
         let (sys_prompt, user_prompt, expect_json) = if use_tg && !cfg.isolated_retry {
-            let up = build_translategemma_user_prompt(
-                &cfg.source_lang,
-                &cfg.target_lang,
+            let up = build_translategemma_user_prompt_with_context(
+                cfg,
                 &cues_for_prompt,
+                &prev_ctx_enriched,
                 &batch_glossary,
             );
             (None, up, false)

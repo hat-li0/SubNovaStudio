@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, ArrowRight, Lock } from 'lucide-react';
 import { CharacterCard, GenderLabel, SubtitleCue } from '../../core/types';
+import { TextDirection } from '../../core/languages';
 import { formatGenderShort } from '../../core/speakerLabels';
 import { useI18nStore } from '../../store/i18nStore';
 
@@ -21,6 +22,7 @@ export interface SpeakerReviewRowProps {
   confidenceThreshold: number;
   bibleConflict: { expectedGender: 'male' | 'female'; card: CharacterCard } | null;
   datalistId: string;
+  sourceDir?: TextDirection;
   onToggleSelect: (cueId: number, rowIndex: number, shiftKey: boolean) => void;
   onFocusRow: (rowIndex: number) => void;
   onChangeDraft: (cueId: number, next: CueLabelDraft) => void;
@@ -56,6 +58,7 @@ const SpeakerReviewRowInner: React.FC<SpeakerReviewRowProps> = ({
   confidenceThreshold,
   bibleConflict,
   datalistId,
+  sourceDir = 'ltr',
   onToggleSelect,
   onFocusRow,
   onChangeDraft,
@@ -162,6 +165,12 @@ const SpeakerReviewRowInner: React.FC<SpeakerReviewRowProps> = ({
           )}
         </span>
       );
+    } else if (effectiveSource === 'heuristic') {
+      badge = (
+        <span className="text-[10px] px-1.5 py-0.5 rounded-badge bg-status-success/12 text-status-success border border-status-success/35 font-medium truncate">
+          {t('speakerSourceHeuristic')}
+        </span>
+      );
     } else if (effectiveSource === 'ass_name') {
       badge = (
         <span className="text-[10px] px-1.5 py-0.5 rounded-badge bg-studio-hover text-studio-secondary border border-studio-border font-mono">
@@ -239,7 +248,7 @@ const SpeakerReviewRowInner: React.FC<SpeakerReviewRowProps> = ({
           <input
             type="checkbox"
             checked={isSelected}
-            aria-label={`Select cue ${cue.id}`}
+            aria-label={t('gridSelectCueAria', { id: cue.id })}
             onClick={(e) => {
               e.stopPropagation();
               onToggleSelect(cue.id, rowIndex, e.shiftKey);
@@ -261,9 +270,11 @@ const SpeakerReviewRowInner: React.FC<SpeakerReviewRowProps> = ({
       {/* Truncated Source Text */}
       <div className="min-w-0 flex items-center gap-1.5">
         <span
-          dir="ltr"
+          dir={sourceDir}
           title={cleanSource}
-          className="truncate text-studio-primary/90 text-xs ltr-isolated block min-w-0"
+          className={`truncate text-studio-primary/90 text-xs block min-w-0 text-start ${
+            sourceDir === 'ltr' ? 'ltr-isolated' : 'arabic-text'
+          }`}
         >
           {cleanSource || cue.text}
         </span>

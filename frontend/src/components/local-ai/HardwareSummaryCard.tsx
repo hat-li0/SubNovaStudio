@@ -73,7 +73,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
   cudaToggleDisabled = false,
   compact = false,
 }) => {
-  const { locale } = useI18nStore();
+  const { locale, dir, t } = useI18nStore();
   const isAr = locale === 'ar';
   const resolvedActiveBackend: BackendKind =
     activeBackend ??
@@ -92,7 +92,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
 
   return (
     <section
-      aria-label={isAr ? 'ملخص عتاد الجهاز' : 'Hardware summary'}
+      aria-label={t('hwSectionAria')}
       className={`rounded-xl border border-obsidian-border bg-obsidian-card ${
         compact ? 'p-4' : 'p-5'
       }`}
@@ -108,12 +108,10 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
           </div>
           <div>
             <h3 className="text-base font-semibold text-studio-primary">
-              {isAr ? 'قدرات الجهاز والعتاد' : 'Hardware & Capabilities'}
+              {t('hwCardTitle')}
             </h3>
             <p className="text-xs text-studio-secondary">
-              {isAr
-                ? 'تحليل تلقائي للبطاقة الرسومية والذاكرة لاختيار المحرك الأنسب'
-                : 'Automatic GPU and memory detection to pick the best engine'}
+              {t('hwCardSubtitle')}
             </p>
           </div>
         </div>
@@ -122,11 +120,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
           {hardware && (
             <span
               className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold ${backendMeta.classes}`}
-              title={
-                isAr
-                  ? 'الواجهة الرسومية أو الحسابية النشطة'
-                  : 'Active graphics or compute backend'
-              }
+              title={t('hwActiveBackendTitle')}
             >
               <Zap className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="ltr-isolated">{backendMeta.label}</span>
@@ -138,14 +132,14 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
               type="button"
               onClick={onRefresh}
               disabled={loading}
-              aria-label={isAr ? 'إعادة فحص العتاد' : 'Re-scan hardware'}
+              aria-label={t('hwRescanAria')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-studio-border bg-studio-hover px-2.5 py-1.5 text-xs font-medium text-studio-primary transition-colors duration-150 hover:border-studio-border-strong disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span>{isAr ? 'إعادة الفحص' : 'Re-scan'}</span>
+              <span>{t('hwRescanBtn')}</span>
             </button>
           )}
         </div>
@@ -167,30 +161,15 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 border-y border-obsidian-border py-3">
             <div className="min-w-0 flex-1">
               <div className="text-xs text-studio-secondary">
-                {isCpuOnly
-                  ? isAr
-                    ? 'وضع التشغيل'
-                    : 'Run mode'
-                  : isAr
-                    ? 'البطاقة الرسومية الأساسية'
-                    : 'Primary GPU'}
+                {isCpuOnly ? t('hwRunModeLabel') : t('hwPrimaryGpuLabel')}
               </div>
               {isCpuOnly ? (
                 <div className="mt-0.5 flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-md border border-brand-primary/35 bg-brand-primary/10 px-2 py-0.5 text-xs font-semibold text-brand-primary">
-                    {isAr ? (
-                      <>
-                        <span>المعالج فقط</span>
-                        <span className="ltr-isolated">CPU</span>
-                      </>
-                    ) : (
-                      <span className="ltr-isolated">CPU Only</span>
-                    )}
+                    <span>{t('hwCpuOnlyLabel')}</span>
                   </span>
                   <span className="text-xs text-studio-secondary">
-                    {isAr
-                      ? 'لم يتم اكتشاف بطاقة رسومية متوافقة'
-                      : 'No compatible GPU detected'}
+                    {t('hwNoCompatibleGpu')}
                   </span>
                 </div>
               ) : (
@@ -200,12 +179,8 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
                   </span>
                   <span className="text-xs text-studio-secondary">
                     {primaryGpu.is_discrete
-                      ? isAr
-                        ? 'بطاقة منفصلة'
-                        : 'Discrete GPU'
-                      : isAr
-                        ? 'بطاقة مدمجة'
-                        : 'Integrated GPU'}
+                      ? t('hwDiscreteGpu')
+                      : t('hwIntegratedGpu')}
                   </span>
                 </div>
               )}
@@ -214,7 +189,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
             {hardware.is_hybrid_laptop && (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-signal-cyan/35 bg-signal-cyan/10 px-2.5 py-1 text-xs font-medium text-signal-cyan">
                 <Laptop className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{isAr ? 'حاسوب محمول هجين' : 'Hybrid laptop'}</span>
+                <span>{t('hwHybridLaptop')}</span>
               </span>
             )}
           </div>
@@ -224,7 +199,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
             <div>
               <dt className="flex items-center gap-1.5 text-xs text-studio-secondary">
                 <Monitor className="h-3.5 w-3.5 text-studio-secondary" aria-hidden="true" />
-                <span>{isAr ? 'ذاكرة الرسوميات' : 'GPU memory'}</span>
+                <span>{t('hwGpuMemoryLabel')}</span>
               </dt>
               <dd className="mt-1 text-sm font-semibold text-studio-primary">
                 {primaryGpu && primaryGpu.dedicated_vram_mb > 0 ? (
@@ -237,12 +212,12 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
                       {formatGbFromMb(primaryGpu.shared_system_mb)}
                     </span>
                     <span className="text-xs font-normal text-studio-secondary">
-                      {isAr ? 'مشتركة' : 'shared'}
+                      {t('hwSharedMemorySuffix')}
                     </span>
                   </span>
                 ) : (
                   <span className="text-studio-secondary">
-                    {isAr ? 'غير متاحة' : 'N/A'}
+                    {t('hwMemoryNa')}
                   </span>
                 )}
               </dd>
@@ -254,7 +229,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
                   className="h-3.5 w-3.5 text-studio-secondary"
                   aria-hidden="true"
                 />
-                <span>{isAr ? 'ذاكرة النظام' : 'System RAM'}</span>
+                <span>{t('hwSystemRamLabel')}</span>
               </dt>
               <dd className="mt-1 text-sm font-semibold text-studio-primary">
                 <span className="ltr-isolated tabular-nums">
@@ -267,9 +242,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
             <div>
               <dt className="flex items-center gap-1.5 text-xs text-studio-secondary">
                 <Zap className="h-3.5 w-3.5 text-brand-primary" aria-hidden="true" />
-                <span>
-                  {isAr ? 'الذاكرة المتاحة للمحرك' : 'Usable engine memory'}
-                </span>
+                <span>{t('hwUsableEngineMemLabel')}</span>
               </dt>
               <dd className="mt-1 text-sm font-semibold text-brand-primary">
                 <span className="ltr-isolated tabular-nums">
@@ -281,16 +254,14 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
             <div>
               <dt className="flex items-center gap-1.5 text-xs text-studio-secondary">
                 <Cpu className="h-3.5 w-3.5 text-studio-secondary" aria-hidden="true" />
-                <span>{isAr ? 'المعالج والتعليمات' : 'CPU & instructions'}</span>
+                <span>{t('hwCpuInstructionsLabel')}</span>
               </dt>
               <dd className="mt-1 flex flex-wrap items-center gap-1.5 text-sm font-semibold text-studio-primary">
                 <span className="tabular-nums">{hardware.cpu_cores}</span>
                 <span className="text-xs font-normal text-studio-secondary">
-                  {isAr
-                    ? 'نواة'
-                    : hardware.cpu_cores === 1
-                      ? 'core'
-                      : 'cores'}
+                  {hardware.cpu_cores === 1
+                    ? t('hwCoresUnitSingle')
+                    : t('hwCoresUnitPlural')}
                 </span>
                 <span
                   className={`ltr-isolated rounded px-1.5 py-0.5 text-xs font-medium ${
@@ -309,9 +280,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-obsidian-border pt-3 text-xs">
             <div className="flex items-center gap-1.5 text-studio-secondary">
               <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {isAr ? 'المساحة الحرة على القرص:' : 'Free disk space:'}
-              </span>
+              <span>{t('hwFreeDiskColon')}</span>
               <span
                 className={`ltr-isolated tabular-nums font-semibold ${
                   lowDisk ? 'text-signal-rose' : 'text-studio-primary'
@@ -322,9 +291,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
             </div>
             {lowDisk && (
               <span className="text-signal-rose">
-                {isAr
-                  ? 'المساحة الحرة منخفضة وقد لا تكفي لتنزيل النماذج الكبيرة'
-                  : 'Free disk space is low and may not fit large models'}
+                {t('hwLowDiskWarn')}
               </span>
             )}
           </div>
@@ -334,71 +301,13 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
             <div className="flex items-center justify-between gap-4 rounded-lg border border-obsidian-border bg-obsidian-canvas/60 px-3.5 py-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-studio-primary">
-                  {isAr ? (
-                    <>
-                      <span>تفعيل تسريع</span>
-                      <span className="ltr-isolated font-semibold text-signal-emerald">
-                        CUDA
-                      </span>
-                      <span className="text-xs font-normal text-studio-secondary">
-                        (اختياري)
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Enable</span>
-                      <span className="ltr-isolated font-semibold text-signal-emerald">
-                        CUDA
-                      </span>
-                      <span>acceleration</span>
-                      <span className="text-xs font-normal text-studio-secondary">
-                        (optional)
-                      </span>
-                    </>
-                  )}
+                  <span>{t('hwEnableCudaTitle')}</span>
+                  <span className="text-xs font-normal text-studio-secondary">
+                    {t('hwOptionalParen')}
+                  </span>
                 </div>
                 <p className={`${isAr ? 'arabic-text ' : ''}mt-0.5 text-xs text-studio-secondary`}>
-                  {isAr ? (
-                    <>
-                      الوضع التلقائي يختار{' '}
-                      <span className="ltr-isolated inline-block text-studio-primary">
-                        CUDA
-                      </span>{' '}
-                      لبطاقات{' '}
-                      <span className="ltr-isolated inline-block text-studio-primary">
-                        NVIDIA
-                      </span>{' '}
-                      و{' '}
-                      <span className="ltr-isolated inline-block text-studio-primary">
-                        Vulkan
-                      </span>{' '}
-                      لبطاقات{' '}
-                      <span className="ltr-isolated inline-block text-studio-primary">
-                        AMD / Intel
-                      </span>
-                      .
-                    </>
-                  ) : (
-                    <>
-                      Auto mode picks{' '}
-                      <span className="ltr-isolated inline-block text-studio-primary">
-                        CUDA
-                      </span>{' '}
-                      for{' '}
-                      <span className="ltr-isolated inline-block text-studio-primary">
-                        NVIDIA
-                      </span>{' '}
-                      GPUs and{' '}
-                      <span className="ltr-isolated inline-block text-studio-primary">
-                        Vulkan
-                      </span>{' '}
-                      for{' '}
-                      <span className="ltr-isolated inline-block text-studio-primary">
-                        AMD / Intel
-                      </span>{' '}
-                      GPUs.
-                    </>
-                  )}
+                  {t('hwAutoBackendDesc')}
                 </p>
               </div>
 
@@ -406,9 +315,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
                 type="button"
                 role="switch"
                 aria-checked={preferCuda}
-                aria-label={
-                  isAr ? 'تفعيل تسريع CUDA' : 'Enable CUDA acceleration'
-                }
+                aria-label={t('hwEnableCudaTitle')}
                 disabled={cudaToggleDisabled}
                 onClick={() => onToggleCuda(!preferCuda)}
                 className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-obsidian-card disabled:cursor-not-allowed disabled:opacity-50 ${
@@ -420,7 +327,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
                 <span
                   aria-hidden="true"
                   className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
-                    isAr
+                    dir === 'rtl'
                       ? preferCuda
                         ? '-translate-x-5'
                         : '-translate-x-1'
@@ -435,9 +342,7 @@ export const HardwareSummaryCard: React.FC<HardwareSummaryCardProps> = ({
         </div>
       ) : (
         <p className={`${isAr ? 'arabic-text ' : ''}mt-4 text-sm text-studio-secondary`}>
-          {isAr
-            ? 'لم يتم فحص مواصفات الجهاز بعد.'
-            : 'Hardware has not been scanned yet.'}
+          {t('hwNotScannedYet')}
         </p>
       )}
     </section>

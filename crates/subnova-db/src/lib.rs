@@ -15,12 +15,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 pub const SQLITE_IN_CHUNK_SIZE: usize = 400;
-pub const CURRENT_SCHEMA_VERSION: i64 = 5;
+pub const CURRENT_SCHEMA_VERSION: i64 = 6;
 const V1_BASELINE_NAME: &str = "baseline_v1";
 const V2_SERIES_BIBLE_NAME: &str = "series_bible_v2";
 const V3_STUDIO_MULTIMODAL_NAME: &str = "studio_v21_to_v23_v3";
 const V4_SPEAKER_CLASSIFICATION_NAME: &str = "speaker_classification_v4";
 const V5_MANUAL_EDIT_TRACKING_NAME: &str = "manual_edit_tracking_v5";
+const V6_MULTILINGUAL_AND_BATCH_CUES_NAME: &str = "multilingual_and_batch_cues_v6";
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -136,6 +137,8 @@ impl Database {
         if needs_projects_migration || needs_v2_migration {
             let tag = if needs_projects_migration {
                 "projects_migration"
+            } else if get_user_version(&conn)? >= 5 {
+                "multilingual_and_batch_cues_v6_migration"
             } else if get_user_version(&conn)? >= 4 {
                 "manual_edit_tracking_v5_migration"
             } else if get_user_version(&conn)? >= 3 {
@@ -163,6 +166,7 @@ impl Database {
         apply_v3_multimodal(conn)?;
         apply_v4_speaker_classification(conn)?;
         apply_v5_manual_edit_tracking(conn)?;
+        apply_v6_multilingual_and_batch_cues(conn)?;
         Ok(())
     }
 }
@@ -634,6 +638,51 @@ fn apply_v5_manual_edit_tracking(conn: &Connection) -> DbResult<()> {
         rusqlite::params![5i64, V5_MANUAL_EDIT_TRACKING_NAME, unix_timestamp_secs()],
     )?;
 
+    if get_user_version(conn)? < 5 {
+        conn.pragma_update(None, "user_version", 5i64)?;
+    }
+
+    Ok(())
+}
+
+fn apply_v6_multilingual_and_batch_cues(conn: &Connection) -> DbResult<()> {
+    let cache_cols = table_columns(conn, "translation_cache")?;
+    if !cache_cols.contains("source_lang") {
+        conn.execute(
+            "ALTER TABLE translation_cache ADD COLUMN source_lang TEXT NOT NULL DEFAULT 'en'",
+            [],
+        )?;
+    }
+    if !cache_cols.contains("target_lang") {
+        conn.execute(
+            "ALTER TABLE translation_cache ADD COLUMN target_lang TEXT NOT NULL DEFAULT 'ar'",
+            [],
+        )?;
+    }
+
+    let batch_cue_cols = table_columns(conn, "batch_episode_cues")?;
+    for (col_name, col_type) in [
+        ("review_status", "TEXT DEFAULT 'draft'"),
+        ("classified_speaker", "TEXT"),
+        ("speaker_gender", "TEXT"),
+        ("addressee", "TEXT"),
+        ("addressee_gender", "TEXT"),
+        ("label_confidence", "REAL"),
+        ("label_source", "TEXT"),
+    ] {
+        if !batch_cue_cols.contains(col_name) {
+            conn.execute(
+                &format!("ALTER TABLE batch_episode_cues ADD COLUMN {col_name} {col_type}"),
+                [],
+            )?;
+        }
+    }
+
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params![6i64, V6_MULTILINGUAL_AND_BATCH_CUES_NAME, unix_timestamp_secs()],
+    )?;
+
     if get_user_version(conn)? < CURRENT_SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     }
@@ -820,5 +869,44 @@ mod tests {
             )
             .unwrap();
         assert_eq!(manually_edited, 0);
+    }
+
+    #[test]
+    fn v5_database_upgrades_cleanly_to_v6_with_lang_cache_and_batch_cue_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test_v5_upgrade.sqlite3");
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            ensure_schema_migrations_table(&conn).unwrap();
+            apply_v1_baseline(&conn).unwrap();
+            apply_v2_series_bible(&conn).unwrap();
+            apply_v3_multimodal(&conn).unwrap();
+            apply_v4_speaker_classification(&conn).unwrap();
+            apply_v5_manual_edit_tracking(&conn).unwrap();
+            assert_eq!(get_user_version(&conn).unwrap(), 5);
+            let cache_cols = table_columns(&conn, "translation_cache").unwrap();
+            assert!(!cache_cols.contains("source_lang"));
+            assert!(!cache_cols.contains("target_lang"));
+        }
+
+        let db = Database::open(&db_path).unwrap();
+        let conn = db.conn().unwrap();
+        assert_eq!(get_user_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+        let cache_cols = table_columns(&conn, "translation_cache").unwrap();
+        assert!(cache_cols.contains("source_lang"));
+        assert!(cache_cols.contains("target_lang"));
+        let batch_cue_cols = table_columns(&conn, "batch_episode_cues").unwrap();
+        for col in [
+            "review_status",
+            "classified_speaker",
+            "speaker_gender",
+            "addressee",
+            "addressee_gender",
+            "label_confidence",
+            "label_source",
+        ] {
+            assert!(batch_cue_cols.contains(col), "missing column {col}");
+        }
     }
 }

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use subnova_ai::speaker_classifier::{
-    clamp_chunk_size, select_eligible_cue_indices, SpeakerClassifierEngine,
+    clamp_chunk_size, select_eligible_cue_indices_for_lang, SpeakerClassifierEngine,
 };
 use subnova_ai::AiError;
 use subnova_core::{
@@ -218,7 +218,8 @@ pub async fn start_speaker_classification(
         .unwrap_or_else(|| format!("classify-{project_id}-{}", now_epoch_ms()));
 
     let total_cues = project.cues.len();
-    let (eligible_indices, skipped_locked) = select_eligible_cue_indices(&project.cues, &req);
+    let (eligible_indices, skipped_locked) =
+        select_eligible_cue_indices_for_lang(&project.cues, &req, &project.source_lang);
     let eligible_cues = eligible_indices.len();
     let chunk_size = clamp_chunk_size(req.chunk_size);
     let total_chunks = if eligible_cues == 0 {

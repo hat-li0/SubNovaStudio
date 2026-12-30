@@ -64,6 +64,15 @@ import {
   getArabicFontLabel,
   isSourceDefaultFont,
 } from '../../core/arabicFonts';
+import {
+  getLanguageDirection,
+  getLanguageLabel,
+  isArabicLanguage,
+  isAutoLanguage,
+  isRtlLanguage,
+  resolveLanguage,
+  TextDirection,
+} from '../../core/languages';
 import { SubtitleStyleSandboxPopover } from './SubtitleStyleSandboxPopover';
 
 const FontBrowserModal = React.lazy(() =>
@@ -162,6 +171,10 @@ PlayerTimeDisplay.displayName = 'PlayerTimeDisplay';
 interface SubtitleOverlayLayerProps {
   overlayMode: SubtitleOverlayMode;
   arabicFont: string;
+  sourceDir: TextDirection;
+  targetDir: TextDirection;
+  sourceUsesArabicFont: boolean;
+  targetUsesArabicFont: boolean;
   sandboxStyle: SubtitleSandboxStyle;
   previewScale: number;
   assStyleFonts: Record<string, string>;
@@ -170,7 +183,19 @@ interface SubtitleOverlayLayerProps {
 }
 
 const SubtitleOverlayLayer = React.memo<SubtitleOverlayLayerProps>(
-  ({ overlayMode, arabicFont, sandboxStyle, previewScale, assStyleFonts, videoRef, hideVisuals }) => {
+  ({
+    overlayMode,
+    arabicFont,
+    sourceDir,
+    targetDir,
+    sourceUsesArabicFont,
+    targetUsesArabicFont,
+    sandboxStyle,
+    previewScale,
+    assStyleFonts,
+    videoRef,
+    hideVisuals,
+  }) => {
     const currentTimeMs = usePlayerStore((s) => s.currentTimeMs);
     const isPlaying = usePlayerStore((s) => s.isPlaying);
     const cues = useProjectStore((s) => s.cues);
@@ -289,6 +314,9 @@ const SubtitleOverlayLayer = React.memo<SubtitleOverlayLayerProps>(
           const arabicFontFamily = isSourceDefaultFont(arabicFont)
             ? getArabicFontCssFamily(arabicFont, sourceCueFont)
             : getArabicFontCssFamily(arabicFont);
+          const cleanSansFamily = '"IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif';
+          const targetFontFamily = targetUsesArabicFont ? arabicFontFamily : cleanSansFamily;
+          const sourceFontFamily = sourceUsesArabicFont ? arabicFontFamily : cleanSansFamily;
 
           const boxClasses = primaryLayout.isSignOrTitle
             ? 'bg-black/70 border border-amber-400/50 text-status-warning shadow-md px-3.5 py-1.5 rounded-md'
@@ -318,11 +346,11 @@ const SubtitleOverlayLayer = React.memo<SubtitleOverlayLayerProps>(
               >
                 {showArabicLine && arabicLayout && (
                   <div
-                    dir="rtl"
+                    dir={targetDir}
                     style={{
                       ...sharedTextStyle,
                       unicodeBidi: 'plaintext',
-                      fontFamily: arabicFontFamily,
+                      fontFamily: targetFontFamily,
                       fontSize: `${scaledFontSize}px`,
                       color: arabicLayout.customColor || '#FFFFFF',
                       fontStyle: arabicLayout.isItalic ? 'italic' : 'normal',
@@ -339,11 +367,11 @@ const SubtitleOverlayLayer = React.memo<SubtitleOverlayLayerProps>(
                 )}
                 {showSourceLine && sourceLayout && (
                   <div
-                    dir="ltr"
+                    dir={sourceDir}
                     style={{
                       ...sharedTextStyle,
                       unicodeBidi: 'isolate',
-                      fontFamily: 'inherit',
+                      fontFamily: sourceFontFamily,
                       fontSize: `${showArabicLine ? secondaryFontSize : scaledFontSize}px`,
                       color: showArabicLine
                         ? '#E2E8F0'
@@ -463,10 +491,23 @@ export const VideoPlayer: React.FC = () => {
   const visualTimeMs = usePlayerStore((s) => (s.visualAssEditMode ? s.currentTimeMs : -1));
 
   const currentProject = useProjectStore((s) => s.currentProject);
+  const detectedSourceLang = useProjectStore((s) => s.detectedSourceLang);
   const cues = useProjectStore((s) => s.cues);
   const activeCueId = useProjectStore((s) => s.activeCueId);
   const isTranslating = useProjectStore((s) => s.activeJob?.status === 'running');
+  const config = useSettingsStore((s) => s.config);
   const t = useI18nStore((s) => s.t);
+  const locale = useI18nStore((s) => s.locale);
+
+  const rawSourceLang = currentProject?.source_lang || config.source_lang || 'English';
+  const effectiveSourceLang =
+    isAutoLanguage(rawSourceLang) && detectedSourceLang ? detectedSourceLang : rawSourceLang;
+  const sourceLang = isAutoLanguage(effectiveSourceLang) ? 'English' : effectiveSourceLang;
+  const targetLang = currentProject?.target_lang || config.target_lang || 'Arabic';
+  const sourceDir = getLanguageDirection(sourceLang);
+  const targetDir = getLanguageDirection(targetLang);
+  const sourceUsesArabicFont = isArabicLanguage(sourceLang) || isRtlLanguage(sourceLang);
+  const targetUsesArabicFont = isArabicLanguage(targetLang) || isRtlLanguage(targetLang);
   const isTauri = useMemo(() => isTauriRuntime(), []);
   const [useHtml5Fallback, setUseHtml5Fallback] = useState(false);
   const [mpvInfo, setMpvInfo] = useState<MpvStatusPayload>({
@@ -832,7 +873,11 @@ export const VideoPlayer: React.FC = () => {
     return `${cues.length}:${h}`;
   }, [nativeMpvActive, cues]);
 
-  const mpvEffectiveFont = isSourceDefaultFont(arabicFont) ? 'Cairo' : arabicFont;
+  const mpvEffectiveFont = targetUsesArabicFont
+    ? isSourceDefaultFont(arabicFont)
+      ? 'Cairo'
+      : arabicFont
+    : '';
   const mpvApiMode: 'translated' | 'source' | 'bilingual' =
     overlayMode === 'source'
       ? 'source'
@@ -1239,10 +1284,18 @@ export const VideoPlayer: React.FC = () => {
     }
   };
 
+  const targetShortBadge = (resolveLanguage(targetLang)?.id || 'ar').toUpperCase();
+  const targetDisplayLabel = getLanguageLabel(targetLang, locale);
+  const sourceDisplayLabel = getLanguageLabel(effectiveSourceLang, locale);
+
   const overlayModes: Array<{ id: SubtitleOverlayMode; label: string; title: string }> = [
-    { id: 'arabic', label: 'AR', title: t('playerModeArabicTitle') },
+    { id: 'arabic', label: targetShortBadge, title: t('playerModeTargetTitle', { lang: targetDisplayLabel }) },
     { id: 'source', label: 'SRC', title: t('playerModeSourceTitle') },
-    { id: 'bilingual', label: 'BI', title: t('playerModeBilingualTitle') },
+    {
+      id: 'bilingual',
+      label: 'BI',
+      title: t('playerModeBilingualDynamicTitle', { target: targetDisplayLabel, source: sourceDisplayLabel }),
+    },
     { id: 'off', label: 'OFF', title: t('playerModeOffTitle') },
   ];
 
@@ -1425,6 +1478,10 @@ export const VideoPlayer: React.FC = () => {
         <SubtitleOverlayLayer
           overlayMode={overlayMode}
           arabicFont={arabicFont}
+          sourceDir={sourceDir}
+          targetDir={targetDir}
+          sourceUsesArabicFont={sourceUsesArabicFont}
+          targetUsesArabicFont={targetUsesArabicFont}
           sandboxStyle={sandboxStyle}
           previewScale={previewScale}
           assStyleFonts={assStyleFonts}

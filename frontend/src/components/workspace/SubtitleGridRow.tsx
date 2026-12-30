@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { SubtitleCue, QAWarning, WorkCharacter, CueReviewStatus } from '../../core/types';
 import { getArabicFontCssFamily } from '../../core/arabicFonts';
+import { TextDirection } from '../../core/languages';
 import { formatCompactCueActorBadge } from '../../core/speakerLabels';
 import { useI18nStore } from '../../store/i18nStore';
 import { useProjectStore } from '../../store/projectStore';
@@ -36,6 +37,10 @@ export interface SubtitleGridRowProps {
   isTranslating: boolean;
   warnings: QAWarning[];
   arabicFont: string;
+  sourceDir?: TextDirection;
+  targetDir?: TextDirection;
+  sourceUsesArabicFont?: boolean;
+  targetUsesArabicFont?: boolean;
   totalCues: number;
   workCharacters?: WorkCharacter[];
   onRowClick: (cue: SubtitleCue, e: React.MouseEvent) => void;
@@ -56,6 +61,10 @@ function areRowPropsEqual(prev: SubtitleGridRowProps, next: SubtitleGridRowProps
     prev.shouldStartEditing === next.shouldStartEditing &&
     prev.warnings === next.warnings &&
     prev.arabicFont === next.arabicFont &&
+    prev.sourceDir === next.sourceDir &&
+    prev.targetDir === next.targetDir &&
+    prev.sourceUsesArabicFont === next.sourceUsesArabicFont &&
+    prev.targetUsesArabicFont === next.targetUsesArabicFont &&
     prev.totalCues === next.totalCues &&
     prev.workCharacters === next.workCharacters &&
     prev.measureElement === next.measureElement &&
@@ -79,6 +88,10 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
   isTranslating,
   warnings,
   arabicFont,
+  sourceDir = 'ltr',
+  targetDir = 'rtl',
+  sourceUsesArabicFont = false,
+  targetUsesArabicFont = true,
   totalCues,
   workCharacters = EMPTY_CHARACTERS,
   onRowClick,
@@ -249,13 +262,22 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
     </span>
   );
 
+  const reviewStatusLabel =
+    reviewStatus === 'locked'
+      ? t('statusLocked')
+      : reviewStatus === 'flagged'
+        ? t('statusFlagged')
+        : reviewStatus === 'reviewed'
+          ? t('statusReviewed')
+          : t('statusDraft');
+
   const reviewAndStatusControls = (
     <div className="flex items-center justify-center gap-1 flex-wrap" title={warningTooltip || undefined}>
       <button
         type="button"
         onClick={handleCycleReviewStatus}
-        title={`Review status: ${reviewStatus}`}
-        aria-label={`Cycle review status (current: ${reviewStatus})`}
+        title={t('rowCycleStatusTitle', { status: reviewStatusLabel })}
+        aria-label={t('rowCycleStatusAria', { status: reviewStatusLabel })}
         className={`p-1 rounded-badge border transition-colors shrink-0 ${
           reviewStatus === 'locked'
             ? 'bg-accent-soft text-accent-primary border-accent-primary/60'
@@ -345,8 +367,8 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
         </button>
       )}
       {isTranslating ? (
-        <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-badge bg-status-warning/15 text-status-warning border border-status-warning/50 font-mono">
-          <Sparkles className="w-2.5 h-2.5" /> Live
+        <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-badge bg-status-warning/15 text-status-warning border border-status-warning/50 font-medium">
+          <Sparkles className="w-2.5 h-2.5" /> {t('rowStatusLive')}
         </span>
       ) : hasError ? (
         <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-badge bg-status-danger/15 text-status-danger border border-status-danger/40">
@@ -407,7 +429,7 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
           >
             <input
               type="checkbox"
-              aria-label={`Select cue ${cue.id}`}
+              aria-label={t('gridSelectCueAria', { id: cue.id })}
               checked={isSelected}
               onChange={() => onToggleSelect(cue.id)}
               className="w-4 h-4 rounded-badge border-studio-border bg-studio-hover accent-accent-primary focus:ring-0 cursor-pointer"
@@ -525,20 +547,18 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
         )}
         {isTopAligned && (
           <span
-            dir="ltr"
-            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-badge bg-status-warning/15 text-status-warning border border-status-warning/40 font-mono tabular-nums ltr-isolated shrink-0"
-            title="Top On-Screen Text"
+            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-badge bg-status-warning/15 text-status-warning border border-status-warning/40 font-medium shrink-0"
+            title={t('rowTopSignTitle')}
           >
-            <Compass className="w-2.5 h-2.5" /> Top
+            <Compass className="w-2.5 h-2.5" /> {t('rowTopSignBadge')}
           </span>
         )}
         {hasPos && (
           <span
-            dir="ltr"
-            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-badge bg-accent-soft text-accent-primary border border-accent-primary/40 font-mono tabular-nums ltr-isolated shrink-0"
-            title="Screen Coordinates Position"
+            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-badge bg-accent-soft text-accent-primary border border-accent-primary/40 font-medium shrink-0"
+            title={t('rowPosTitle')}
           >
-            <Move className="w-2.5 h-2.5" /> Pos
+            <Move className="w-2.5 h-2.5" /> {t('rowPosBadge')}
           </span>
         )}
         {isCustomStyle && (
@@ -550,7 +570,8 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
           <input
             autoFocus
             type="text"
-            dir="ltr"
+            dir={sourceDir}
+            style={sourceUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
             value={localSourceText}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => setLocalSourceText(e.target.value)}
@@ -564,12 +585,17 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
                 setIsEditingSource(false);
               }
             }}
-            className="w-full bg-studio-hover border border-accent-primary rounded-control px-2 py-0.5 text-xs text-studio-primary outline-none ltr-isolated"
+            className={`w-full bg-studio-hover border border-accent-primary rounded-control px-2 py-0.5 text-xs text-studio-primary outline-none text-start ${
+              sourceUsesArabicFont ? 'font-arabic arabic-text' : sourceDir === 'ltr' ? 'font-sans ltr-isolated' : 'font-sans'
+            }`}
           />
         ) : (
           <span
-            dir="ltr"
-            className="font-sans block whitespace-pre-wrap break-words leading-snug ltr-isolated flex-1 min-w-[140px]"
+            dir={sourceDir}
+            style={sourceUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
+            className={`block whitespace-pre-wrap break-words leading-snug flex-1 min-w-[140px] text-start ${
+              sourceUsesArabicFont ? 'arabic-text text-[13px] leading-[1.55]' : sourceDir === 'ltr' ? 'font-sans ltr-isolated' : 'font-sans'
+            }`}
             title={t('rowEditSourceTitle')}
           >
             {cue.text}
@@ -577,11 +603,11 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
         )}
       </div>
 
-      {/* Translated Text (Target RTL) with Live Translation Visibility */}
+      {/* Translated Text (Dynamic Target Direction & Font) with Live Translation Visibility */}
       <div
         className="min-w-0 md:border-s md:border-studio-border-subtle md:ps-3 overflow-hidden text-start"
-        dir="rtl"
-        style={{ fontFamily: getArabicFontCssFamily(arabicFont) }}
+        dir={targetDir}
+        style={targetUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
         onClick={(e) => {
           e.stopPropagation();
           setIsEditing(true);
@@ -590,12 +616,15 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
         {isEditing ? (
           <textarea
             autoFocus
+            dir={targetDir}
             rows={Math.max(2, Math.min(6, localText.split('\n').length))}
             value={localText}
             onChange={(e) => setLocalText(e.target.value)}
             onBlur={commitEdit}
             onKeyDown={handleKeyDown}
-            className="w-full bg-studio-hover border border-accent-primary rounded-control px-2 py-1 text-[14px] leading-[1.6] text-studio-primary outline-none font-arabic arabic-text resize-y min-h-[48px]"
+            className={`w-full bg-studio-hover border border-accent-primary rounded-control px-2 py-1 text-[14px] leading-[1.6] text-studio-primary outline-none resize-y min-h-[48px] text-start ${
+              targetUsesArabicFont ? 'font-arabic arabic-text' : 'font-sans'
+            }`}
           />
         ) : isTranslating ? (
           <div className="flex items-center justify-start gap-1.5 text-status-warning font-medium">
@@ -604,7 +633,10 @@ const SubtitleGridRowInner: React.FC<SubtitleGridRowProps> = ({
           </div>
         ) : (
           <span
-            className={`block whitespace-pre-wrap break-words arabic-text text-[14px] leading-[1.6] ${
+            dir={targetDir}
+            className={`block whitespace-pre-wrap break-words text-[14px] leading-[1.6] text-start ${
+              targetUsesArabicFont ? 'arabic-text' : 'font-sans'
+            } ${
               cue.translated_text.trim() ? 'text-studio-primary font-medium' : 'text-studio-secondary italic'
             }`}
           >

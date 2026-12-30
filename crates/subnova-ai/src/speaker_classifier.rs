@@ -17,7 +17,7 @@ use subnova_core::{
     GeneratingGuard, GlossaryEntry, LabelSource, Project, ProviderId, SecretVault, SeriesBible,
     SpeakerClassifyStartRequest, SubtitleCue, TranslationConfig,
 };
-use subnova_subtitles::formatting::{extract_clean_dialogue, is_non_translatable_cue};
+use subnova_subtitles::formatting::{extract_clean_dialogue, is_non_translatable_cue_for_lang};
 use subnova_subtitles::tag_guardian::is_vector_drawing_cue;
 use tokio_util::sync::CancellationToken;
 
@@ -100,7 +100,7 @@ impl SpeakerClassifierEngine {
         Fut: std::future::Future<Output = AiResult<()>>,
     {
         let (eligible_indices, skipped_locked) =
-            select_eligible_cue_indices(&project.cues, req);
+            select_eligible_cue_indices_for_lang(&project.cues, req, &project.source_lang);
         let eligible_cues = eligible_indices.len();
 
         if eligible_cues == 0 {
@@ -213,6 +213,7 @@ impl SpeakerClassifierEngine {
                     &project.speaker_map,
                     series_bible,
                     req,
+                    &project.source_lang,
                     temperature,
                     num_batch,
                     num_ctx,
@@ -238,6 +239,162 @@ impl SpeakerClassifierEngine {
                 skipped_locked,
             })
             .await?;
+        }
+
+        Ok(ClassificationRunSummary {
+            total_chunks,
+            classified_cues: classified_cues_so_far,
+            eligible_cues,
+            skipped_locked,
+        })
+    }
+
+    /// Runs speaker/addressee/gender pre-pass in memory on a cue slice (used by `batch_runner`),
+    /// always running non-interactively with `pause_on_low_confidence` disabled.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn classify_cues_in_memory(
+        &self,
+        cues: &mut [SubtitleCue],
+        source_lang: &str,
+        glossary: &[GlossaryEntry],
+        speaker_map: &HashMap<String, String>,
+        series_bible: Option<&SeriesBible>,
+        base_config: &TranslationConfig,
+        cancel: CancellationToken,
+    ) -> AiResult<ClassificationRunSummary> {
+        let req = SpeakerClassifyStartRequest {
+            task_id: None,
+            confidence_threshold: Some(base_config.speaker_prepass.confidence_threshold),
+            model_override: base_config.speaker_prepass.model_override.clone(),
+            cue_ids: None,
+            chunk_size: base_config.speaker_prepass.chunk_size,
+            overwrite_existing: false,
+            overwrite_manual: false,
+            skip_reviewed: true,
+            skip_songs: base_config.skip_songs,
+            skip_signs: base_config.skip_signs,
+        };
+        let (eligible_indices, skipped_locked) =
+            select_eligible_cue_indices_for_lang(cues, &req, source_lang);
+        let eligible_cues = eligible_indices.len();
+        if eligible_cues == 0 {
+            return Ok(ClassificationRunSummary {
+                total_chunks: 0,
+                classified_cues: 0,
+                eligible_cues: 0,
+                skipped_locked,
+            });
+        }
+
+        let chunk_size = clamp_chunk_size(req.chunk_size);
+        let chunk_index_groups: Vec<Vec<usize>> = eligible_indices
+            .chunks(chunk_size)
+            .map(|c| c.to_vec())
+            .collect();
+        let total_chunks = chunk_index_groups.len();
+
+        let ov = req.model_override.as_ref();
+        let provider = ov
+            .and_then(|o| o.provider.clone())
+            .unwrap_or_else(|| base_config.provider.clone());
+        let model = ov
+            .and_then(|o| o.model.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| base_config.model.trim())
+            .to_string();
+        let endpoint_url = ov
+            .and_then(|o| o.endpoint_url.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if provider == base_config.provider {
+                    base_config
+                        .endpoint_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                } else {
+                    None
+                }
+            })
+            .map(str::to_string);
+        let raw_request_key = ov
+            .and_then(|o| o.api_key.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if provider == base_config.provider {
+                    base_config
+                        .api_key
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                } else {
+                    None
+                }
+            });
+        let temperature = ov
+            .and_then(|o| o.temperature)
+            .unwrap_or(0.1)
+            .clamp(0.0, 1.0);
+        let num_ctx = ov
+            .and_then(|o| o.local_num_ctx)
+            .and_then(|v| u32::try_from(v).ok())
+            .or(base_config.local_num_ctx);
+        let num_batch = ov
+            .and_then(|o| o.local_num_batch)
+            .and_then(|v| u32::try_from(v).ok())
+            .or(base_config.local_num_batch);
+        let gpu_yield_ms = ov
+            .and_then(|o| o.gpu_yield_ms)
+            .or(base_config.gpu_yield_ms)
+            .unwrap_or(0);
+
+        if let Some(ref ep) = endpoint_url {
+            validate_endpoint_url(ep).map_err(|e| AiError::InvalidEndpoint(e.to_string()))?;
+        }
+
+        let backend = self
+            .build_backend(&provider, &model, endpoint_url.as_deref(), raw_request_key)
+            .await?;
+        let effective_glossary: &[GlossaryEntry] = if base_config.glossary_injection {
+            glossary
+        } else {
+            &[]
+        };
+        let system_prompt = build_classifier_system_prompt(series_bible, effective_glossary);
+
+        let mut classified_cues_so_far = 0usize;
+        for idxs in &chunk_index_groups {
+            if cancel.is_cancelled() {
+                return Err(AiError::Cancelled);
+            }
+            let patches = self
+                .classify_index_slice(
+                    &backend,
+                    &provider,
+                    &model,
+                    &system_prompt,
+                    cues,
+                    idxs,
+                    speaker_map,
+                    series_bible,
+                    &req,
+                    source_lang,
+                    temperature,
+                    num_batch,
+                    num_ctx,
+                    gpu_yield_ms,
+                    &cancel,
+                    true,
+                )
+                .await?;
+            if cancel.is_cancelled() {
+                return Err(AiError::Cancelled);
+            }
+            apply_patches_in_memory(cues, &patches);
+            classified_cues_so_far = classified_cues_so_far.saturating_add(patches.len());
         }
 
         Ok(ClassificationRunSummary {
@@ -386,6 +543,7 @@ impl SpeakerClassifierEngine {
         speaker_map: &HashMap<String, String>,
         series_bible: Option<&SeriesBible>,
         req: &SpeakerClassifyStartRequest,
+        source_lang: &str,
         temperature: f64,
         num_batch: Option<u32>,
         num_ctx: Option<u32>,
@@ -397,7 +555,8 @@ impl SpeakerClassifierEngine {
             return Err(AiError::Cancelled);
         }
 
-        let (chunk_cues, prev_ctx, next_ctx) = build_context_slices(working_cues, idxs, req);
+        let (chunk_cues, prev_ctx, next_ctx) =
+            build_context_slices_for_lang(working_cues, idxs, req, source_lang);
         let user_prompt = build_classifier_user_prompt(&chunk_cues, &prev_ctx, &next_ctx, speaker_map);
         let max_tokens = (chunk_cues.len() as u32)
             .saturating_mul(64)
@@ -459,6 +618,7 @@ impl SpeakerClassifierEngine {
                 speaker_map,
                 series_bible,
                 req,
+                source_lang,
                 temperature,
                 num_batch,
                 num_ctx,
@@ -481,6 +641,7 @@ impl SpeakerClassifierEngine {
                 speaker_map,
                 series_bible,
                 req,
+                source_lang,
                 temperature,
                 num_batch,
                 num_ctx,
@@ -514,6 +675,14 @@ pub fn select_eligible_cue_indices(
     cues: &[SubtitleCue],
     req: &SpeakerClassifyStartRequest,
 ) -> (Vec<usize>, usize) {
+    select_eligible_cue_indices_for_lang(cues, req, "en")
+}
+
+pub fn select_eligible_cue_indices_for_lang(
+    cues: &[SubtitleCue],
+    req: &SpeakerClassifyStartRequest,
+    source_lang: &str,
+) -> (Vec<usize>, usize) {
     let id_filter: Option<HashSet<i64>> = req
         .cue_ids
         .as_ref()
@@ -536,7 +705,7 @@ pub fn select_eligible_cue_indices(
             skipped_locked = skipped_locked.saturating_add(1);
             continue;
         }
-        if is_non_translatable_cue(cue, req.skip_songs, req.skip_signs) {
+        if is_non_translatable_cue_for_lang(cue, req.skip_songs, req.skip_signs, source_lang) {
             continue;
         }
         if is_vector_drawing_cue(&cue.text) {
@@ -1070,8 +1239,12 @@ fn strip_trailing_commas(input: &str) -> String {
     out
 }
 
-fn is_context_eligible_cue(cue: &SubtitleCue, req: &SpeakerClassifyStartRequest) -> bool {
-    if is_non_translatable_cue(cue, req.skip_songs, req.skip_signs) {
+fn is_context_eligible_cue(
+    cue: &SubtitleCue,
+    req: &SpeakerClassifyStartRequest,
+    source_lang: &str,
+) -> bool {
+    if is_non_translatable_cue_for_lang(cue, req.skip_songs, req.skip_signs, source_lang) {
         return false;
     }
     if is_vector_drawing_cue(&cue.text) {
@@ -1086,6 +1259,15 @@ pub fn build_context_slices(
     idxs: &[usize],
     req: &SpeakerClassifyStartRequest,
 ) -> (Vec<SubtitleCue>, Vec<SubtitleCue>, Vec<SubtitleCue>) {
+    build_context_slices_for_lang(working_cues, idxs, req, "en")
+}
+
+pub fn build_context_slices_for_lang(
+    working_cues: &[SubtitleCue],
+    idxs: &[usize],
+    req: &SpeakerClassifyStartRequest,
+    source_lang: &str,
+) -> (Vec<SubtitleCue>, Vec<SubtitleCue>, Vec<SubtitleCue>) {
     let chunk_cues: Vec<SubtitleCue> = idxs
         .iter()
         .filter_map(|&i| working_cues.get(i).cloned())
@@ -1097,7 +1279,7 @@ pub fn build_context_slices(
     let mut prev_ctx: Vec<SubtitleCue> = (0..first_idx)
         .rev()
         .filter_map(|i| working_cues.get(i))
-        .filter(|cue| is_context_eligible_cue(cue, req))
+        .filter(|cue| is_context_eligible_cue(cue, req, source_lang))
         .take(PREV_CONTEXT_CUES)
         .cloned()
         .collect();
@@ -1106,7 +1288,7 @@ pub fn build_context_slices(
     let next_start = last_idx.saturating_add(1).min(working_cues.len());
     let next_ctx: Vec<SubtitleCue> = (next_start..working_cues.len())
         .filter_map(|i| working_cues.get(i))
-        .filter(|cue| is_context_eligible_cue(cue, req))
+        .filter(|cue| is_context_eligible_cue(cue, req, source_lang))
         .take(NEXT_CONTEXT_CUES)
         .cloned()
         .collect();
@@ -1126,23 +1308,43 @@ fn apply_patches_in_memory(working_cues: &mut [SubtitleCue], patches: &[CueLabel
             continue;
         };
         if let Some(cue) = working_cues.get_mut(idx) {
+            let incoming_source = match patch.label_source {
+                Some(Some(s)) => Some(s),
+                _ => None,
+            };
+            let lower_precedence = match (cue.label_source, incoming_source) {
+                (Some(cur), Some(inc)) => inc.precedence_rank() < cur.precedence_rank(),
+                _ => false,
+            };
             if let Some(ref val) = patch.classified_speaker {
-                cue.classified_speaker = val.clone();
+                if !lower_precedence || cue.classified_speaker.is_none() {
+                    cue.classified_speaker = val.clone();
+                }
             }
             if let Some(ref val) = patch.speaker_gender {
-                cue.speaker_gender = *val;
+                if !lower_precedence || cue.speaker_gender.is_none_or(|g| !g.is_known()) {
+                    cue.speaker_gender = *val;
+                }
             }
             if let Some(ref val) = patch.addressee {
-                cue.addressee = val.clone();
+                if !lower_precedence || cue.addressee.is_none() {
+                    cue.addressee = val.clone();
+                }
             }
             if let Some(ref val) = patch.addressee_gender {
-                cue.addressee_gender = *val;
+                if !lower_precedence || cue.addressee_gender.is_none_or(|g| !g.is_known()) {
+                    cue.addressee_gender = *val;
+                }
             }
             if let Some(ref val) = patch.label_confidence {
-                cue.label_confidence = *val;
+                if !lower_precedence || cue.label_confidence.is_none() {
+                    cue.label_confidence = *val;
+                }
             }
             if let Some(ref val) = patch.label_source {
-                cue.label_source = *val;
+                if !lower_precedence {
+                    cue.label_source = *val;
+                }
             }
         }
     }
@@ -1296,5 +1498,66 @@ mod tests {
             collect_low_confidence_cue_ids(&cues, &eligible, 0.65),
             vec![2, 3]
         );
+    }
+
+    #[test]
+    fn build_context_slices_for_lang_preserves_japanese_and_chinese_dialogue_when_skip_songs_true() {
+        let req = SpeakerClassifyStartRequest {
+            task_id: None,
+            chunk_size: None,
+            confidence_threshold: None,
+            overwrite_existing: false,
+            overwrite_manual: false,
+            skip_songs: true,
+            skip_signs: false,
+            skip_reviewed: false,
+            cue_ids: None,
+            model_override: None,
+        };
+        let ja_cues = vec![
+            SubtitleCue {
+                id: 1,
+                text: "おはようございます".to_string(),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 2,
+                text: "何をしているんだ？".to_string(),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 3,
+                text: "早く行こう！".to_string(),
+                ..Default::default()
+            },
+        ];
+        let (_chunk, prev_ja, next_ja) = build_context_slices_for_lang(&ja_cues, &[1], &req, "ja");
+        assert_eq!(prev_ja.len(), 1);
+        assert_eq!(prev_ja[0].id, 1);
+        assert_eq!(next_ja.len(), 1);
+        assert_eq!(next_ja[0].id, 3);
+
+        let zh_cues = vec![
+            SubtitleCue {
+                id: 10,
+                text: "你在做什么？".to_string(),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 11,
+                text: "我们快走吧！".to_string(),
+                ..Default::default()
+            },
+            SubtitleCue {
+                id: 12,
+                text: "好的，我知道了。".to_string(),
+                ..Default::default()
+            },
+        ];
+        let (_chunk, prev_zh, next_zh) = build_context_slices_for_lang(&zh_cues, &[1], &req, "zh");
+        assert_eq!(prev_zh.len(), 1);
+        assert_eq!(prev_zh[0].id, 10);
+        assert_eq!(next_zh.len(), 1);
+        assert_eq!(next_zh[0].id, 12);
     }
 }

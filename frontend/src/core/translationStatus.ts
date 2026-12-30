@@ -1,4 +1,5 @@
 import { GlossaryEntry, SubtitleCue } from './types';
+import { isArabicLanguage, isCjkOrJapaneseSource, textMatchesTargetScript } from './languages';
 
 const VECTOR_DRAWING_RE = /\{[^}]*\\p[1-9][^}]*\}/;
 const SYMBOL_FONT_RE = /\{[^}]*\\fn(?:Webdings|Wingdings\s*\d*|Marlett|Symbol)\b[^}]*\}/i;
@@ -75,7 +76,8 @@ function isCacheableSign(cue: SubtitleCue): boolean {
 export function isSkippedCue(
   cue: SubtitleCue,
   skipSongs = true,
-  skipSigns = false
+  skipSigns = false,
+  sourceLang = 'English'
 ): boolean {
   const raw = (cue.text || '').trim();
   if (!raw) return true;
@@ -86,7 +88,7 @@ export function isSkippedCue(
     if (KARAOKE_TAG_RE.test(raw)) return true;
     const style = (cue.style || '').trim();
     if (style && KARAOKE_STYLE_RE.test(style)) return true;
-    if (JAPANESE_CHAR_RE.test(clean)) return true;
+    if (!isCjkOrJapaneseSource(sourceLang) && JAPANESE_CHAR_RE.test(clean)) return true;
   }
   if (skipSigns && isCacheableSign(cue)) return true;
   return false;
@@ -97,9 +99,10 @@ export function isUntranslatedCue(
   glossary?: GlossaryEntry[],
   skipSongs = true,
   skipSigns = false,
-  targetLang = 'Arabic'
+  targetLang = 'Arabic',
+  sourceLang = 'English'
 ): boolean {
-  if (isSkippedCue(cue, skipSongs, skipSigns)) return false;
+  if (isSkippedCue(cue, skipSongs, skipSigns, sourceLang)) return false;
   const visibleTr = stripVisibleText(cue.translated_text || '');
   if (!visibleTr) return true;
 
@@ -114,9 +117,9 @@ export function isUntranslatedCue(
     return true;
   }
 
-  if ((targetLang || 'Arabic').toLowerCase().includes('arabic')) {
+  if (isArabicLanguage(targetLang)) {
     const hasArabic = ARABIC_CHAR_RE.test(visibleTr);
-    if (srcLatin.length > 0 && !hasArabic && !allSrcWhitelisted) {
+    if (hasLetters(visibleTr) && !hasArabic && !allSrcWhitelisted) {
       return true;
     }
     const trNoUnits = visibleTr.replace(NUMERIC_UNIT_RE, '');
@@ -128,6 +131,8 @@ export function isUntranslatedCue(
     if (nonWhitelisted.some((w) => w.length >= 4 && srcWordSet.has(w.toLowerCase()))) {
       return true;
     }
+  } else if (hasLetters(visibleTr) && !allSrcWhitelisted && !textMatchesTargetScript(visibleTr, targetLang)) {
+    return true;
   }
 
   return false;
@@ -138,16 +143,17 @@ export function computeTranslationBreakdown(
   glossary?: GlossaryEntry[],
   skipSongs = true,
   skipSigns = false,
-  targetLang = 'Arabic'
+  targetLang = 'Arabic',
+  sourceLang = 'English'
 ): TranslationBreakdown {
   let translated = 0;
   let skipped = 0;
   const untranslatedIds: number[] = [];
 
   for (const cue of cues) {
-    if (isSkippedCue(cue, skipSongs, skipSigns)) {
+    if (isSkippedCue(cue, skipSongs, skipSigns, sourceLang)) {
       skipped++;
-    } else if (isUntranslatedCue(cue, glossary, skipSongs, skipSigns, targetLang)) {
+    } else if (isUntranslatedCue(cue, glossary, skipSongs, skipSigns, targetLang, sourceLang)) {
       untranslatedIds.push(cue.id);
     } else {
       translated++;

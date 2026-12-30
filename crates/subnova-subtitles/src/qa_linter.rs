@@ -8,9 +8,12 @@ use crate::tag_guardian::{protect_ass_tags, restore_and_repair_ass_tags};
 use regex::Regex;
 use std::collections::HashSet;
 use std::sync::OnceLock;
+use subnova_core::languages::{
+    has_arabic_char as core_has_arabic_char, is_arabic_language, resolve_language, ScriptFamily,
+};
 use subnova_core::{
-    BatchEpisodeQaSummary, CueReviewStatus, GlossaryEntry, QASeverity, QAWarning, QAWarningType,
-    QcAutoFixSummary, QcIssue, QcIssueCategory, SubtitleCue,
+    BatchEpisodeQaSummary, CueReviewStatus, GenderLabel, GlossaryEntry, QASeverity, QAWarning,
+    QAWarningType, QcAutoFixSummary, QcIssue, QcIssueCategory, SubtitleCue,
 };
 
 fn ass_tag_re() -> Option<&'static Regex> {
@@ -54,7 +57,322 @@ fn visible_arabic_text(s: &str) -> String {
 }
 
 fn is_cjk_char(c: char) -> bool {
-    ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+    ('\u{3040}'..='\u{30FF}').contains(&c)
+        || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+        || ('\u{AC00}'..='\u{D7AF}').contains(&c)
+}
+
+fn is_cyrillic_char(c: char) -> bool {
+    ('\u{0400}'..='\u{04FF}').contains(&c)
+}
+
+const THIRD_PERSON_SUBORDINATION: &[&str] = &[
+    "قال", "قالت", "يقول", "تقول", "أنه", "أنها", "انه", "انها", "بأنه", "بأنها", "بانه",
+    "بانها", "إنه", "إنها", "لكنه", "لكنها",
+];
+
+const VOCALIZED_FEM_CLITICS: &[&str] = &[
+    "أنتِ", "أَنتِ", "انتِ", "لكِ", "لَكِ", "بكِ", "بِكِ", "معكِ", "مَعَكِ", "عنكِ", "عَنكِ",
+    "منكِ", "مِنكِ", "إليكِ", "اليكِ", "عليكِ", "عَلَيكِ", "فيكِ", "فِيكِ", "عندكِ", "عِندَكِ",
+    "لديكِ", "لَدَيكِ", "إنكِ", "انكِ", "أنكِ",
+];
+
+const VOCALIZED_MASC_CLITICS: &[&str] = &[
+    "أنتَ", "أَنتَ", "انتَ", "لكَ", "لَكَ", "بكَ", "بِكَ", "معكَ", "مَعَكَ", "عنكَ", "عَنكَ",
+    "منكَ", "مِنكَ", "إليكَ", "اليكَ", "عليكَ", "عَلَيكَ", "فيكَ", "فِيكَ", "عندكَ", "عِندَكَ",
+    "لديكَ", "لَدَيكَ", "إنكَ", "انكَ", "أنكَ",
+];
+
+const FEMININE_IMPERATIVES: &[&str] = &[
+    "اسمعي", "انتظري", "انظري", "توقفي", "اذهبي", "تعالي", "اهربي", "اركضي", "اصمتي", "اهدئي",
+    "اجلسي", "انهضي", "افتحي", "اغلقي", "أغلقي", "اخبريني", "أخبريني", "ساعديني", "اتركيني",
+    "سامحيني", "صدقيني", "ثقي", "احذري", "استمعي", "تكلمي", "تحدثي", "قولي", "خذي", "اعطيني",
+    "أعطيني", "اتبعيني", "انتبهي", "انصرفي", "ارحلي", "تراجعي", "تقدمي", "ابقي", "عودي",
+    "استيقظي", "استعدي", "تذكري", "فكري", "تفضلي", "ادخلي", "اخرجي",
+];
+
+const IMPERFECT_TRIGGERS: &[&str] = &[
+    "لا", "هل", "لماذا", "ماذا", "كيف", "أين", "اين", "متى",
+];
+
+const ROOT_NUN_IMPERFECT_EXCLUSIONS: &[&str] = &[
+    "تكون", "تظن", "تؤمن", "تضمن", "تحزن", "تسكن", "تخون", "تصون", "تهون", "تدين", "تزين",
+    "تلين", "تحين", "تبين", "تعين", "تهين", "تعاون", "تستهين", "تستعين",
+];
+
+const MASCULINE_VOCATIVE_BIGRAMS: &[(&str, &str)] = &[
+    ("يا", "رجل"),
+    ("يا", "صاح"),
+    ("يا", "صاحبي"),
+    ("يا", "فتى"),
+    ("يا", "سيدي"),
+    ("يا", "أخي"),
+    ("يا", "اخي"),
+    ("يا", "بني"),
+    ("يا", "ولد"),
+    ("يا", "صديقي"),
+    ("يا", "عزيزي"),
+];
+
+const MASC_SINGULAR_PREDICATES: &[&str] = &[
+    "متأكد", "متاكد", "آسف", "اسف", "مستعد", "مخطئ", "محق", "مجنون", "غبي", "أحمق", "احمق",
+    "ذكي", "شجاع", "جبان", "قوي", "ضعيف", "سعيد", "حزين", "غاضب", "خائف", "متعب", "مرهق",
+    "جائع", "مريض", "مصاب", "ميت", "حي", "حر", "وحيد", "عالق", "جيد", "سيئ", "رائع", "عظيم",
+    "لطيف", "قاس", "بارد", "صادق", "كاذب", "بريء", "مذنب", "آمن", "امن", "أعمى", "صغير", "كبير",
+    "جميل", "وسيم", "بطيء", "سريع", "جاهز", "موافق", "متأخر", "متاخر", "مبكر", "غريب", "مختلف",
+    "محظوظ", "مضطر", "عاجز", "قادر", "واثق", "فخور", "مهتم", "منزعج", "مندهش", "متفاجئ",
+    "مصدوم", "مرتبك", "متوتر", "هادئ", "صامت", "نائم", "مستيقظ", "مختبئ", "مسؤول", "مخلص",
+    "وفي", "كريم", "بخيل", "عنيد", "متهور",
+];
+
+const FEM_SINGULAR_PREDICATES: &[&str] = &[
+    "متأكدة", "متاكدة", "آسفة", "اسفة", "مستعدة", "مخطئة", "محقة", "مجنونة", "غبية", "حمقاء",
+    "ذكية", "شجاعة", "جبانة", "قوية", "ضعيفة", "سعيدة", "حزينة", "غاضبة", "خائفة", "متعبة",
+    "مرهقة", "جائعة", "مريضة", "مصابة", "ميتة", "حية", "حرة", "وحيدة", "عالقة", "جيدة", "سيئة",
+    "رائعة", "عظيمة", "لطيفة", "قاسية", "باردة", "صادقة", "كاذبة", "بريئة", "مذنبة", "آمنة",
+    "امنة", "عمياء", "صغيرة", "كبيرة", "جميلة", "بطيئة", "سريعة", "جاهزة", "موافقة", "متأخرة",
+    "متاخرة", "مبكرة", "غريبة", "مختلفة", "محظوظة", "مضطرة", "عاجزة", "قادرة", "واثقة",
+    "فخورة", "مهتمة", "منزعجة", "مندهشة", "متفاجئة", "مصدومة", "مرتبكة", "متوترة", "هادئة",
+    "صامتة", "نائمة", "مستيقظة", "مختبئة", "مسؤولة", "مخلصة", "وفية", "كريمة", "بخيلة",
+    "عنيدة", "متهورة",
+];
+
+fn strip_arabic_punct_keep_diacritics(tok: &str) -> &str {
+    tok.trim_matches(|c: char| {
+        is_bidi_control(c)
+            || matches!(
+                c,
+                '.' | '!'
+                    | '؟'
+                    | '?'
+                    | '،'
+                    | '؛'
+                    | '…'
+                    | ':'
+                    | ','
+                    | ';'
+                    | '-'
+                    | '—'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+            )
+    })
+}
+
+fn strip_diacritics_and_tatweel(s: &str) -> String {
+    s.chars()
+        .filter(|&c| {
+            c != '\u{0640}'
+                && c != '\u{0670}'
+                && !('\u{064B}'..='\u{065F}').contains(&c)
+                && !is_bidi_control(c)
+        })
+        .collect()
+}
+
+fn has_quote_chars(s: &str) -> bool {
+    s.chars()
+        .any(|c| matches!(c, '"' | '\'' | '«' | '»' | '“' | '”' | '‘' | '’'))
+}
+
+fn is_single_clause_arabic_line(raw: &str) -> bool {
+    if has_quote_chars(raw) {
+        return false;
+    }
+    let lines: Vec<&str> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.len() >= 2 && lines.iter().any(|l| l.starts_with('-') || l.starts_with('—')) {
+        return false;
+    }
+    // Reject multiple distinct sentences (internal sentence terminator followed by Arabic letters)
+    let trimmed = raw.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        if matches!(c, '.' | '!' | '؟' | '?' | '؛' | ';') {
+            if chars[i + 1..].iter().any(|&nc| ('\u{0600}'..='\u{06FF}').contains(&nc)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Deterministic morphological Arabic gender mismatch detector shared by QA linter and AI verifier.
+/// Operates strictly on quote-free single-clause lines without 3rd-person subordination.
+pub fn detect_arabic_gender_mismatch(cue: &SubtitleCue, translated: &str) -> Option<String> {
+    let speaker_gender = cue.speaker_gender.filter(|g| g.is_known());
+    let addressee_gender = cue.addressee_gender.filter(|g| g.is_known());
+    if speaker_gender.is_none() && addressee_gender.is_none() {
+        return None;
+    }
+
+    let no_tags = ass_tag_re()
+        .map_or(std::borrow::Cow::Borrowed(translated), |re| {
+            re.replace_all(translated, "")
+        })
+        .replace("\\N", "\n");
+    let plain = no_tags.trim();
+    if plain.is_empty() || !core_has_arabic_char(plain) || !is_single_clause_arabic_line(plain) {
+        return None;
+    }
+
+    let raw_tokens: Vec<&str> = plain
+        .split_whitespace()
+        .map(strip_arabic_punct_keep_diacritics)
+        .filter(|t| !t.is_empty())
+        .collect();
+    if raw_tokens.is_empty() {
+        return None;
+    }
+    let norm_tokens: Vec<String> = raw_tokens
+        .iter()
+        .map(|t| strip_diacritics_and_tatweel(t))
+        .collect();
+
+    if norm_tokens
+        .iter()
+        .any(|t| THIRD_PERSON_SUBORDINATION.contains(&t.as_str()))
+    {
+        return None;
+    }
+
+    // 1. Addressee checks
+    match addressee_gender {
+        Some(GenderLabel::Male) => {
+            for &raw_tok in &raw_tokens {
+                if VOCALIZED_FEM_CLITICS.contains(&raw_tok) {
+                    return Some(format!(
+                        "Feminine vocalized addressee form '{raw_tok}' used for confirmed Male addressee"
+                    ));
+                }
+            }
+            for norm in &norm_tokens {
+                if FEMININE_IMPERATIVES.contains(&norm.as_str()) {
+                    return Some(format!(
+                        "Feminine imperative '{norm}' used for confirmed Male addressee"
+                    ));
+                }
+            }
+            for i in 0..norm_tokens.len() {
+                if !IMPERFECT_TRIGGERS.contains(&norm_tokens[i].as_str()) {
+                    continue;
+                }
+                let mut next_idx = i + 1;
+                if next_idx < norm_tokens.len()
+                    && matches!(norm_tokens[next_idx].as_str(), "أنت" | "انت")
+                {
+                    next_idx += 1;
+                }
+                if let Some(verb) = norm_tokens.get(next_idx) {
+                    if verb.starts_with('ت')
+                        && verb.ends_with("ين")
+                        && verb.chars().count() >= 5
+                        && !ROOT_NUN_IMPERFECT_EXCLUSIONS.contains(&verb.as_str())
+                    {
+                        return Some(format!(
+                            "Feminine imperfect verb '{verb}' used for confirmed Male addressee"
+                        ));
+                    }
+                }
+            }
+        }
+        Some(GenderLabel::Female) => {
+            for &raw_tok in &raw_tokens {
+                if VOCALIZED_MASC_CLITICS.contains(&raw_tok) {
+                    return Some(format!(
+                        "Masculine vocalized addressee form '{raw_tok}' used for confirmed Female addressee"
+                    ));
+                }
+            }
+            for pair in norm_tokens.windows(2) {
+                if MASCULINE_VOCATIVE_BIGRAMS
+                    .iter()
+                    .any(|&(a, b)| pair[0] == a && pair[1] == b)
+                {
+                    return Some(format!(
+                        "Masculine vocative '{} {}' used for confirmed Female addressee",
+                        pair[0], pair[1]
+                    ));
+                }
+            }
+            if let Some(first) = norm_tokens.first() {
+                if matches!(first.as_str(), "عزيزي" | "صديقي")
+                    && (norm_tokens.len() == 1 || plain.contains('،') || plain.contains(','))
+                {
+                    return Some(format!(
+                        "Masculine vocative '{first}' used for confirmed Female addressee"
+                    ));
+                }
+            }
+            if let Some(last) = norm_tokens.last() {
+                if matches!(last.as_str(), "عزيزي" | "صديقي")
+                    && (plain.contains('،') || plain.contains(','))
+                {
+                    return Some(format!(
+                        "Masculine vocative '{last}' used for confirmed Female addressee"
+                    ));
+                }
+            }
+            for i in 0..norm_tokens.len() {
+                if !matches!(norm_tokens[i].as_str(), "أنت" | "انت") {
+                    continue;
+                }
+                let mut adj_idx = i + 1;
+                while adj_idx < norm_tokens.len()
+                    && matches!(
+                        norm_tokens[adj_idx].as_str(),
+                        "لست" | "غير" | "حقا" | "حقاً" | "فعلا" | "فعلاً" | "جدا" | "جداً"
+                    )
+                {
+                    adj_idx += 1;
+                }
+                if let Some(adj) = norm_tokens.get(adj_idx) {
+                    if adj != "بخير" && MASC_SINGULAR_PREDICATES.contains(&adj.as_str()) {
+                        return Some(format!(
+                            "Masculine predicate '{adj}' after 'أنت' used for confirmed Female addressee"
+                        ));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    // 2. Speaker 1st-person predicate checks (clause-initial ^أنا (?:لستُ? |غير )?<pred>)
+    if matches!(norm_tokens.first().map(String::as_str), Some("أنا" | "انا")) {
+        let mut pred_idx = 1usize;
+        if let Some(mid) = norm_tokens.get(pred_idx) {
+            if matches!(mid.as_str(), "لست" | "غير") {
+                pred_idx += 1;
+            }
+        }
+        if let Some(pred) = norm_tokens.get(pred_idx) {
+            match speaker_gender {
+                Some(GenderLabel::Female) => {
+                    if MASC_SINGULAR_PREDICATES.contains(&pred.as_str()) {
+                        return Some(format!(
+                            "Masculine 1st-person predicate '{pred}' used for confirmed Female speaker"
+                        ));
+                    }
+                }
+                Some(GenderLabel::Male) => {
+                    if FEM_SINGULAR_PREDICATES.contains(&pred.as_str()) {
+                        return Some(format!(
+                            "Feminine 1st-person predicate '{pred}' used for confirmed Male speaker"
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    None
 }
 
 fn normalize_for_forbidden(s: &str) -> String {
@@ -151,9 +469,26 @@ pub fn lint_cues(
     cps_limit: f64,
     cpl_limit: usize,
 ) -> Vec<QAWarning> {
+    lint_cues_for_langs(cues, glossary, cps_limit, cpl_limit, "en", "ar")
+}
+
+pub fn lint_cues_for_langs(
+    cues: &[SubtitleCue],
+    glossary: &[GlossaryEntry],
+    cps_limit: f64,
+    cpl_limit: usize,
+    source_lang: &str,
+    target_lang: &str,
+) -> Vec<QAWarning> {
     let mut warnings = Vec::new();
     let mut ordered: Vec<&SubtitleCue> = cues.iter().collect();
     ordered.sort_by_key(|c| (c.start_ms, c.id));
+
+    let src_family = resolve_language(source_lang).map(|s| s.script_family);
+    let tgt_family = resolve_language(target_lang)
+        .map(|s| s.script_family)
+        .unwrap_or(ScriptFamily::Arabic);
+    let is_arabic_target = is_arabic_language(target_lang);
 
     let compiled_glossary: Vec<CompiledGlossaryEntry<'_>> = glossary
         .iter()
@@ -272,24 +607,51 @@ pub fn lint_cues(
             });
         }
 
-        let leaked_latin: Vec<&str> = latin_word_re()
-            .into_iter()
-            .flat_map(|re| re.find_iter(&visible))
-            .map(|m| m.as_str())
-            .filter(|w| {
-                !glossary
-                    .iter()
-                    .any(|g| g.keep_original && g.term.trim().eq_ignore_ascii_case(w))
-            })
-            .collect();
-        if !leaked_latin.is_empty() || visible.chars().any(is_cjk_char) {
+        let leaked_latin: Vec<&str> = if tgt_family == ScriptFamily::Latin {
+            Vec::new()
+        } else {
+            latin_word_re()
+                .into_iter()
+                .flat_map(|re| re.find_iter(&visible))
+                .map(|m| m.as_str())
+                .filter(|w| {
+                    !glossary
+                        .iter()
+                        .any(|g| g.keep_original && g.term.trim().eq_ignore_ascii_case(w))
+                })
+                .collect()
+        };
+        let target_allows_cjk = matches!(
+            tgt_family,
+            ScriptFamily::Japanese | ScriptFamily::Korean | ScriptFamily::Chinese
+        );
+        let leaked_cjk = !target_allows_cjk && visible.chars().any(is_cjk_char);
+        let leaked_arabic = tgt_family != ScriptFamily::Arabic
+            && src_family == Some(ScriptFamily::Arabic)
+            && core_has_arabic_char(&visible);
+        let leaked_cyrillic = tgt_family != ScriptFamily::Cyrillic
+            && src_family == Some(ScriptFamily::Cyrillic)
+            && visible.chars().any(is_cyrillic_char);
+        if !leaked_latin.is_empty() || leaked_cjk || leaked_arabic || leaked_cyrillic {
             warnings.push(QAWarning {
                 cue_id: cue.id,
                 warning_type: QAWarningType::LeakedEnglish,
                 severity: QASeverity::Error,
-                message: "Untranslated Latin or CJK characters leaked into target".to_string(),
+                message: "Untranslated source-script characters leaked into target".to_string(),
                 auto_fixable: false,
             });
+        }
+
+        if is_arabic_target {
+            if let Some(reason) = detect_arabic_gender_mismatch(cue, tr) {
+                warnings.push(QAWarning {
+                    cue_id: cue.id,
+                    warning_type: QAWarningType::GenderMismatch,
+                    severity: QASeverity::Warning,
+                    message: reason,
+                    auto_fixable: false,
+                });
+            }
         }
 
         if idx > 0 {
@@ -426,6 +788,7 @@ pub fn summarize_qa_warnings(
             QAWarningType::ContextBleed => "context_bleed",
             QAWarningType::GlossaryMismatch => "glossary_mismatch",
             QAWarningType::ForbiddenTerm => "forbidden_term",
+            QAWarningType::GenderMismatch => "gender_mismatch",
         }
         .to_string();
         *counts.entry(key).or_insert(0) += 1;
@@ -447,6 +810,15 @@ pub fn summarize_qa_warnings(
 }
 
 pub fn auto_fix_all(cues: &mut [SubtitleCue], min_gap_ms: i64) -> usize {
+    auto_fix_all_for_lang(cues, min_gap_ms, "ar")
+}
+
+pub fn auto_fix_all_for_lang(
+    cues: &mut [SubtitleCue],
+    min_gap_ms: i64,
+    target_lang: &str,
+) -> usize {
+    let is_arabic_target = is_arabic_language(target_lang);
     let locked_timings: std::collections::HashMap<i64, (i64, i64)> = cues
         .iter()
         .filter(|c| c.review_status.is_locked())
@@ -469,9 +841,11 @@ pub fn auto_fix_all(cues: &mut [SubtitleCue], min_gap_ms: i64) -> usize {
         let mut fixed = clean_corrupted_backslashes(&orig);
         fixed = strip_raw_byte_tokens_and_stray_html(&fixed);
         fixed = sanitize_ass_tags(&fixed);
-        let vis = visible_arabic_text(&fixed);
-        if vis.lines().any(|l| l.chars().count() > 42) {
-            fixed = balance_arabic_lines(&fixed, 2);
+        if is_arabic_target {
+            let vis = visible_arabic_text(&fixed);
+            if vis.lines().any(|l| l.chars().count() > 42) {
+                fixed = balance_arabic_lines(&fixed, 2);
+            }
         }
         if fixed != orig {
             cue.translated_text = fixed;
@@ -739,8 +1113,21 @@ pub fn scan_qc_issues_with_options(
     cpl_limit: usize,
     opts: QcScanOptions,
 ) -> Vec<QcIssue> {
+    scan_qc_issues_for_langs(cues, glossary, cps_limit, cpl_limit, "en", "ar", opts)
+}
+
+pub fn scan_qc_issues_for_langs(
+    cues: &[SubtitleCue],
+    glossary: &[GlossaryEntry],
+    cps_limit: f64,
+    cpl_limit: usize,
+    source_lang: &str,
+    target_lang: &str,
+    opts: QcScanOptions,
+) -> Vec<QcIssue> {
     let mut issues = Vec::new();
-    let legacy = lint_cues(cues, glossary, cps_limit, cpl_limit);
+    let is_arabic_target = is_arabic_language(target_lang);
+    let legacy = lint_cues_for_langs(cues, glossary, cps_limit, cpl_limit, source_lang, target_lang);
 
     for w in legacy {
         let (category, auto_fixable, code) = match w.warning_type {
@@ -753,6 +1140,9 @@ pub fn scan_qc_issues_with_options(
             QAWarningType::BrokenTag => (QcIssueCategory::AssTag, true, "broken_ass_tag"),
             QAWarningType::GlossaryMismatch => (QcIssueCategory::Glossary, true, "glossary_mismatch"),
             QAWarningType::ForbiddenTerm => (QcIssueCategory::Glossary, true, "forbidden_term"),
+            QAWarningType::GenderMismatch => {
+                (QcIssueCategory::GenderMismatch, false, "gender_mismatch")
+            }
             _ => (QcIssueCategory::Other, false, "qa_warning"),
         };
         issues.push(QcIssue {
@@ -776,60 +1166,62 @@ pub fn scan_qc_issues_with_options(
             continue;
         }
 
-        let (canonical_bidi, bidi_fixes) = canonicalize_arabic_bidi(&protected.masked);
-        if bidi_fixes > 0 {
-            let had_controls = protected.masked.chars().any(is_bidi_control);
-            let (code, message) = if has_bidi_control_clutter(&protected.masked)
-                || (had_controls && canonical_bidi.chars().count() < protected.masked.chars().count())
-            {
-                (
-                    "bidi_control_clutter",
-                    "Duplicate, unbalanced, or stray BiDi control marks detected.",
-                )
-            } else {
-                (
-                    "bidi_player_compat",
-                    "Missing player-compatibility BiDi anchors (RLM/RLE) for Arabic text.",
-                )
-            };
-            issues.push(QcIssue {
-                cue_id: cue.id,
-                category: QcIssueCategory::ArabicRtlBidi,
-                severity: QASeverity::Info,
-                code: code.to_string(),
-                message: message.to_string(),
-                auto_fixable: true,
-                suggested_fix: None,
-            });
-        }
-
-        if has_arabic_ascii_punctuation(&protected.masked) {
-            issues.push(QcIssue {
-                cue_id: cue.id,
-                category: QcIssueCategory::ArabicRtlBidi,
-                severity: QASeverity::Warning,
-                code: "arabic_punctuation_bidi".to_string(),
-                message: "ASCII punctuation or inverted brackets inside Arabic text.".to_string(),
-                auto_fixable: true,
-                suggested_fix: None,
-            });
-        }
-
-        if opts.check_diacritics {
-            let ambiguous = find_undiacritized_homographs(&protected.masked);
-            if !ambiguous.is_empty() {
+        if is_arabic_target {
+            let (canonical_bidi, bidi_fixes) = canonicalize_arabic_bidi(&protected.masked);
+            if bidi_fixes > 0 {
+                let had_controls = protected.masked.chars().any(is_bidi_control);
+                let (code, message) = if has_bidi_control_clutter(&protected.masked)
+                    || (had_controls && canonical_bidi.chars().count() < protected.masked.chars().count())
+                {
+                    (
+                        "bidi_control_clutter",
+                        "Duplicate, unbalanced, or stray BiDi control marks detected.",
+                    )
+                } else {
+                    (
+                        "bidi_player_compat",
+                        "Missing player-compatibility BiDi anchors (RLM/RLE) for Arabic text.",
+                    )
+                };
                 issues.push(QcIssue {
                     cue_id: cue.id,
-                    category: QcIssueCategory::ArabicDiacritics,
+                    category: QcIssueCategory::ArabicRtlBidi,
                     severity: QASeverity::Info,
-                    code: "arabic_diacritics_ambiguity".to_string(),
-                    message: format!(
-                        "Consider disambiguation diacritics for: {}",
-                        ambiguous.join("، ")
-                    ),
-                    auto_fixable: false,
+                    code: code.to_string(),
+                    message: message.to_string(),
+                    auto_fixable: true,
                     suggested_fix: None,
                 });
+            }
+
+            if has_arabic_ascii_punctuation(&protected.masked) {
+                issues.push(QcIssue {
+                    cue_id: cue.id,
+                    category: QcIssueCategory::ArabicRtlBidi,
+                    severity: QASeverity::Warning,
+                    code: "arabic_punctuation_bidi".to_string(),
+                    message: "ASCII punctuation or inverted brackets inside Arabic text.".to_string(),
+                    auto_fixable: true,
+                    suggested_fix: None,
+                });
+            }
+
+            if opts.check_diacritics {
+                let ambiguous = find_undiacritized_homographs(&protected.masked);
+                if !ambiguous.is_empty() {
+                    issues.push(QcIssue {
+                        cue_id: cue.id,
+                        category: QcIssueCategory::ArabicDiacritics,
+                        severity: QASeverity::Info,
+                        code: "arabic_diacritics_ambiguity".to_string(),
+                        message: format!(
+                            "Consider disambiguation diacritics for: {}",
+                            ambiguous.join("، ")
+                        ),
+                        auto_fixable: false,
+                        suggested_fix: None,
+                    });
+                }
             }
         }
 
@@ -869,6 +1261,30 @@ pub fn auto_fix_safe_issues(
     cps_limit: f64,
     cpl_limit: usize,
 ) -> (QcAutoFixSummary, Vec<i64>) {
+    auto_fix_safe_issues_for_langs(
+        project_id,
+        cues,
+        glossary,
+        min_gap_ms,
+        cps_limit,
+        cpl_limit,
+        "en",
+        "ar",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn auto_fix_safe_issues_for_langs(
+    project_id: &str,
+    cues: &mut [SubtitleCue],
+    glossary: &[GlossaryEntry],
+    min_gap_ms: i64,
+    cps_limit: f64,
+    cpl_limit: usize,
+    source_lang: &str,
+    target_lang: &str,
+) -> (QcAutoFixSummary, Vec<i64>) {
+    let is_arabic_target = is_arabic_language(target_lang);
     let mut summary = QcAutoFixSummary {
         project_id: project_id.to_string(),
         scanned_cues: cues.len(),
@@ -917,18 +1333,21 @@ pub fn auto_fix_safe_issues(
                     summary.total_fixes += 1;
                 }
 
-                let (punct_clean, punct_fixes) = normalize_arabic_punctuation_outside_tags(&masked);
-                if punct_fixes > 0 {
-                    masked = punct_clean;
-                    summary.punctuation_fixes += punct_fixes;
-                    summary.total_fixes += punct_fixes;
-                }
+                if is_arabic_target {
+                    let (punct_clean, punct_fixes) =
+                        normalize_arabic_punctuation_outside_tags(&masked);
+                    if punct_fixes > 0 {
+                        masked = punct_clean;
+                        summary.punctuation_fixes += punct_fixes;
+                        summary.total_fixes += punct_fixes;
+                    }
 
-                let (bidi_clean, bidi_fixes) = canonicalize_arabic_bidi(&masked);
-                if bidi_fixes > 0 {
-                    masked = bidi_clean;
-                    summary.bidi_fixes += bidi_fixes;
-                    summary.total_fixes += bidi_fixes;
+                    let (bidi_clean, bidi_fixes) = canonicalize_arabic_bidi(&masked);
+                    if bidi_fixes > 0 {
+                        masked = bidi_clean;
+                        summary.bidi_fixes += bidi_fixes;
+                        summary.total_fixes += bidi_fixes;
+                    }
                 }
 
                 let (mut restored, tr_report) = restore_and_repair_ass_tags(&tr_protected, &masked);
@@ -937,27 +1356,29 @@ pub fn auto_fix_safe_issues(
                     summary.total_fixes += tr_report.repaired_tag_count;
                 }
 
-                let vis = visible_arabic_text(&restored);
-                let too_long = vis.lines().any(|l| l.chars().count() > cpl_limit);
-                let lines: Vec<&str> = vis.lines().collect();
-                let unbalanced = lines.len() == 2
-                    && lines[0].chars().count().abs_diff(lines[1].chars().count()) > 22
-                    && lines[0].chars().count().max(lines[1].chars().count()) > 32;
-                if (too_long || unbalanced)
-                    && !restored.contains("\\pos(")
-                    && !restored.contains("\\move(")
-                {
-                    let balanced = balance_arabic_lines(&restored, 2);
-                    let after_protected = protect_ass_tags(&balanced);
-                    let tags_ok = tr_protected
-                        .tokens
-                        .iter()
-                        .filter(|t| t.starts_with('{'))
-                        .all(|t| after_protected.tokens.contains(t));
-                    if tags_ok && balanced != restored {
-                        restored = balanced;
-                        summary.line_wrap_fixes += 1;
-                        summary.total_fixes += 1;
+                if is_arabic_target {
+                    let vis = visible_arabic_text(&restored);
+                    let too_long = vis.lines().any(|l| l.chars().count() > cpl_limit);
+                    let lines: Vec<&str> = vis.lines().collect();
+                    let unbalanced = lines.len() == 2
+                        && lines[0].chars().count().abs_diff(lines[1].chars().count()) > 22
+                        && lines[0].chars().count().max(lines[1].chars().count()) > 32;
+                    if (too_long || unbalanced)
+                        && !restored.contains("\\pos(")
+                        && !restored.contains("\\move(")
+                    {
+                        let balanced = balance_arabic_lines(&restored, 2);
+                        let after_protected = protect_ass_tags(&balanced);
+                        let tags_ok = tr_protected
+                            .tokens
+                            .iter()
+                            .filter(|t| t.starts_with('{'))
+                            .all(|t| after_protected.tokens.contains(t));
+                        if tags_ok && balanced != restored {
+                            restored = balanced;
+                            summary.line_wrap_fixes += 1;
+                            summary.total_fixes += 1;
+                        }
                     }
                 }
 
@@ -1009,7 +1430,16 @@ pub fn auto_fix_safe_issues(
     let mut ordered_ids: Vec<i64> = modified_ids.into_iter().collect();
     ordered_ids.sort_unstable();
     summary.fixed_cues = ordered_ids.len();
-    summary.remaining_issues = scan_qc_issues(cues, glossary, cps_limit, cpl_limit).len();
+    summary.remaining_issues = scan_qc_issues_for_langs(
+        cues,
+        glossary,
+        cps_limit,
+        cpl_limit,
+        source_lang,
+        target_lang,
+        QcScanOptions::default(),
+    )
+    .len();
 
     (summary, ordered_ids)
 }
@@ -1190,5 +1620,115 @@ mod tests {
             bidi_issues.is_empty(),
             "Expected zero ArabicRtlBidi warnings for anchored output, got: {bidi_issues:?}"
         );
+    }
+
+    #[test]
+    fn lint_cues_for_langs_respects_latin_and_cjk_targets() {
+        let es_cues = vec![SubtitleCue {
+            id: 1,
+            start_ms: 0,
+            end_ms: 3000,
+            text: "Hello there!".to_string(),
+            translated_text: "¡Hola! ¿Cómo estás?".to_string(),
+            ..Default::default()
+        }];
+        let es_warnings = lint_cues_for_langs(&es_cues, &[], 25.0, 42, "en", "es");
+        assert!(
+            es_warnings.iter().all(|w| w.warning_type != QAWarningType::LeakedEnglish),
+            "Spanish target should not trigger LeakedEnglish: {es_warnings:?}"
+        );
+
+        let ja_to_en_leaked = vec![SubtitleCue {
+            id: 2,
+            start_ms: 0,
+            end_ms: 3000,
+            text: "こんにちは".to_string(),
+            translated_text: "Hello こんにちは".to_string(),
+            ..Default::default()
+        }];
+        let leaked_warnings = lint_cues_for_langs(&ja_to_en_leaked, &[], 25.0, 42, "ja", "en");
+        assert!(
+            leaked_warnings
+                .iter()
+                .any(|w| w.warning_type == QAWarningType::LeakedEnglish),
+            "Expected leaked Japanese in English target to be flagged"
+        );
+    }
+
+    #[test]
+    fn detect_arabic_gender_mismatch_enforces_strict_closed_lists() {
+        let male_addr = SubtitleCue {
+            id: 1,
+            start_ms: 0,
+            end_ms: 3000,
+            text: "Listen to me!".to_string(),
+            addressee_gender: Some(GenderLabel::Male),
+            ..Default::default()
+        };
+        assert!(detect_arabic_gender_mismatch(&male_addr, "اسمعي جيداً").is_some());
+        assert!(detect_arabic_gender_mismatch(&male_addr, "ماذا تفعلين؟").is_some());
+        assert!(detect_arabic_gender_mismatch(&male_addr, "أنتِ على حق").is_some());
+        // Root-nun stems must NOT trigger false positives
+        assert!(detect_arabic_gender_mismatch(&male_addr, "هل تستهين بي؟").is_none());
+        assert!(detect_arabic_gender_mismatch(&male_addr, "كيف تستعين به؟").is_none());
+        // Quoted or 3rd-person subordination must NOT trigger false positives
+        assert!(detect_arabic_gender_mismatch(&male_addr, "قالت: اسمعي جيداً").is_none());
+        assert!(detect_arabic_gender_mismatch(&male_addr, "«اسمعي جيداً»").is_none());
+        assert!(detect_arabic_gender_mismatch(&male_addr, "\"اسمعي جيداً\"").is_none());
+        // Ambiguous verb "تكون" must NOT trigger false positives
+        assert!(detect_arabic_gender_mismatch(&male_addr, "لن تكون وحيداً").is_none());
+
+        let female_addr = SubtitleCue {
+            id: 2,
+            start_ms: 0,
+            end_ms: 3000,
+            text: "Are you sure?".to_string(),
+            addressee_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        assert!(detect_arabic_gender_mismatch(&female_addr, "هل أنت متأكد؟").is_some());
+        assert!(detect_arabic_gender_mismatch(&female_addr, "انتظر يا رجل").is_some());
+        assert!(detect_arabic_gender_mismatch(&female_addr, "أنتَ محق").is_some());
+        // Neutral 'بخير' must NOT trigger
+        assert!(detect_arabic_gender_mismatch(&female_addr, "هل أنت بخير؟").is_none());
+
+        let female_spk = SubtitleCue {
+            id: 3,
+            start_ms: 0,
+            end_ms: 3000,
+            text: "I am sorry".to_string(),
+            speaker_gender: Some(GenderLabel::Female),
+            ..Default::default()
+        };
+        assert!(detect_arabic_gender_mismatch(&female_spk, "أنا آسف").is_some());
+        assert!(detect_arabic_gender_mismatch(&female_spk, "أنا لست متأكد").is_some());
+        assert!(detect_arabic_gender_mismatch(&female_spk, "أنا آسفة").is_none());
+
+        let male_spk = SubtitleCue {
+            id: 4,
+            start_ms: 0,
+            end_ms: 3000,
+            text: "I am ready".to_string(),
+            translated_text: "أنا مستعدة".to_string(),
+            speaker_gender: Some(GenderLabel::Male),
+            ..Default::default()
+        };
+        assert!(detect_arabic_gender_mismatch(&male_spk, "أنا مستعدة").is_some());
+        assert!(detect_arabic_gender_mismatch(&male_spk, "أنا مستعد").is_none());
+
+        let qc = scan_qc_issues_for_langs(
+            &[male_spk],
+            &[],
+            25.0,
+            42,
+            "en",
+            "ar",
+            QcScanOptions::default(),
+        );
+        let gm_issue = qc
+            .iter()
+            .find(|i| i.code == "gender_mismatch")
+            .expect("expected gender_mismatch QC issue");
+        assert_eq!(gm_issue.category, QcIssueCategory::GenderMismatch);
     }
 }

@@ -39,7 +39,7 @@ function formatSizeGb(bytes: number): string {
 
 function getQualityBadgeStyle(
   badge: QualityBadge,
-  isAr: boolean
+  t: ReturnType<typeof useI18nStore.getState>['t']
 ): {
   classes: string;
   fallbackLabel: string;
@@ -49,24 +49,24 @@ function getQualityBadgeStyle(
       return {
         classes:
           'border-signal-emerald/40 bg-signal-emerald/15 text-signal-emerald',
-        fallbackLabel: isAr ? 'أعلى جودة محلية' : 'Top local quality',
+        fallbackLabel: t('recQualityTopLocal'),
       };
     case 'balanced_pro':
       return {
         classes: 'border-signal-cyan/40 bg-signal-cyan/15 text-signal-cyan',
-        fallbackLabel: isAr ? 'احترافي متوازن' : 'Balanced Pro',
+        fallbackLabel: t('recQualityBalancedPro'),
       };
     case 'medium':
       return {
         classes:
           'border-brand-primary/40 bg-brand-primary/15 text-brand-primary',
-        fallbackLabel: isAr ? 'جودة متوسطة' : 'Medium quality',
+        fallbackLabel: t('recQualityMedium'),
       };
     case 'weak':
     default:
       return {
         classes: 'border-signal-rose/40 bg-signal-rose/15 text-signal-rose',
-        fallbackLabel: isAr ? 'أداء محدود' : 'Limited performance',
+        fallbackLabel: t('recQualityWeak'),
       };
   }
 }
@@ -98,17 +98,20 @@ function hasMeasuredSpeed(model: CatalogModel): model is CatalogModel & { measur
   );
 }
 
-function getTierLabel(tier: ModelTier, isAr: boolean): string {
+function getTierLabel(
+  tier: ModelTier,
+  t: ReturnType<typeof useI18nStore.getState>['t']
+): string {
   switch (tier) {
     case 'tier3_pro':
-      return isAr ? 'الفئة الاحترافية' : 'Pro Tier';
+      return t('recTierPro');
     case 'tier2_balanced':
-      return isAr ? 'الفئة المتوازنة' : 'Balanced Tier';
+      return t('recTierBalanced');
     case 'tier1_compact':
-      return isAr ? 'الفئة المدمجة' : 'Compact Tier';
+      return t('recTierCompact');
     case 'tier0_cloud_recommended':
     default:
-      return isAr ? 'يوصى بالسحابة' : 'Cloud Recommended';
+      return t('recTierCloud');
   }
 }
 
@@ -143,7 +146,7 @@ export const ModelRecommendationCard: React.FC<
 
   const effectiveBadge: QualityBadge =
     activeModel?.quality_badge ?? recommendation?.quality_badge ?? 'medium';
-  const badgeStyle = getQualityBadgeStyle(effectiveBadge, isAr);
+  const badgeStyle = getQualityBadgeStyle(effectiveBadge, t);
   const qualityLabel =
     (locale === 'en'
       ? recommendation?.quality_label_en || activeModel?.quality_label_en
@@ -176,9 +179,7 @@ export const ModelRecommendationCard: React.FC<
     (locale === 'en' && recommendation?.hybrid_warning_en
       ? recommendation.hybrid_warning_en
       : recommendation?.hybrid_warning_ar) ||
-    (isAr
-      ? 'هذا النموذج أكبر من ذاكرة البطاقة الرسومية المتاحة. سيعمل في الوضع الهجين بتقسيم الطبقات بين البطاقة والمعالج مما قد يقلل السرعة.'
-      : 'This model exceeds available GPU memory. It will run in hybrid mode by splitting layers between GPU and CPU, which may reduce speed.');
+    t('recHybridWarningFallback');
   const activeSpeedTier = activeModel
     ? locale === 'en' && activeModel.speed_tier_en
       ? activeModel.speed_tier_en
@@ -187,7 +188,7 @@ export const ModelRecommendationCard: React.FC<
 
   return (
     <section
-      aria-label={isAr ? 'توصية النموذج المحلي' : 'Local model recommendation'}
+      aria-label={t('recSectionAria')}
       className={`rounded-xl border border-obsidian-border bg-obsidian-card ${
         compact ? 'p-4' : 'p-5'
       }`}
@@ -199,14 +200,10 @@ export const ModelRecommendationCard: React.FC<
           </div>
           <div>
             <h3 className="text-base font-semibold text-studio-primary">
-              {isAr
-                ? 'النموذج الموصى به لجهازك'
-                : 'Recommended Model for Your PC'}
+              {t('recCardTitle')}
             </h3>
             <p className="text-xs text-studio-secondary">
-              {isAr
-                ? 'اختيار محسوب بناءً على سعة الذاكرة الفعلية لتجنب البطء أو الانهيار'
-                : 'Calculated from available memory to avoid slowdowns or crashes'}
+              {t('recCardSubtitle')}
             </p>
           </div>
         </div>
@@ -255,7 +252,7 @@ export const ModelRecommendationCard: React.FC<
                     {recommendation.recommended_model?.id ===
                       activeModel.id && (
                       <span className="rounded bg-brand-primary/15 px-2 py-0.5 text-xs font-medium text-brand-primary">
-                        {isAr ? 'الأنسب تلقائياً' : 'Best auto match'}
+                        {t('recBestAutoMatch')}
                       </span>
                     )}
                   </div>
@@ -265,7 +262,7 @@ export const ModelRecommendationCard: React.FC<
                 </div>
 
                 <span className="text-xs font-medium text-studio-secondary">
-                  {getTierLabel(activeModel.tier, isAr)}
+                  {getTierLabel(activeModel.tier, t)}
                 </span>
               </div>
 
@@ -277,7 +274,7 @@ export const ModelRecommendationCard: React.FC<
                     aria-hidden="true"
                   />
                   <span className="text-studio-secondary">
-                    {isAr ? 'حجم التنزيل:' : 'Download size:'}
+                    {t('recDownloadSizeColon')}
                   </span>
                   <span className="ltr-isolated tabular-nums font-semibold text-studio-primary">
                     {formatSizeGb(activeModel.size_bytes)}
@@ -300,7 +297,7 @@ export const ModelRecommendationCard: React.FC<
                   ) : (
                     <>
                       <span className="text-studio-secondary">
-                        {isAr ? 'السرعة:' : 'Speed:'}
+                        {t('recSpeedColon')}
                       </span>
                       {activeSpeedTier && (
                         <span className="font-semibold text-studio-primary">
@@ -316,12 +313,8 @@ export const ModelRecommendationCard: React.FC<
                       {(recommendation.is_hybrid_override || recommendation.suggested_ngl <= 0) && (
                         <span className="text-[11px] font-medium text-amber-300">
                           {recommendation.suggested_ngl <= 0
-                            ? isAr
-                              ? '(أبطأ على المعالج فقط)'
-                              : '(slower on CPU only)'
-                            : isAr
-                              ? '(أبطأ في الوضع الهجين)'
-                              : '(slower in hybrid mode)'}
+                            ? t('recSlowerCpuOnly')
+                            : t('recSlowerHybrid')}
                         </span>
                       )}
                     </>
@@ -334,7 +327,7 @@ export const ModelRecommendationCard: React.FC<
                     aria-hidden="true"
                   />
                   <span className="text-studio-secondary">
-                    {isAr ? 'طبقات البطاقة:' : 'GPU layers:'}
+                    {t('recGpuLayersColon')}
                   </span>
                   <span className="ltr-isolated tabular-nums font-semibold text-studio-primary">
                     {recommendation.suggested_ngl === 99
@@ -348,9 +341,7 @@ export const ModelRecommendationCard: React.FC<
             </div>
           ) : (
             <div className="rounded-lg border border-signal-rose/35 bg-signal-rose/10 px-3.5 py-3 text-xs text-status-danger">
-              {isAr
-                ? 'موارد الجهاز الحالية غير كافية لتشغيل نموذج محلي بجودة مقبولة.'
-                : 'Current hardware resources are insufficient to run a local model at acceptable quality.'}
+              {t('recInsufficientHwMsg')}
             </div>
           )}
 
@@ -374,9 +365,7 @@ export const ModelRecommendationCard: React.FC<
           {showCloudFallback && onSwitchToCloud && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-signal-cyan/40 bg-signal-cyan/10 px-3.5 py-3">
               <p className={`${isAr ? 'arabic-text ' : ''}text-xs text-accent-primary`}>
-                {isAr
-                  ? 'للحصول على ترجمة أسرع ودقة أعلى دون الضغط على جهازك، يمكنك العمل مباشرة عبر السحابة.'
-                  : 'For faster translation and higher accuracy without straining your PC, switch directly to the cloud.'}
+                {t('recCloudFallbackDesc')}
               </p>
               <button
                 type="button"
@@ -426,9 +415,7 @@ export const ModelRecommendationCard: React.FC<
                 <div
                   id={drawerId}
                   role="radiogroup"
-                  aria-label={
-                    isAr ? 'قائمة جميع النماذج المتاحة' : 'All available models'
-                  }
+                  aria-label={t('recAllModelsAria')}
                   className="mt-2.5 divide-y divide-obsidian-border overflow-hidden rounded-lg border border-obsidian-border bg-obsidian-canvas/60"
                 >
                   {recommendation.all_models.map((model) => {
@@ -437,7 +424,7 @@ export const ModelRecommendationCard: React.FC<
                       recommendation.recommended_model?.id === model.id;
                     const modelBadge = getQualityBadgeStyle(
                       model.quality_badge,
-                      isAr
+                      t
                     );
                     const modelSpeedTier =
                       locale === 'en' && model.speed_tier_en
@@ -481,13 +468,13 @@ export const ModelRecommendationCard: React.FC<
                               </span>
                               {isRecommended && (
                                 <span className="rounded bg-brand-primary/15 px-1.5 py-0.5 text-xs font-medium text-brand-primary">
-                                  {isAr ? 'موصى به' : 'Recommended'}
+                                  {t('recRecommendedBadge')}
                                 </span>
                               )}
                             </div>
 
                             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-studio-secondary">
-                              <span>{getTierLabel(model.tier, isAr)}</span>
+                              <span>{getTierLabel(model.tier, t)}</span>
                               <span className="ltr-isolated tabular-nums text-studio-secondary">
                                 {formatSizeGb(model.size_bytes)}
                               </span>
@@ -533,9 +520,7 @@ export const ModelRecommendationCard: React.FC<
         </div>
       ) : (
         <p className={`${isAr ? 'arabic-text ' : ''}mt-4 text-sm text-studio-secondary`}>
-          {isAr
-            ? 'لا تتوفر توصية نموذج حالياً.'
-            : 'No model recommendation available right now.'}
+          {t('recNoRecommendation')}
         </p>
       )}
     </section>

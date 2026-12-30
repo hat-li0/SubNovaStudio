@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use subnova_db::projects_db::is_valid_cache_translation;
+use subnova_db::projects_db::is_valid_cache_translation_for_langs;
 use subnova_db::Database;
 use tokio::sync::{watch, Mutex, RwLock};
 
@@ -29,6 +29,12 @@ impl SessionTranslationCache {
         }
     }
 
+    fn norm_target_lang(target_lang: &str) -> String {
+        subnova_core::languages::canonical_lang_id_opt(target_lang)
+            .map(str::to_string)
+            .unwrap_or_else(|| target_lang.trim().to_ascii_lowercase())
+    }
+
     fn norm_key(
         session_id: &str,
         target_lang: &str,
@@ -37,7 +43,7 @@ impl SessionTranslationCache {
     ) -> CacheKey {
         (
             session_id.trim().to_string(),
-            target_lang.trim().to_ascii_lowercase(),
+            Self::norm_target_lang(target_lang),
             model.trim().to_ascii_lowercase(),
             dedup_key.to_string(),
         )
@@ -52,10 +58,16 @@ impl SessionTranslationCache {
         if tgt.is_empty() {
             return false;
         }
-        if target_lang.trim().to_ascii_lowercase().contains("arab") {
-            return is_valid_cache_translation(source_text, tgt);
+        let src = source_text.trim();
+        if src.chars().any(char::is_alphabetic)
+            && (src.eq_ignore_ascii_case(tgt) || src.to_lowercase() == tgt.to_lowercase())
+        {
+            return false;
         }
-        true
+        if subnova_core::languages::is_arabic_language(target_lang) {
+            return is_valid_cache_translation_for_langs(source_text, tgt, "en", "ar");
+        }
+        subnova_core::languages::text_matches_target_script(tgt, target_lang)
     }
 
     pub async fn ensure_loaded(&self, session_id: &str) {
@@ -141,7 +153,7 @@ impl SessionTranslationCache {
             return 0;
         }
         let sid = session_id.trim().to_string();
-        let tl = target_lang.trim().to_ascii_lowercase();
+        let tl = Self::norm_target_lang(target_lang);
         let m = model.trim().to_ascii_lowercase();
         let mut valid_rows: Vec<(String, String, String, String, String, String)> =
             Vec::with_capacity(entries.len());
@@ -265,5 +277,55 @@ impl SessionTranslationCache {
             .run_blocking(move |db| db.clear_session_cache(&sid))
             .await
             .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn norm_key_canonicalizes_target_lang_and_preserves_custom_strings() {
+        assert_eq!(
+            SessionTranslationCache::norm_key("s1", "Arabic", "m1", "k1"),
+            SessionTranslationCache::norm_key("s1", "ar", "m1", "k1")
+        );
+        assert_eq!(
+            SessionTranslationCache::norm_key("s1", "Spanish", "m1", "k1"),
+            SessionTranslationCache::norm_key("s1", "es", "m1", "k1")
+        );
+        assert_eq!(
+            SessionTranslationCache::norm_key("s1", "CustomDialect", "m1", "k1").1,
+            "customdialect"
+        );
+    }
+
+    #[test]
+    fn is_valid_session_cache_value_rejects_verbatim_echo_and_wrong_script() {
+        assert!(!SessionTranslationCache::is_valid_session_cache_value(
+            "Hello world",
+            "hello world",
+            "es"
+        ));
+        assert!(!SessionTranslationCache::is_valid_session_cache_value(
+            "Привет мир",
+            "привет мир",
+            "ru"
+        ));
+        assert!(SessionTranslationCache::is_valid_session_cache_value(
+            "Hello world",
+            "¡Hola mundo!",
+            "es"
+        ));
+        assert!(!SessionTranslationCache::is_valid_session_cache_value(
+            "Hello world",
+            "Bonjour le monde",
+            "ja"
+        ));
+        assert!(SessionTranslationCache::is_valid_session_cache_value(
+            "Hello world",
+            "こんにちは世界",
+            "ja"
+        ));
     }
 }

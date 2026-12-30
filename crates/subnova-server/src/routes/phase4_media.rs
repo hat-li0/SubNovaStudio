@@ -6,6 +6,10 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::Json;
 use serde::Deserialize;
 use std::path::Path as StdPath;
+use subnova_core::languages::{
+    canonical_lang_id_opt, detect_language_from_samples, is_arabic_language, is_auto_language,
+    resolve_language, resolve_non_self_target_lang,
+};
 use subnova_core::{
     now_unix_secs, CueDeltaPatch, CueTimingPatchRequest, HardwareProfile, LiveAssPreviewResponse,
     WaveformPeaksRequest, WaveformPeaksResponse, WhisperDownloadRequest, WhisperDownloadResponse,
@@ -405,6 +409,34 @@ pub async fn transcribe_with_whisper(
             project.cues.push(cue);
         }
     }
+    let explicit_lang_id = req
+        .language
+        .as_deref()
+        .filter(|l| !is_auto_language(l))
+        .and_then(resolve_language)
+        .map(|s| s.id);
+    let detected_id = explicit_lang_id
+        .or_else(|| detect_language_from_samples(project.cues.iter().map(|c| c.text.as_str())));
+
+    let mut detected_source_lang = None;
+    let mut auto_adjusted_target_lang = None;
+    if let Some(det_id) = detected_id {
+        if let Some(spec) = resolve_language(det_id) {
+            detected_source_lang = Some(spec.english_name.to_string());
+            let should_update = explicit_lang_id.is_some()
+                || is_auto_language(&project.source_lang)
+                || (canonical_lang_id_opt(&project.source_lang) == Some("en") && det_id != "en");
+            if should_update {
+                project.source_lang = spec.english_name.to_string();
+            }
+        }
+    }
+    if let Some(new_target) = resolve_non_self_target_lang(&project.source_lang, &project.target_lang)
+    {
+        project.target_lang = new_target.to_string();
+        auto_adjusted_target_lang = Some(new_target.to_string());
+    }
+
     project.updated_at = now_unix_secs();
 
     let project_to_save = project.clone();
@@ -419,6 +451,8 @@ pub async fn transcribe_with_whisper(
             "project_id": project.id,
             "reason": "whisper_transcribe",
             "cue_count": project.cues.len(),
+            "detected_source_lang": detected_source_lang,
+            "auto_adjusted_target_lang": auto_adjusted_target_lang,
         }),
     );
 
@@ -438,7 +472,17 @@ pub async fn export_shorts_ass(
         .ok_or_else(|| ApiError::not_found(format!("Project not found: {project_id}")))?;
 
     let preset = ShortsKaraokePreset::parse(q.preset.as_deref().unwrap_or("highlight"));
-    let font_name = q.font_name.as_deref().unwrap_or("Cairo");
+    let default_font = if is_arabic_language(&project.target_lang) {
+        "Cairo"
+    } else {
+        "Arial"
+    };
+    let font_name = q
+        .font_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_font);
     let font_size = q.font_size.unwrap_or(72);
 
     let ass = export_shorts_karaoke_ass(&project.cues, preset, font_name, font_size);

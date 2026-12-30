@@ -42,8 +42,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
     availableModelDetails,
     isLoadingModels,
   } = useSettingsStore();
-  const { locale, t } = useI18nStore();
-  const isAr = locale === 'ar';
+  const t = useI18nStore((s) => s.t);
 
   const [engineStatus, setEngineStatus] = useState<EngineStatusEvent | null>(null);
   const [installedModels, setInstalledModels] = useState<InstalledModelEntry[]>([]);
@@ -187,7 +186,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
       {/* Provider Category Toggle */}
       <div className="flex flex-col gap-1.5">
         <label className="font-semibold text-studio-primary flex items-center justify-between text-xs">
-          <span>{isAr ? 'مزوّد محرك الذكاء الاصطناعي' : 'AI Engine Provider'}</span>
+          <span>{t('selectorProviderHeader')}</span>
           <span
             className={`px-1.5 py-0.5 rounded-badge text-[10px] border ${
               isLocal
@@ -195,13 +194,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
                 : 'bg-accent-indigo-soft border-accent-indigo/35 text-accent-indigo'
             }`}
           >
-            {isLocal
-              ? isAr
-                ? 'محلي مجاني بدون إنترنت'
-                : 'Free Offline Local'
-              : isAr
-                ? 'سحابي فائق السرعة'
-                : 'Ultra-Fast Cloud'}
+            {isLocal ? t('selectorBadgeLocalFree') : t('selectorBadgeCloudFast')}
           </span>
         </label>
         <div className="grid grid-cols-2 gap-1.5 p-1 bg-studio-canvas rounded-panel border border-studio-border">
@@ -217,7 +210,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
             }`}
           >
             <Cpu className="w-3.5 h-3.5 text-accent-primary" />
-            <span>{isAr ? 'ذكاء محلي' : 'Local AI'}</span>
+            <span>{t('selectorModeLocalBtn')}</span>
           </button>
           <button
             type="button"
@@ -231,7 +224,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
             }`}
           >
             <Cloud className="w-3.5 h-3.5 text-accent-indigo" />
-            <span>{isAr ? 'ذكاء سحابي' : 'Cloud AI'}</span>
+            <span>{t('selectorModeCloudBtn')}</span>
           </button>
         </div>
       </div>
@@ -240,7 +233,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
       <div className="grid grid-cols-2 gap-2 text-xs">
         <div>
           <label className="text-[11px] text-studio-secondary mb-1 block">
-            {isAr ? 'نوع المحرك' : 'Engine Type'}
+            {t('selectorEngineTypeLabel')}
           </label>
           <select
             value={config.provider}
@@ -249,24 +242,20 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
           >
             {isLocal ? (
               <>
-                <option value="embedded">
-                  {isAr ? 'المحرك المدمج (SubNova)' : 'Embedded Engine (SubNova)'}
-                </option>
-                <option value="ollama">Ollama (11434)</option>
-                <option value="lmstudio">LM Studio (1234)</option>
-                <option value="llamacpp">
-                  {isAr ? 'خادم llama.cpp' : 'llama.cpp Server'}
-                </option>
-                <option value="vllm">{isAr ? 'خادم vLLM' : 'vLLM Server'}</option>
+                <option value="embedded">{t('selectorEmbeddedOption')}</option>
+                <option value="ollama">{t('selectorOllamaOption')}</option>
+                <option value="lmstudio">{t('selectorLmStudioOption')}</option>
+                <option value="llamacpp">{t('selectorLlamacppOption')}</option>
+                <option value="vllm">{t('selectorVllmOption')}</option>
               </>
             ) : (
               <>
-                <option value="gemini">Google Gemini</option>
-                <option value="openai">OpenAI (Official)</option>
-                <option value="claude">Anthropic Claude</option>
-                <option value="deepseek">DeepSeek API</option>
-                <option value="groq">Groq Cloud</option>
-                <option value="openrouter">OpenRouter</option>
+                <option value="gemini">{t('providerGemini')}</option>
+                <option value="openai">{t('providerOpenAi')}</option>
+                <option value="claude">{t('providerClaude')}</option>
+                <option value="deepseek">{t('providerDeepSeek')}</option>
+                <option value="groq">{t('providerGroq')}</option>
+                <option value="openrouter">{t('providerOpenRouter')}</option>
               </>
             )}
           </select>
@@ -274,7 +263,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
 
         <div>
           <label className="text-[11px] text-studio-secondary mb-1 flex items-center justify-between">
-            <span>{isAr ? 'النموذج' : 'Model'}</span>
+            <span>{t('selectorModelLabel')}</span>
             <button
               type="button"
               onClick={() => {
@@ -285,14 +274,10 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
               }}
               disabled={isLoadingModels}
               className="text-accent-primary hover:text-accent-hover flex items-center gap-0.5 transition-colors"
-              title={
-                isAr
-                  ? 'تحديث قائمة النماذج من الخادم'
-                  : 'Refresh model list from server'
-              }
+              title={t('selectorRefreshModelsTitle')}
             >
               <RefreshCw className={`w-2.5 h-2.5 ${isLoadingModels ? 'animate-spin' : ''}`} />
-              <span>{isAr ? 'تحديث' : 'Refresh'}</span>
+              <span>{t('selectorRefreshBtn')}</span>
             </button>
           </label>
           <select
@@ -332,14 +317,13 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 space-y-0.5">
               <div className="text-[11px] text-studio-secondary">
-                {isAr ? 'النموذج المدمج النشط' : 'Active Embedded Model'}
+                {t('selectorActiveEmbeddedLabel')}
               </div>
               <div
                 className="truncate font-bold text-studio-primary ltr-isolated"
                 title={embeddedModelDisplayName ?? undefined}
               >
-                {embeddedModelDisplayName ||
-                  (isAr ? 'لم يتم اختيار نموذج بعد' : 'No model selected yet')}
+                {embeddedModelDisplayName || t('selectorNoModelSelected')}
               </div>
             </div>
             <EngineStatusBadge status={engineStatus} compact />
@@ -364,13 +348,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               <span>
-                {isEngineRunning
-                  ? isAr
-                    ? 'إيقاف'
-                    : 'Stop'
-                  : isAr
-                    ? 'تشغيل'
-                    : 'Start'}
+                {isEngineRunning ? t('selectorStopBtn') : t('selectorStartBtn')}
               </span>
             </button>
 
@@ -381,7 +359,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
             >
               <Settings2 className="h-3.5 w-3.5 text-brand-primary shrink-0" aria-hidden="true" />
               <span className="truncate">
-                {isAr ? 'إدارة المحرك والنماذج' : 'Manage Engine & Models'}
+                {t('selectorManageEngineBtn')}
               </span>
             </button>
           </div>
@@ -390,7 +368,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
         <div className="flex flex-col gap-2">
           <div>
             <label className="text-[11px] text-studio-secondary mb-1 block">
-              {isAr ? 'عنوان الخادم المحلي' : 'Local Server URL'}
+              {t('selectorLocalServerUrl')}
             </label>
             <input
               type="text"
@@ -403,9 +381,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
           </div>
           <div>
             <label className="text-[11px] text-studio-secondary mb-1 block">
-              {isAr
-                ? 'رمز المصادقة المحلي (اختياري — LM Studio)'
-                : 'Local Auth Token (Optional — LM Studio)'}
+              {t('selectorLocalAuthTokenLabel')}
             </label>
             <div className="flex items-center gap-1.5">
               <input
@@ -424,11 +400,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
                     window.dispatchEvent(new CustomEvent('subnova-health-refresh'));
                   } catch {}
                 }}
-                placeholder={
-                  isAr
-                    ? 'رمز اختياري عند تفعيل المصادقة...'
-                    : 'Optional token if authentication is enabled...'
-                }
+                placeholder={t('selectorLocalAuthTokenPlaceholder')}
                 className="flex-1 bg-obsidian-hover border border-obsidian-border rounded px-2.5 py-1.5 text-studio-primary font-mono text-[11px] outline-none"
               />
               <button
@@ -460,7 +432,7 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
         <div className="flex flex-col gap-2">
           <div>
             <label className="text-[11px] text-studio-secondary mb-1 block">
-              {isAr ? 'مفتاح API' : 'API Key'}
+              {t('selectorApiKeyLabel')}
             </label>
             <div className="flex items-center gap-1.5">
               <input
@@ -508,13 +480,9 @@ export const AIProviderSelector: React.FC<Props> = ({ onRefreshModels }) => {
           </div>
           <div>
             <label className="text-[11px] text-studio-secondary mb-1 flex items-center justify-between">
-              <span>
-                {isAr
-                  ? 'عنوان خادم مخصص أو وسيط (اختياري)'
-                  : 'Custom Server or Proxy URL (Optional)'}
-              </span>
+              <span>{t('selectorCustomProxyUrlLabel')}</span>
               <span className="text-[10px] text-studio-muted">
-                {isAr ? 'خادم وسيط' : 'Proxy'}
+                {t('selectorProxyBadge')}
               </span>
             </label>
             <input

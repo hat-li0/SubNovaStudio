@@ -1,14 +1,17 @@
 import { create } from 'zustand';
 import { Project, SubtitleCue, QAWarning, TranslationJob, GlossaryEntry, CueReviewStatus, CueDeltaEvent, CueDeltaPatch, GenderLabel, LabelSource, SpeakerClassifyProgressEvent, SecondPassReviewSummary, SpeakerPrepassSummary } from '../core/types';
+import { isAutoLanguage, resolveNonSelfTargetLang } from '../core/languages';
 import { api } from '../services/api';
 import { useHistoryStore } from './historyStore';
 import { useToastStore } from './toastStore';
 import { useI18nStore } from './i18nStore';
+import { registerProjectLanguageBridge, useSettingsStore } from './settingsStore';
 
 export type GridFilterMode = 'all' | 'untranslated' | 'qa_issues' | 'signs' | 'flagged' | 'locked';
 
 interface ProjectState {
   currentProject: Project | null;
+  detectedSourceLang: string | null;
   cues: SubtitleCue[];
   activeCueId: number | null;
   selectedCueIds: number[];
@@ -32,6 +35,8 @@ interface ProjectState {
 
   setProject: (project: Project | null) => void;
   syncProjectFromServer: (project: Project) => void;
+  setDetectedSourceLang: (lang: string | null) => void;
+  setProjectLanguages: (sourceLang: string, targetLang: string) => void;
   applyCueDelta: (event: CueDeltaEvent) => 'applied' | 'stale' | 'gap';
   setCues: (cues: SubtitleCue[], recordHistory?: boolean) => void;
   setActiveCueId: (id: number | null) => void;
@@ -114,6 +119,7 @@ function scheduleAutoSave(get: () => ProjectState) {
 
 export const useProjectStore = create<ProjectState>((set, get) => ({
   currentProject: null,
+  detectedSourceLang: null,
   cues: [],
   activeCueId: null,
   selectedCueIds: [],
@@ -148,6 +154,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     useHistoryStore.getState().clear();
     set({
       currentProject: project,
+      detectedSourceLang: null,
       cues: project?.cues || [],
       activeCueId: project?.cues?.[0]?.id || null,
       selectedCueIds: [],
@@ -162,17 +169,52 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       isDirty: false,
       lastCueSeq: 0,
     });
+    if (project) {
+      useSettingsStore
+        .getState()
+        .syncLanguagesFromProject(project.source_lang, project.target_lang);
+    }
   },
 
   syncProjectFromServer: (project) => {
-    set((state) => {
-      if (state.currentProject?.id !== project.id) return state;
-      return {
-        currentProject: project,
-        cues: project.cues || [],
-        lastCueSeq: 0,
-      };
+    if (get().currentProject?.id !== project.id) return;
+    set({
+      currentProject: project,
+      cues: project.cues || [],
+      lastCueSeq: 0,
     });
+    useSettingsStore
+      .getState()
+      .syncLanguagesFromProject(project.source_lang, project.target_lang);
+  },
+
+  setDetectedSourceLang: (detectedSourceLang) => set({ detectedSourceLang }),
+
+  setProjectLanguages: (sourceLang, targetLang) => {
+    const nextSource = (sourceLang || '').trim() || 'auto';
+    const rawTarget = (targetLang || '').trim();
+    const baseTarget = !rawTarget || isAutoLanguage(rawTarget) ? 'Arabic' : rawTarget;
+    const nextTarget = resolveNonSelfTargetLang(nextSource, baseTarget) ?? baseTarget;
+
+    const { currentProject } = get();
+    if (
+      currentProject &&
+      (currentProject.source_lang !== nextSource || currentProject.target_lang !== nextTarget)
+    ) {
+      dirtyVersion += 1;
+      requiresFullProjectSave = true;
+      pendingCuePatches.clear();
+      set({
+        currentProject: {
+          ...currentProject,
+          source_lang: nextSource,
+          target_lang: nextTarget,
+        },
+        isDirty: true,
+      });
+      scheduleAutoSave(get);
+    }
+    useSettingsStore.getState().syncLanguagesFromProject(nextSource, nextTarget);
   },
 
   applyCueDelta: (event) => {
@@ -416,15 +458,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }
     for (let i = 1; i < selectedIndices.length; i++) {
       if (selectedIndices[i] !== selectedIndices[i - 1] + 1) {
-        const isAr = useI18nStore.getState().locale === 'ar';
         useToastStore
           .getState()
-          .addToast(
-            'warning',
-            isAr
-              ? 'يمكن دمج الأسطر المتجاورة فقط.'
-              : 'Only adjacent subtitle cues can be merged.'
-          );
+          .addToast('warning', useI18nStore.getState().t('mergeAdjacentOnlyWarn'));
         return { ok: false, reason: 'non_adjacent' };
       }
     }
@@ -767,3 +803,35 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set({ currentProject: { ...currentProject, speaker_map: speakerMap } });
   },
 }));
+
+registerProjectLanguageBridge({
+  getOpenProjectEffectiveSourceLang: () => {
+    const { detectedSourceLang, currentProject } = useProjectStore.getState();
+    if (detectedSourceLang && !isAutoLanguage(detectedSourceLang)) {
+      return detectedSourceLang;
+    }
+    if (currentProject?.source_lang && !isAutoLanguage(currentProject.source_lang)) {
+      return currentProject.source_lang;
+    }
+    return null;
+  },
+  syncOpenProjectLanguages: (sourceLang, targetLang) => {
+    const { currentProject } = useProjectStore.getState();
+    if (!currentProject) return;
+    if (currentProject.source_lang === sourceLang && currentProject.target_lang === targetLang) {
+      return;
+    }
+    dirtyVersion += 1;
+    requiresFullProjectSave = true;
+    pendingCuePatches.clear();
+    useProjectStore.setState({
+      currentProject: {
+        ...currentProject,
+        source_lang: sourceLang,
+        target_lang: targetLang,
+      },
+      isDirty: true,
+    });
+    scheduleAutoSave(useProjectStore.getState);
+  },
+});

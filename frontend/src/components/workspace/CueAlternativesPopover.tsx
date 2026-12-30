@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Loader2, RefreshCw, Sparkles, Lock, X, AlertCircle, Check } from 'lucide-react';
 import { SubtitleCue, TranslationConfig } from '../../core/types';
 import { getArabicFontCssFamily } from '../../core/arabicFonts';
+import { getLanguageDirection, isArabicLanguage, isRtlLanguage } from '../../core/languages';
 import { api, CueAlternative } from '../../services/api';
 import { useI18nStore } from '../../store/i18nStore';
 
@@ -51,6 +52,9 @@ export const CueAlternativesPopover: React.FC<Props> = ({
 
   const isLocked = cue.review_status === 'locked' || isLockedResp;
   const durationSec = Math.max(0.1, (cue.end_ms - cue.start_ms) / 1000);
+  const targetDir = getLanguageDirection(aiConfig.target_lang);
+  const targetUsesArabicFont =
+    isArabicLanguage(aiConfig.target_lang) || isRtlLanguage(aiConfig.target_lang);
 
   const fetchAlternatives = async () => {
     if (cue.review_status === 'locked') {
@@ -225,8 +229,11 @@ export const CueAlternativesPopover: React.FC<Props> = ({
                   </span>
                 </div>
                 <p
-                  className="text-sm leading-relaxed text-status-success select-text"
-                  style={{ fontFamily: getArabicFontCssFamily(arabicFont) }}
+                  dir={targetDir}
+                  className={`text-sm leading-relaxed text-status-success select-text text-start ${
+                    targetUsesArabicFont ? 'arabic-text' : 'font-sans'
+                  }`}
+                  style={targetUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
                 >
                   {alt.translation.replace(/\\N/g, '\n')}
                 </p>

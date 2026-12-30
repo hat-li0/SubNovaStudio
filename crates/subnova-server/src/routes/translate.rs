@@ -10,11 +10,41 @@ use subnova_ai::cloud::{resolve_api_key, CloudOpenAIAdapter};
 use subnova_ai::local::LocalAIAdapter;
 use subnova_ai::prompt_builder::is_local_provider;
 use subnova_ai::{AiError, ModelListResult};
+use subnova_core::languages::{
+    detect_language_from_samples, is_auto_language, resolve_language, resolve_non_self_target_lang,
+};
 use subnova_core::{
     all_translation_presets, load_translation_settings, save_translation_settings,
-    validate_endpoint_url, ConnectionDiagnosticCode, ConnectionTestResult, ProviderId,
+    validate_endpoint_url, ConnectionDiagnosticCode, ConnectionTestResult, Project, ProviderId,
     TranslationConfig, TranslationJob, TranslationPresetSetting, BATCH_SIZE_MAX, BATCH_SIZE_MIN,
 };
+
+fn resolve_effective_translation_languages(project: &Project, config: &mut TranslationConfig) {
+    if is_auto_language(&config.source_lang) {
+        if !is_auto_language(&project.source_lang) {
+            config.source_lang = project.source_lang.clone();
+        } else if let Some(det_id) =
+            detect_language_from_samples(project.cues.iter().map(|c| c.text.as_str()))
+        {
+            if let Some(spec) = resolve_language(det_id) {
+                config.source_lang = spec.english_name.to_string();
+            }
+        } else {
+            config.source_lang = "English".to_string();
+        }
+    }
+    if is_auto_language(&config.target_lang) {
+        if !is_auto_language(&project.target_lang) {
+            config.target_lang = project.target_lang.clone();
+        } else {
+            config.target_lang = "Arabic".to_string();
+        }
+    }
+    if let Some(new_target) = resolve_non_self_target_lang(&config.source_lang, &config.target_lang)
+    {
+        config.target_lang = new_target.to_string();
+    }
+}
 
 #[derive(Debug, Deserialize)]
 pub struct StartTranslationRequest {
@@ -54,10 +84,11 @@ pub async fn generate_cue_alternatives(
     if !project.cues.iter().any(|c| c.id == req.cue_id) {
         return Err(ApiError::not_found("Cue not found"));
     }
-    let cfg: TranslationConfig = match req.config {
+    let mut cfg: TranslationConfig = match req.config {
         Some(c) => c,
         None => serde_json::from_str("{}").map_err(|e| ApiError::internal(e.to_string()))?,
     };
+    resolve_effective_translation_languages(&project, &mut cfg);
     let result = state
         .translation_queue
         .generate_cue_alternatives(project, cfg, req.cue_id)
@@ -136,9 +167,11 @@ pub async fn start_translation(
         ws_mgr.broadcast(event, &data);
     });
 
+    let mut config = req.config;
+    resolve_effective_translation_languages(&project, &mut config);
     let job = state
         .translation_queue
-        .start_job(project, req.config, broadcast_fn)
+        .start_job(project, config, broadcast_fn)
         .await;
     Ok(Json(job))
 }
@@ -192,10 +225,12 @@ pub async fn estimate_tokens_cost(
         .run_blocking(move |db| db.get_project(&project_id))
         .await?
         .ok_or_else(|| ApiError::not_found("Project not found"))?;
+    let mut config = req.config;
+    resolve_effective_translation_languages(&project, &mut config);
     Ok(Json(
         state
             .translation_queue
-            .estimate_tokens_cost(&project, &req.config),
+            .estimate_tokens_cost(&project, &config),
     ))
 }
 

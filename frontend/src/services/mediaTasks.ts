@@ -1,12 +1,13 @@
 import { api, ApiError } from './api';
 import { formatUserError } from '../core/errorFormatter';
-import { MediaTrack } from '../core/types';
+import { getLanguageLabel } from '../core/languages';
+import { MediaTrack, Project } from '../core/types';
 import { useProjectStore } from '../store/projectStore';
 import { usePlayerStore } from '../store/playerStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { useToastStore } from '../store/toastStore';
 import { useTaskStore, createTaskId, TaskStep } from '../store/taskStore';
-import { translate } from '../store/i18nStore';
+import { translate, useI18nStore } from '../store/i18nStore';
 
 export const VIDEO_EXTS = ['mkv', 'mp4', 'mov', 'webm', 'avi', 'ts'];
 export const SUB_EXTS = ['srt', 'ass', 'ssa', 'vtt', 'sub', 'sbv'];
@@ -20,6 +21,48 @@ function isCancelledError(err: any): boolean {
   return Boolean(
     err instanceof ApiError && (err.code === 'task_cancelled' || err.code === 'mux_cancelled' || err.status === 499)
   );
+}
+
+export function applyImportLanguageDetection(
+  res:
+    | {
+        project?: Project;
+        detected_source_lang?: string | null;
+        auto_adjusted_target_lang?: string | null;
+      }
+    | null
+    | undefined
+): void {
+  if (!res) return;
+  const detected = res.detected_source_lang?.trim() || null;
+  const adjustedTarget = res.auto_adjusted_target_lang?.trim() || null;
+  if (detected) {
+    useProjectStore.getState().setDetectedSourceLang(detected);
+  }
+  const locale = useI18nStore.getState().locale;
+  if (detected && adjustedTarget) {
+    useToastStore.getState().addToast(
+      'info',
+      translate('langAutoDetectedAndAdjustedToast', {
+        source: getLanguageLabel(detected, locale),
+        target: getLanguageLabel(adjustedTarget, locale),
+      })
+    );
+  } else if (detected) {
+    useToastStore.getState().addToast(
+      'info',
+      translate('langAutoDetectedToast', {
+        source: getLanguageLabel(detected, locale),
+      })
+    );
+  } else if (adjustedTarget) {
+    useToastStore.getState().addToast(
+      'info',
+      translate('langAutoAdjustedTargetToast', {
+        target: getLanguageLabel(adjustedTarget, locale),
+      })
+    );
+  }
 }
 
 export async function runBackgroundWaveformExtraction(
@@ -116,11 +159,13 @@ export async function ingestFileFlow(params: {
   fileBlob?: File;
   droppedAtMs?: number;
   ingestMode?: 'native_drop' | 'file_dialog' | 'http_upload';
+  sourceLang?: string;
+  targetLang?: string;
   onOpenExtractor: (mediaPath: string, tracks: MediaTrack[]) => void;
   onSuccessClose?: () => void;
   onError?: (msg: string) => void;
 }): Promise<void> {
-  const { filePath, filename, parentDir, fileBlob, droppedAtMs, ingestMode, onOpenExtractor, onSuccessClose, onError } = params;
+  const { filePath, filename, parentDir, fileBlob, droppedAtMs, ingestMode, sourceLang, targetLang, onOpenExtractor, onSuccessClose, onError } = params;
   const tStart = performance.now();
   if (droppedAtMs) {
     console.info(`[PERF] drop_to_ingest_ms=${Math.max(0, Date.now() - droppedAtMs)}`);
@@ -177,6 +222,10 @@ export async function ingestFileFlow(params: {
   let createdProjectId: string | null = null;
   try {
     await useProjectStore.getState().flushPendingSave();
+    const activeCfg = useSettingsStore.getState().config;
+    const initialSourceLang = sourceLang || activeCfg.source_lang || 'English';
+    const initialTargetLang = targetLang || activeCfg.target_lang || 'Arabic';
+    const initialStylePreset = activeCfg.style_preset || 'modern_standard_arabic';
     if (isVideo) {
       let mediaPath = filePath;
       let actualFilename = filename;
@@ -217,9 +266,9 @@ export async function ingestFileFlow(params: {
         const tCreate = performance.now();
         p = await api.createProject(
           filename.replace(/\.[^/.]+$/, ''),
-          'English',
-          'Arabic',
-          'modern_standard_arabic',
+          initialSourceLang,
+          initialTargetLang,
+          initialStylePreset,
           {
             media_path: mediaPath,
             original_filename: filename,
@@ -259,9 +308,9 @@ export async function ingestFileFlow(params: {
         const createPromise = api
           .createProject(
             filename.replace(/\.[^/.]+$/, ''),
-            'English',
-            'Arabic',
-            'modern_standard_arabic',
+            initialSourceLang,
+            initialTargetLang,
+            initialStylePreset,
             {
               media_path: mediaPath,
               original_filename: filename,
@@ -326,9 +375,9 @@ export async function ingestFileFlow(params: {
       useTaskStore.getState().setStepStatus(taskId, 'create', 'running');
       const p = await api.createProject(
         filename.replace(/\.[^/.]+$/, ''),
-        'English',
-        'Arabic',
-        'modern_standard_arabic',
+        initialSourceLang,
+        initialTargetLang,
+        initialStylePreset,
         {
           original_filename: filename,
           source_dir: parentDir,
@@ -344,19 +393,23 @@ export async function ingestFileFlow(params: {
         percent: 45,
       });
 
-      let importedProject = null;
+      let importRes: {
+        project?: Project;
+        detected_source_lang?: string | null;
+        auto_adjusted_target_lang?: string | null;
+      } | null = null;
       if (filePath) {
-        const res = await api.importLocalSubtitleFile(p.id, filePath, taskId);
-        importedProject = res.project || null;
+        importRes = await api.importLocalSubtitleFile(p.id, filePath, taskId);
       } else if (fileBlob) {
-        const res = await api.importSubtitles(p.id, fileBlob, taskId);
-        importedProject = res.project || null;
+        importRes = await api.importSubtitles(p.id, fileBlob, taskId);
       }
+      const importedProject = importRes?.project || null;
       useTaskStore.getState().setStepStatus(taskId, 'parse', 'done');
 
       useTaskStore.getState().setStepStatus(taskId, 'open', 'running');
       const finalProject = importedProject || (await api.getProject(p.id));
       useProjectStore.getState().setProject(finalProject);
+      applyImportLanguageDetection(importRes);
       const player = usePlayerStore.getState();
       player.setVideoSrc(null);
       player.setAudioSrc(null);
@@ -392,11 +445,13 @@ export async function openLocalPathFlow(params: {
   parentDir?: string;
   droppedAtMs?: number;
   ingestMode?: 'native_drop' | 'file_dialog';
+  sourceLang?: string;
+  targetLang?: string;
   onOpenExtractor: (mediaPath: string, tracks: MediaTrack[]) => void;
   onSuccessClose?: () => void;
   onError?: (msg: string) => void;
 }): Promise<void> {
-  const { filePath, droppedAtMs, ingestMode = 'native_drop', onOpenExtractor, onSuccessClose, onError } = params;
+  const { filePath, droppedAtMs, ingestMode = 'native_drop', sourceLang, targetLang, onOpenExtractor, onSuccessClose, onError } = params;
   const resolvedName = params.filename || filePath.split(/[\\/]/).pop() || filePath;
   const resolvedParent =
     params.parentDir ||
@@ -409,6 +464,8 @@ export async function openLocalPathFlow(params: {
     parentDir: resolvedParent,
     droppedAtMs,
     ingestMode,
+    sourceLang,
+    targetLang,
     onOpenExtractor,
     onSuccessClose,
     onError,
@@ -447,6 +504,7 @@ export async function runTrackExtractionTask(params: {
     );
     const updatedProj = res.project || (await api.getProject(projectId));
     useProjectStore.getState().setProject(updatedProj);
+    applyImportLanguageDetection(res);
     useTaskStore.getState().completeTask(taskId, translate('mediaExtractDone', { count: res.cues_count }), 900);
     onComplete?.();
 

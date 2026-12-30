@@ -1,8 +1,9 @@
 import React from 'react';
-import { Settings2, FolderOpen, Sliders, BookOpen, RefreshCw, BookMarked } from 'lucide-react';
-import { BatchOverrides } from '../../store/batchStore';
+import { Settings2, FolderOpen, Sliders, BookOpen, RefreshCw, BookMarked, Info } from 'lucide-react';
+import { BatchOverrides, useBatchStore } from '../../store/batchStore';
 import { useI18nStore } from '../../store/i18nStore';
 import { StylePreset, WorkSummary } from '../../core/types';
+import { LanguageSelectorBar } from '../common/LanguageSelectorBar';
 
 interface ProjectSummary {
   id: string;
@@ -33,6 +34,7 @@ interface Props {
   setBidiRlmAnchor: (val: boolean) => void;
   overrides: BatchOverrides;
   setOverride: <K extends keyof BatchOverrides>(key: K, value: BatchOverrides[K]) => void;
+  onSwapLanguages?: () => void;
   canApplyLive?: boolean;
   onApplyLive?: () => void;
 }
@@ -63,29 +65,42 @@ export const BatchOptionsCard: React.FC<Props> = ({
   setBidiRlmAnchor,
   overrides,
   setOverride,
+  onSwapLanguages,
   canApplyLive = false,
   onApplyLive,
 }) => {
   const t = useI18nStore((s) => s.t);
+  const handleSwapLanguages = onSwapLanguages ?? (() => useBatchStore.getState().swapBatchLanguages());
 
   return (
-    <div className="bg-obsidian-card border border-obsidian-border p-4 rounded-xl flex flex-col gap-4">
+    <div className="bg-obsidian-card border border-obsidian-border p-4 rounded-panel flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <span className="text-xs font-bold text-studio-primary flex items-center gap-2">
           <Sliders className="w-4 h-4 text-brand-primary" />
-          <span>{t('batchFreeSizeLabel')}</span>
+          <span>{t('batchTuningHeader')}</span>
         </span>
         {canApplyLive && onApplyLive && (
           <button
             type="button"
             onClick={onApplyLive}
-            className="px-2.5 py-1 rounded-md bg-brand-primary hover:bg-brand-hover text-slate-950 text-[11px] font-bold flex items-center gap-1.5 transition-colors"
+            className="px-2.5 py-1 rounded-control bg-brand-primary hover:bg-brand-hover text-slate-950 text-[11px] font-bold flex items-center gap-1.5 transition-colors"
           >
             <RefreshCw className="w-3 h-3" />
             <span>{t('batchApplyLive')}</span>
           </button>
         )}
       </div>
+
+      {/* Source & Target Language Selector Bar */}
+      <LanguageSelectorBar
+        sourceLang={overrides.source_lang}
+        targetLang={overrides.target_lang}
+        onChangeSource={(lang) => setOverride('source_lang', lang)}
+        onChangeTarget={(lang) => setOverride('target_lang', lang)}
+        onSwap={handleSwapLanguages}
+        showAutoPerEpisodeHint
+        compact
+      />
 
       {/* Free Batch Tuning Controls: Batch Size (1-100), Workers (1-10), Temperature */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-obsidian-canvas p-3 rounded-lg border border-obsidian-border">
@@ -108,6 +123,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
             max={50}
             value={Math.min(50, overrides.batch_size)}
             onChange={(e) => setOverride('batch_size', Number(e.target.value))}
+            aria-label={t('batchFreeSizeLabel')}
             className="w-full accent-brand-primary cursor-pointer"
           />
           <div className="flex items-center gap-1 flex-wrap">
@@ -147,14 +163,18 @@ export const BatchOptionsCard: React.FC<Props> = ({
             max={10}
             value={overrides.concurrency}
             onChange={(e) => setOverride('concurrency', Number(e.target.value))}
+            aria-label={t('batchWorkersLabel')}
             className="w-full accent-signal-cyan cursor-pointer"
           />
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-studio-secondary">
-            <span>{t('batchTempLabel')}</span>
-            <span className="font-mono text-xs text-brand-primary ltr-isolated">{overrides.temperature.toFixed(2)}</span>
+        <div className="flex flex-col gap-1.5" title={t('modelTemperatureTooltip')}>
+          <div className="flex items-center justify-between gap-1 text-[11px] text-studio-secondary">
+            <span className="inline-flex items-center gap-1 cursor-help truncate">
+              <span className="truncate">{t('modelTemperatureLabel')}</span>
+              <Info className="w-3 h-3 text-studio-muted shrink-0" aria-hidden="true" />
+            </span>
+            <span dir="ltr" className="font-mono text-xs text-brand-primary ltr-isolated">{overrides.temperature.toFixed(2)}</span>
           </div>
           <input
             type="range"
@@ -163,6 +183,7 @@ export const BatchOptionsCard: React.FC<Props> = ({
             step={0.05}
             value={overrides.temperature}
             onChange={(e) => setOverride('temperature', parseFloat(e.target.value))}
+            aria-label={t('modelTemperatureLabel')}
             className="w-full accent-brand-primary cursor-pointer"
           />
           <div className="flex items-center justify-between pt-1 border-t border-obsidian-border/50 text-[10px] text-studio-secondary">

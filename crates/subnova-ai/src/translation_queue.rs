@@ -17,21 +17,21 @@ use crate::prompt_builder::{
 use crate::session_cache::{InflightClaim, SessionTranslationCache};
 use crate::speaker_classifier::{
     clamp_chunk_size as clamp_prepass_chunk_size, collect_low_confidence_cue_ids,
-    select_eligible_cue_indices, SpeakerClassifierEngine,
+    select_eligible_cue_indices_for_lang, SpeakerClassifierEngine,
 };
 use crate::translategemma_profile::{
-    build_translategemma_user_prompt, parse_translategemma_response,
+    build_translategemma_user_prompt_with_context, parse_translategemma_response,
     should_use_translategemma_fast_profile, TRANSLATEGEMMA_OPTIMAL_CHUNK_SIZE,
 };
 use crate::glossary_normalizer::normalize_glossary_terms;
 use crate::review_pass::{
-    collect_neighbor_cues, is_cue_protected_from_review, is_cue_review_eligible_for_scope,
+    collect_neighbor_cues, is_cue_protected_from_review, is_cue_review_eligible_for_scope_and_lang,
     validate_and_finalize_review_patch, ResolvedReviewModel, SecondPassReviewEngine,
 };
 use crate::verifier::{
-    collect_known_actor_names, detect_untranslated_reason_with_dialect,
-    detect_untranslated_reason_with_options, has_leaked_actor_prefix, has_slash_alternative,
-    is_dialect_selected, postprocess_translation_with_actors,
+    build_gender_correction_directive, collect_known_actor_names,
+    detect_untranslated_reason_for_cue, has_leaked_actor_prefix, has_slash_alternative,
+    is_dialect_selected, postprocess_translation_for_lang,
     strip_leaked_actor_prefixes_with_actors, UntranslatedReason,
 };
 use crate::{AiError, AiResult};
@@ -48,7 +48,7 @@ use subnova_core::{
 };
 use subnova_db::Database;
 use subnova_subtitles::formatting::{
-    extract_clean_dialogue, is_non_translatable_cue, normalize_stutter, FormatMetadata,
+    extract_clean_dialogue, is_non_translatable_cue_for_lang, normalize_stutter, FormatMetadata,
 };
 use subnova_subtitles::{serialize_subtitles, ExportMode, SerializeOptions, SubtitleFormat};
 use tokio::sync::{Notify, RwLock, Semaphore};
@@ -88,23 +88,26 @@ struct BatchOutcome {
 }
 
 /// Restores formatting, ASS tags, and approved glossary/name normalization consistently.
+#[allow(clippy::too_many_arguments)]
 fn finalize_translated_cue(
     raw_tr: &str,
     cue: &SubtitleCue,
     meta: &FormatMetadata,
     bidi_rlm_anchor: bool,
+    target_lang: &str,
     glossary: &[GlossaryEntry],
     series_bible: Option<&subnova_core::SeriesBible>,
     speaker_map: &HashMap<String, String>,
 ) -> String {
     let known_actors =
         collect_known_actor_names(Some(cue), glossary, series_bible, Some(speaker_map));
-    let mut restored = postprocess_translation_with_actors(
+    let mut restored = postprocess_translation_for_lang(
         raw_tr,
         &cue.text,
         meta,
         bidi_rlm_anchor,
         &known_actors,
+        target_lang,
     );
     let protected_src = subnova_subtitles::tag_guardian::protect_ass_tags(&cue.text);
     if protected_src.has_tags() {
@@ -116,10 +119,6 @@ fn finalize_translated_cue(
         restored = normalize_glossary_terms(&restored, glossary, series_bible);
     }
     restored
-}
-
-fn has_arabic_letters(s: &str) -> bool {
-    s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c) && c.is_alphabetic())
 }
 
 #[derive(Clone)]
@@ -561,8 +560,8 @@ impl TranslationQueueManager {
                     &known_actors,
                 );
                 if sanitized_tr.trim().is_empty()
-                    || detect_untranslated_reason_with_options(
-                        &inp.cue.text,
+                    || detect_untranslated_reason_for_cue(
+                        &inp.cue,
                         &sanitized_tr,
                         &cfg.target_lang,
                         &project.glossary,
@@ -574,12 +573,13 @@ impl TranslationQueueManager {
                     failed_ids.push(inp.cue.id);
                     continue;
                 }
-                let mut restored = postprocess_translation_with_actors(
+                let mut restored = postprocess_translation_for_lang(
                     &sanitized_tr,
                     restore_anchor,
                     restore_meta,
                     cfg.bidi_rlm_anchor,
                     &known_actors,
+                    &cfg.target_lang,
                 );
                 if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&inp.cue.text) {
                     restored = normalize_glossary_terms(
@@ -793,8 +793,8 @@ impl TranslationQueueManager {
                 alt
             })
             .filter(|alt| {
-                detect_untranslated_reason_with_options(
-                    &cue.text,
+                detect_untranslated_reason_for_cue(
+                    &cue,
                     &alt.translation,
                     &cfg.target_lang,
                     &project.glossary,
@@ -804,12 +804,13 @@ impl TranslationQueueManager {
                 .is_none()
             })
             .map(|alt| {
-                let mut translation = postprocess_translation_with_actors(
+                let mut translation = postprocess_translation_for_lang(
                     &alt.translation,
                     &restore_anchor,
                     &restore_meta,
                     cfg.bidi_rlm_anchor,
                     &known_actors,
+                    &cfg.target_lang,
                 );
                 if !subnova_subtitles::tag_guardian::is_vector_drawing_cue(&cue.text) {
                     translation = normalize_glossary_terms(
@@ -1173,7 +1174,8 @@ impl TranslationQueueManager {
                 }
             }
 
-            let (eligible_indices, _) = select_eligible_cue_indices(&project.cues, &prepass_req);
+            let (eligible_indices, _) =
+                select_eligible_cue_indices_for_lang(&project.cues, &prepass_req, &cfg.source_lang);
             let eligible_ids: HashSet<i64> = eligible_indices
                 .iter()
                 .filter_map(|&idx| project.cues.get(idx).map(|c| c.id))
@@ -1411,6 +1413,29 @@ impl TranslationQueueManager {
             prepass_summary = Some(summary);
         }
 
+        // Deterministic zero-latency gender & addressee resolver (strict precedence; never overwrites higher sources)
+        let resolved_gender_count = crate::gender_resolver::resolve_cues_gender_and_addressee(
+            &mut project.cues,
+            loaded_series_bible.as_ref(),
+            None,
+            &project.speaker_map,
+            &project.glossary,
+        );
+        if resolved_gender_count > 0 {
+            let resolved_by_id: HashMap<i64, &SubtitleCue> =
+                project.cues.iter().map(|c| (c.id, c)).collect();
+            for cue in &mut target_cues {
+                if let Some(res) = resolved_by_id.get(&cue.id) {
+                    cue.classified_speaker = res.classified_speaker.clone();
+                    cue.speaker_gender = res.speaker_gender;
+                    cue.addressee = res.addressee.clone();
+                    cue.addressee_gender = res.addressee_gender;
+                    cue.label_confidence = res.label_confidence;
+                    cue.label_source = res.label_source;
+                }
+            }
+        }
+
         let project_media_path = project
             .media_path
             .as_deref()
@@ -1638,7 +1663,12 @@ impl TranslationQueueManager {
                     .iter()
                     .filter(|c| {
                         !c.review_status.is_locked()
-                            && !is_non_translatable_cue(c, cfg.skip_songs, cfg.skip_signs)
+                            && !is_non_translatable_cue_for_lang(
+                                c,
+                                cfg.skip_songs,
+                                cfg.skip_signs,
+                                &cfg.source_lang,
+                            )
                             && !extract_clean_dialogue(&c.text).0.is_empty()
                     })
                     .filter(|c| {
@@ -1718,32 +1748,43 @@ impl TranslationQueueManager {
             if cue.review_status.is_locked() {
                 continue;
             }
-            if is_non_translatable_cue(cue, cfg.skip_songs, cfg.skip_signs) {
+            if is_non_translatable_cue_for_lang(cue, cfg.skip_songs, cfg.skip_signs, &cfg.source_lang) {
                 continue;
             }
-            let current_tr = all_cues_map
-                .get(&cue.id)
-                .map(|c| c.translated_text.clone())
-                .unwrap_or_default();
-            let Some(initial_reason) = detect_untranslated_reason_with_dialect(
-                &cue.text,
+            let live_cue = all_cues_map.get(&cue.id).cloned().unwrap_or_else(|| cue.clone());
+            let current_tr = live_cue.translated_text.clone();
+            let Some(initial_reason) = detect_untranslated_reason_for_cue(
+                &live_cue,
                 &current_tr,
                 &cfg.target_lang,
                 &project.glossary,
                 allow_dialect,
+                false,
             ) else {
                 continue;
             };
 
-            let (clean, meta) = extract_clean_dialogue(&cue.text);
+            let (clean, meta) = extract_clean_dialogue(&live_cue.text);
             if clean.is_empty() {
                 continue;
             }
-            let item = vec![(cue.clone(), clean, meta.clone())];
+            let mut retry_cfg = isolated_cfg.clone();
+            if initial_reason == UntranslatedReason::GenderMismatch {
+                if let Some(directive) = build_gender_correction_directive(&live_cue) {
+                    let combined = match retry_cfg.custom_instruction.take() {
+                        Some(existing) if !existing.trim().is_empty() => {
+                            format!("{existing}\n{directive}")
+                        }
+                        _ => directive,
+                    };
+                    retry_cfg.custom_instruction = Some(combined);
+                }
+            }
+            let item = vec![(live_cue.clone(), clean, meta.clone())];
             let (prev_ctx, next_ctx) = collect_isolated_retry_context(
                 &project.cues,
                 &all_cues_map,
-                cue.id,
+                live_cue.id,
                 prev_retry_count,
                 next_retry_count,
             );
@@ -1751,7 +1792,7 @@ impl TranslationQueueManager {
             let mut final_reason = initial_reason;
             if let Ok(map) = self
                 .translate_chunk(
-                    &isolated_cfg,
+                    &retry_cfg,
                     local_adapter.as_ref(),
                     &project.glossary,
                     &item,
@@ -1763,18 +1804,19 @@ impl TranslationQueueManager {
                 )
                 .await
             {
-                if let Some(raw_tr) = map.get(&cue.id) {
+                if let Some(raw_tr) = map.get(&live_cue.id) {
                     let restored = finalize_translated_cue(
                         raw_tr,
-                        cue,
+                        &live_cue,
                         &meta,
                         cfg.bidi_rlm_anchor,
+                        &cfg.target_lang,
                         &project.glossary,
                         loaded_series_bible.as_ref(),
                         &project.speaker_map,
                     );
-                    match detect_untranslated_reason_with_options(
-                        &cue.text,
+                    match detect_untranslated_reason_for_cue(
+                        &live_cue,
                         &restored,
                         &cfg.target_lang,
                         &project.glossary,
@@ -1782,10 +1824,10 @@ impl TranslationQueueManager {
                         true,
                     ) {
                         None => {
-                            if let Some(c) = all_cues_map.get_mut(&cue.id) {
+                            if let Some(c) = all_cues_map.get_mut(&live_cue.id) {
                                 c.translated_text = restored.clone();
                             }
-                            retry_updates.push((cue.id, restored));
+                            retry_updates.push((live_cue.id, restored));
                             recovered = true;
                         }
                         Some(reason) => final_reason = reason,
@@ -1793,10 +1835,15 @@ impl TranslationQueueManager {
                 }
             }
             if !recovered {
-                still_untranslated_ids.push(cue.id);
-                ids_to_flag.push(cue.id);
-                if let Some(c) = all_cues_map.get_mut(&cue.id) {
-                    c.review_status = CueReviewStatus::Flagged;
+                still_untranslated_ids.push(live_cue.id);
+                if !matches!(
+                    live_cue.review_status,
+                    CueReviewStatus::Locked | CueReviewStatus::Reviewed
+                ) {
+                    ids_to_flag.push(live_cue.id);
+                    if let Some(c) = all_cues_map.get_mut(&live_cue.id) {
+                        c.review_status = CueReviewStatus::Flagged;
+                    }
                 }
                 let keep_existing = matches!(
                     final_reason,
@@ -1806,10 +1853,14 @@ impl TranslationQueueManager {
                         | UntranslatedReason::MissingApprovedName
                         | UntranslatedReason::SlashAlternative
                         | UntranslatedReason::ActorPrefixLeak
-                ) && has_arabic_letters(&current_tr);
+                        | UntranslatedReason::GenderMismatch
+                ) && subnova_core::languages::text_matches_target_script(
+                    &current_tr,
+                    &cfg.target_lang,
+                );
                 if !keep_existing {
-                    ids_to_clear.push(cue.id);
-                    if let Some(c) = all_cues_map.get_mut(&cue.id) {
+                    ids_to_clear.push(live_cue.id);
+                    if let Some(c) = all_cues_map.get_mut(&live_cue.id) {
                         c.translated_text.clear();
                     }
                 }
@@ -1932,11 +1983,12 @@ impl TranslationQueueManager {
                     skipped_protected_cues += 1;
                     continue;
                 }
-                if is_cue_review_eligible_for_scope(
+                if is_cue_review_eligible_for_scope_and_lang(
                     cue,
                     cfg.skip_songs,
                     cfg.skip_signs,
                     cfg.second_pass_review.flagged_only,
+                    &cfg.source_lang,
                 ) {
                     eligible_cues.push(cue.clone());
                 }
@@ -2018,11 +2070,13 @@ impl TranslationQueueManager {
                         collect_neighbor_cues(&project.cues, first_id, last_id);
 
                     let chunk_result = engine
-                        .review_chunk(
+                        .review_chunk_for_langs(
                             &resolved_model,
+                            &cfg.source_lang,
                             &cfg.target_lang,
                             allow_dialect,
-                            &project,
+                            &project.glossary,
+                            &project.speaker_map,
                             chunk,
                             &prev_neighbors,
                             &next_neighbors,
@@ -2264,6 +2318,8 @@ impl TranslationQueueManager {
         let filename = build_subtitle_filename(base_name, fmt.ext());
         let out_path = resolve_unique_output_path(&src_dir, &filename, &[]);
 
+        let is_arabic_target = subnova_core::languages::is_arabic_language(&cfg.target_lang);
+        let is_rtl_target = subnova_core::languages::is_rtl_language(&cfg.target_lang);
         let serialized = serialize_subtitles(
             fmt,
             &cues,
@@ -2272,8 +2328,9 @@ impl TranslationQueueManager {
                 font_name: cfg.arabic_font_name.clone(),
                 preserve_source_style: true,
                 raw_ass_header: project.raw_ass_header.clone(),
-                bidi_rlm_anchor: cfg.bidi_rlm_anchor,
-                remap_latin_fonts: true,
+                bidi_rlm_anchor: cfg.bidi_rlm_anchor && is_rtl_target,
+                remap_latin_fonts: is_arabic_target,
+                target_lang: Some(cfg.target_lang.clone()),
                 ..Default::default()
             },
         );
@@ -2409,10 +2466,10 @@ impl TranslationQueueManager {
         );
 
         let (sys_prompt, mut user_prompt, expect_json) = if use_tg && !cfg.isolated_retry {
-            let up = build_translategemma_user_prompt(
-                &cfg.source_lang,
-                &cfg.target_lang,
+            let up = build_translategemma_user_prompt_with_context(
+                cfg,
                 &cues_for_prompt,
+                &prev_ctx_enriched,
                 &batch_glossary,
             );
             (None, up, false)
@@ -2658,7 +2715,12 @@ impl TranslationQueueManager {
 
         for cue in batch {
             if cue.review_status.is_locked()
-                || is_non_translatable_cue(cue, cfg.skip_songs, cfg.skip_signs)
+                || is_non_translatable_cue_for_lang(
+                    cue,
+                    cfg.skip_songs,
+                    cfg.skip_signs,
+                    &cfg.source_lang,
+                )
             {
                 out.skipped += 1;
                 out.completed += 1;
@@ -2733,6 +2795,7 @@ impl TranslationQueueManager {
                     &cue,
                     &meta,
                     cfg.bidi_rlm_anchor,
+                    &cfg.target_lang,
                     &project.glossary,
                     env.series_bible,
                     &project.speaker_map,
@@ -2849,6 +2912,7 @@ impl TranslationQueueManager {
                             cue,
                             meta,
                             cfg.bidi_rlm_anchor,
+                            &cfg.target_lang,
                             &project.glossary,
                             env.series_bible,
                             &project.speaker_map,
@@ -2879,6 +2943,7 @@ impl TranslationQueueManager {
                                     &dup_cue,
                                     &dup_meta,
                                     cfg.bidi_rlm_anchor,
+                                    &cfg.target_lang,
                                     &project.glossary,
                                     env.series_bible,
                                     &project.speaker_map,
@@ -5335,5 +5400,107 @@ mod parallel_wave_tests {
         // Cue 3: real Arabic line with a colon stays unchanged
         assert_eq!(r3.review_status, CueReviewStatus::Draft);
         assert_eq!(r3.translated_text, "هناك أمر واحد فقط: لن نستسلم.");
+    }
+
+    #[tokio::test]
+    async fn gender_mismatch_isolated_retry_retains_unrecovered_text_and_flags_cue() {
+        let dir = TempDir::new().expect("tempdir");
+        let mgr = make_test_mgr(&dir);
+        let project = make_test_project(
+            "gender-mismatch-retry-e2e",
+            vec![
+                SubtitleCue {
+                    id: 1,
+                    start_ms: 1000,
+                    end_ms: 3500,
+                    text: "Listen carefully!".to_string(),
+                    addressee: Some("Eren".to_string()),
+                    addressee_gender: Some(subnova_core::GenderLabel::Male),
+                    label_source: Some(LabelSource::Manual),
+                    ..Default::default()
+                },
+                SubtitleCue {
+                    id: 2,
+                    start_ms: 4000,
+                    end_ms: 6500,
+                    text: "I am sorry.".to_string(),
+                    classified_speaker: Some("Mikasa".to_string()),
+                    speaker_gender: Some(subnova_core::GenderLabel::Female),
+                    label_source: Some(LabelSource::Manual),
+                    ..Default::default()
+                },
+            ],
+        );
+        mgr.db.create_project(&project).expect("create project");
+
+        let server = MockServer::start().await;
+        let call_idx = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let saw_correction_directive = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let call_idx_clone = call_idx.clone();
+        let saw_dir_clone = saw_correction_directive.clone();
+
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(move |req: &wiremock::Request| {
+                let n = call_idx_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let body = String::from_utf8_lossy(&req.body);
+                if body.contains("GENDER CORRECTION REQUIRED") {
+                    saw_dir_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                let content = match n {
+                    // Initial batch: cue 1 addresses male with feminine "اسمعي", cue 2 female speaker says masculine "أنا آسف"
+                    0 => r#"[{"id":1,"translation":"اسمعي جيداً!"},{"id":2,"translation":"أنا آسف."}]"#,
+                    // Isolated retry for cue 1: recovers cleanly to masculine "اسمع جيداً!"
+                    1 if body.contains("Listen carefully!") => {
+                        r#"[{"id":1,"translation":"اسمع جيداً!"}]"#
+                    }
+                    // Isolated retry for cue 2: fails to recover -> stays "أنا آسف." and must be retained + Flagged
+                    _ => r#"[{"id":2,"translation":"أنا آسف."}]"#,
+                };
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "choices": [{"message": {"content": content}}]
+                }))
+            })
+            .mount(&server)
+            .await;
+
+        let cfg: TranslationConfig = serde_json::from_value(serde_json::json!({
+            "provider": "lmstudio",
+            "endpoint_url": format!("{}/v1", server.uri()),
+            "model": "test-model",
+            "target_lang": "Arabic",
+            "batch_size": 2,
+            "batch_size_explicit": true,
+            "translation_preset": "custom",
+            "use_translation_cache": false,
+            "bidi_rlm_anchor": false
+        }))
+        .expect("config");
+
+        let ws: WsBroadcastFn = Arc::new(|_, _| {});
+        let _job = mgr.start_job(project, cfg, ws).await;
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while mgr.is_session_running("gender-mismatch-retry-e2e").await {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        assert!(finished.is_ok(), "job did not finish in time");
+        assert!(
+            saw_correction_directive.load(std::sync::atomic::Ordering::SeqCst),
+            "isolated retry must inject GENDER CORRECTION REQUIRED directive"
+        );
+
+        let reloaded = mgr
+            .db
+            .get_project("gender-mismatch-retry-e2e")
+            .expect("get project")
+            .expect("project exists");
+        let r1 = reloaded.cues.iter().find(|c| c.id == 1).expect("cue 1");
+        let r2 = reloaded.cues.iter().find(|c| c.id == 2).expect("cue 2");
+        assert_eq!(r1.translated_text, "اسمع جيداً!");
+        assert_eq!(r1.review_status, CueReviewStatus::Draft);
+        assert_eq!(r2.translated_text, "أنا آسف.");
+        assert_eq!(r2.review_status, CueReviewStatus::Flagged);
     }
 }

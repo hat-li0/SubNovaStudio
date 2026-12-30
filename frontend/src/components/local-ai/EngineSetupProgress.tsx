@@ -194,30 +194,31 @@ export interface EngineSetupProgressProps {
   compact?: boolean;
 }
 
-function getPhaseLabel(phase: DownloadPhase, isAr: boolean): string {
+function getPhaseLabel(
+  phase: DownloadPhase,
+  t: ReturnType<typeof useI18nStore.getState>['t']
+): string {
   switch (phase) {
     case 'pending':
-      return isAr ? 'جارٍ التحضير للتنزيل' : 'Preparing download';
+      return t('engPhasePending');
     case 'downloading':
-      return isAr ? 'جارٍ تنزيل الملفات' : 'Downloading files';
+      return t('engPhaseDownloading');
     case 'verifying':
-      return isAr ? 'جارٍ التحقق من سلامة الملفات' : 'Verifying file integrity';
+      return t('engPhaseVerifying');
     case 'extracting':
-      return isAr
-        ? 'جارٍ فك الضغط وتثبيت المحرك'
-        : 'Extracting and installing engine';
+      return t('engPhaseExtracting');
     case 'self_testing':
-      return isAr ? 'جارٍ الفحص الذاتي للمحرك' : 'Running engine self-test';
+      return t('engPhaseSelfTesting');
     case 'completed':
-      return isAr ? 'اكتمل التجهيز بنجاح' : 'Setup completed successfully';
+      return t('engPhaseCompleted');
     case 'paused':
-      return isAr ? 'التنزيل متوقف مؤقتاً' : 'Download paused';
+      return t('engPhasePaused');
     case 'cancelled':
-      return isAr ? 'تم إلغاء التجهيز' : 'Setup cancelled';
+      return t('engPhaseCancelled');
     case 'failed':
-      return isAr ? 'تعذر إكمال التجهيز' : 'Setup failed';
+      return t('engPhaseFailed');
     default:
-      return isAr ? 'جارٍ المعالجة' : 'Processing';
+      return t('engPhaseProcessing');
   }
 }
 
@@ -294,9 +295,7 @@ export const EngineSetupProgress: React.FC<EngineSetupProgressProps> = ({
 
   return (
     <section
-      aria-label={
-        isAr ? 'تجهيز وتشغيل المحرك المحلي' : 'Local AI engine setup and control'
-      }
+      aria-label={t('engSectionAria')}
       className={`rounded-xl border border-obsidian-border bg-obsidian-card ${
         compact ? 'p-4' : 'p-5'
       }`}
@@ -304,11 +303,11 @@ export const EngineSetupProgress: React.FC<EngineSetupProgressProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold text-studio-primary">
-            {isAr ? 'تجهيز المحرك المحلي' : 'Local AI Engine Setup'}
+            {t('engCardTitle')}
           </h3>
           {selectedModelName && (
             <p className="mt-0.5 text-xs text-studio-secondary">
-              {isAr ? 'النموذج المحدد:' : 'Selected model:'}{' '}
+              {t('engSelectedModelColon')}{' '}
               <span className="ltr-isolated inline-block font-medium text-studio-primary">
                 {selectedModelName}
               </span>
@@ -337,7 +336,7 @@ export const EngineSetupProgress: React.FC<EngineSetupProgressProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-sm font-semibold text-studio-primary">
-                {getPhaseLabel(progress.phase, isAr)}
+                {getPhaseLabel(progress.phase, t)}
               </div>
               {showItemLabel && (
                 <div className="mt-0.5 text-xs text-studio-secondary">
@@ -354,7 +353,7 @@ export const EngineSetupProgress: React.FC<EngineSetupProgressProps> = ({
           {/* Progress Bar */}
           <div
             role="progressbar"
-            aria-label={getPhaseLabel(progress.phase, isAr)}
+            aria-label={getPhaseLabel(progress.phase, t)}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(clampedPercent)}
@@ -397,7 +396,7 @@ export const EngineSetupProgress: React.FC<EngineSetupProgressProps> = ({
 
             {isDownloading && etaFormatted && (
               <div className="flex items-center gap-1 text-studio-secondary">
-                <span>{isAr ? 'الوقت المتبقي:' : 'ETA:'}</span>
+                <span>{t('engEtaColon')}</span>
                 <span className="ltr-isolated tabular-nums font-medium text-studio-primary">
                   {etaFormatted}
                 </span>
@@ -468,9 +467,7 @@ export const EngineSetupProgress: React.FC<EngineSetupProgressProps> = ({
           {isEngineRunning ? (
             <>
               <div className="text-xs text-studio-secondary">
-                {isAr
-                  ? 'المحرك المحلي يعمل وجاهز لاستقبال مهام الترجمة.'
-                  : 'Local engine is running and ready for translation jobs.'}
+                {t('engRunningReadyText')}
                 {engineStatus?.port && (
                   <span className="ltr-isolated tabular-nums ms-1.5 text-studio-secondary">
                     (127.0.0.1:{engineStatus.port})
@@ -508,11 +505,7 @@ export const EngineSetupProgress: React.FC<EngineSetupProgressProps> = ({
                   <Download className="h-4 w-4" aria-hidden="true" />
                 )}
                 <span>
-                  {isFailed
-                    ? isAr
-                      ? 'إعادة المحاولة'
-                      : 'Retry'
-                    : t('localAiSetupAndStartBtn')}
+                  {isFailed ? t('engRetryBtn') : t('localAiSetupAndStartBtn')}
                 </span>
               </button>
 

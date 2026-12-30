@@ -13,18 +13,19 @@ use crate::glossary_normalizer::normalize_glossary_terms;
 use crate::local::LocalAIAdapter;
 use crate::prompt_builder::match_batch_glossary;
 use crate::verifier::{
-    collect_known_actor_names, detect_untranslated_reason_with_options,
-    postprocess_translation_with_actors, strip_leaked_actor_prefixes_with_actors,
+    collect_known_actor_names, detect_untranslated_reason_for_cue,
+    postprocess_translation_for_lang, strip_leaked_actor_prefixes_with_actors,
 };
 use crate::{AiError, AiResult};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use subnova_core::{
     CueReviewStatus, EmbeddedAiRuntime, GeneratingGuard, GlossaryEntry, Project, ProviderId,
-    ReviewModelOverride, SecretVault, SeriesBible, SubtitleCue, TranslationConfig,
+    ReviewModelOverride, ReviewPatchDiff, SecondPassReviewSummary, SecretVault, SeriesBible,
+    SubtitleCue, TranslationConfig,
 };
-use subnova_subtitles::formatting::{extract_clean_dialogue, is_non_translatable_cue};
+use subnova_subtitles::formatting::{extract_clean_dialogue, is_non_translatable_cue_for_lang};
 use subnova_subtitles::tag_guardian::{is_vector_drawing_cue, protect_ass_tags};
 use tokio_util::sync::CancellationToken;
 
@@ -130,6 +131,15 @@ pub fn is_cue_protected_from_review(cue: &SubtitleCue) -> bool {
 }
 
 pub fn is_cue_review_eligible(cue: &SubtitleCue, skip_songs: bool, skip_signs: bool) -> bool {
+    is_cue_review_eligible_for_lang(cue, skip_songs, skip_signs, "en")
+}
+
+pub fn is_cue_review_eligible_for_lang(
+    cue: &SubtitleCue,
+    skip_songs: bool,
+    skip_signs: bool,
+    source_lang: &str,
+) -> bool {
     if is_cue_protected_from_review(cue) {
         return false;
     }
@@ -139,7 +149,7 @@ pub fn is_cue_review_eligible(cue: &SubtitleCue, skip_songs: bool, skip_signs: b
     if is_vector_drawing_cue(&cue.text) || is_vector_drawing_cue(&cue.translated_text) {
         return false;
     }
-    if is_non_translatable_cue(cue, skip_songs, skip_signs) {
+    if is_non_translatable_cue_for_lang(cue, skip_songs, skip_signs, source_lang) {
         return false;
     }
     let (clean_src, _) = extract_clean_dialogue(&cue.text);
@@ -153,24 +163,63 @@ pub fn is_cue_review_eligible_for_scope(
     skip_signs: bool,
     flagged_only: bool,
 ) -> bool {
+    is_cue_review_eligible_for_scope_and_lang(cue, skip_songs, skip_signs, flagged_only, "en")
+}
+
+pub fn is_cue_review_eligible_for_scope_and_lang(
+    cue: &SubtitleCue,
+    skip_songs: bool,
+    skip_signs: bool,
+    flagged_only: bool,
+    source_lang: &str,
+) -> bool {
     if flagged_only && cue.review_status != CueReviewStatus::Flagged {
         return false;
     }
-    is_cue_review_eligible(cue, skip_songs, skip_signs)
+    is_cue_review_eligible_for_lang(cue, skip_songs, skip_signs, source_lang)
 }
 
 /// Static KV-cache-friendly system prompt for second-pass review.
 pub fn build_review_system_prompt(target_lang: &str, allow_dialect: bool) -> String {
+    build_review_system_prompt_for_langs("English", target_lang, allow_dialect)
+}
+
+pub fn build_review_system_prompt_for_langs(
+    source_lang: &str,
+    target_lang: &str,
+    allow_dialect: bool,
+) -> String {
+    let src_name = subnova_core::languages::normalize_lang_for_prompt(source_lang);
+    let tgt_name = subnova_core::languages::normalize_lang_for_prompt(target_lang);
+    let is_arabic = subnova_core::languages::is_arabic_language(target_lang);
+    if !is_arabic {
+        return format!(
+            "You are a senior subtitle editor reviewing {src_name} to {tgt_name} draft translations.\n\
+Fix ONLY clear errors in:\n\
+1. Meaning or mistranslation.\n\
+2. Speaker/addressee gender or number agreement (use speaker/addressee labels in `meta` when provided).\n\
+3. Broken, awkward, or ungrammatical {tgt_name} sentences.\n\
+\n\
+Strict rules:\n\
+- Do NOT rewrite lines that are already accurate, natural, and grammatical.\n\
+- Do NOT change approved glossary spellings or proper character names.\n\
+- Do NOT add speaker prefixes (like 'Name:' or '->') or explanatory commentary.\n\
+- Preserve any ASS override tags ({{...}}) and line breaks (\\N) exactly as shown.\n\
+- Output ONLY a JSON array of changed cues: [{{\"id\": 12, \"translation\": \"...\", \"reason\": \"meaning|gender|grammar\"}}].\n\
+- If no cues need changes, output exactly: []"
+        );
+    }
+
     let register_rule = if allow_dialect {
         "Preserve the requested Arabic dialect register consistently."
     } else {
         "Keep strictly Modern Standard Arabic (الفصحى). Never introduce colloquial dialect tokens."
     };
     format!(
-        "You are a senior subtitle editor reviewing English to {target_lang} draft translations.\n\
+        "You are a senior subtitle editor reviewing {src_name} to {tgt_name} draft translations.\n\
 Fix ONLY clear errors in:\n\
 1. Meaning or mistranslation.\n\
-2. Arabic gender or number agreement (use speaker/addressee labels when provided).\n\
+2. Arabic gender or number agreement (separate speaker_gender for 1st-person predicates from addressee_gender for 2nd-person pronouns/verbs/imperatives using `meta` labels when provided).\n\
 3. Broken, awkward, or ungrammatical Arabic sentences.\n\
 \n\
 Strict rules:\n\
@@ -485,12 +534,13 @@ pub fn validate_and_finalize_review_patch(
             return Err("tag_guardian_mismatch".to_string());
         }
     }
-    let mut restored = postprocess_translation_with_actors(
+    let mut restored = postprocess_translation_for_lang(
         &sanitized,
         restore_anchor,
         restore_meta,
         bidi_rlm_anchor,
         &known_actors,
+        target_lang,
     );
 
     if !has_balanced_braces(&restored) || restored.contains(STRAY_PLACEHOLDER_PREFIX) {
@@ -510,8 +560,8 @@ pub fn validate_and_finalize_review_patch(
         restored = normalize_glossary_terms(&restored, glossary, series_bible);
     }
 
-    if let Some(reason) = detect_untranslated_reason_with_options(
-        &cue.text,
+    if let Some(reason) = detect_untranslated_reason_for_cue(
+        cue,
         &restored,
         target_lang,
         glossary,
@@ -653,6 +703,37 @@ impl SecondPassReviewEngine {
         series_bible: Option<&SeriesBible>,
         cancel: &CancellationToken,
     ) -> AiResult<Vec<RawReviewPatch>> {
+        self.review_chunk_for_langs(
+            resolved,
+            &project.source_lang,
+            target_lang,
+            allow_dialect,
+            &project.glossary,
+            &project.speaker_map,
+            chunk,
+            prev_neighbors,
+            next_neighbors,
+            series_bible,
+            cancel,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn review_chunk_for_langs(
+        &self,
+        resolved: &ResolvedReviewModel,
+        source_lang: &str,
+        target_lang: &str,
+        allow_dialect: bool,
+        glossary: &[GlossaryEntry],
+        speaker_map: &HashMap<String, String>,
+        chunk: &[SubtitleCue],
+        prev_neighbors: &[SubtitleCue],
+        next_neighbors: &[SubtitleCue],
+        series_bible: Option<&SeriesBible>,
+        cancel: &CancellationToken,
+    ) -> AiResult<Vec<RawReviewPatch>> {
         if cancel.is_cancelled() {
             return Err(AiError::Cancelled);
         }
@@ -661,14 +742,15 @@ impl SecondPassReviewEngine {
         }
 
         let backend = self.build_backend(resolved).await?;
-        let system_prompt = build_review_system_prompt(target_lang, allow_dialect);
+        let system_prompt =
+            build_review_system_prompt_for_langs(source_lang, target_lang, allow_dialect);
         let user_prompt = build_review_user_prompt(
             chunk,
             prev_neighbors,
             next_neighbors,
-            &project.glossary,
+            glossary,
             series_bible,
-            &project.speaker_map,
+            speaker_map,
         );
 
         let _guard = if resolved.provider == ProviderId::Embedded {
@@ -751,6 +833,153 @@ impl SecondPassReviewEngine {
         };
 
         Ok(parse_review_patches_response(&raw_content))
+    }
+
+    /// Runs second-pass semantic & gender review in memory on a cue slice (used by `batch_runner`).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn review_cues_in_memory(
+        &self,
+        cfg: &TranslationConfig,
+        cues: &mut [SubtitleCue],
+        glossary: &[GlossaryEntry],
+        series_bible: Option<&SeriesBible>,
+        speaker_map: &HashMap<String, String>,
+        allow_dialect: bool,
+        bidi_rlm_anchor: bool,
+        cancel: &CancellationToken,
+    ) -> AiResult<SecondPassReviewSummary> {
+        let mut skipped_protected_cues = 0usize;
+        let mut eligible_cues: Vec<SubtitleCue> = Vec::new();
+        for cue in cues.iter() {
+            if is_cue_protected_from_review(cue) {
+                skipped_protected_cues += 1;
+                continue;
+            }
+            if is_cue_review_eligible_for_scope_and_lang(
+                cue,
+                cfg.skip_songs,
+                cfg.skip_signs,
+                cfg.second_pass_review.flagged_only,
+                &cfg.source_lang,
+            ) {
+                eligible_cues.push(cue.clone());
+            }
+        }
+
+        let chunk_size = cfg.second_pass_review.clamped_chunk_size();
+        let review_chunks: Vec<Vec<SubtitleCue>> = eligible_cues
+            .chunks(chunk_size)
+            .map(|c| c.to_vec())
+            .collect();
+        let total_review_chunks = review_chunks.len();
+
+        let mut summary = SecondPassReviewSummary {
+            enabled: true,
+            chunks_total: total_review_chunks,
+            chunks_completed: 0,
+            reviewed_cues: eligible_cues.len(),
+            patched_cues: 0,
+            rejected_patches: 0,
+            skipped_protected_cues,
+            snapshot_id: None,
+            diffs: Vec::new(),
+        };
+
+        if review_chunks.is_empty() {
+            return Ok(summary);
+        }
+
+        let resolved_model =
+            ResolvedReviewModel::from_config(cfg, cfg.second_pass_review.model_override.as_ref());
+
+        for chunk in &review_chunks {
+            if cancel.is_cancelled() {
+                return Err(AiError::Cancelled);
+            }
+            let first_id = chunk.first().map(|c| c.id).unwrap_or(0);
+            let last_id = chunk.last().map(|c| c.id).unwrap_or(first_id);
+            let (prev_neighbors, next_neighbors) = collect_neighbor_cues(cues, first_id, last_id);
+
+            let raw_patches = match self
+                .review_chunk_for_langs(
+                    &resolved_model,
+                    &cfg.source_lang,
+                    &cfg.target_lang,
+                    allow_dialect,
+                    glossary,
+                    speaker_map,
+                    chunk,
+                    &prev_neighbors,
+                    &next_neighbors,
+                    series_bible,
+                    cancel,
+                )
+                .await
+            {
+                Ok(p) => p,
+                Err(AiError::Cancelled) => return Err(AiError::Cancelled),
+                Err(err) => {
+                    tracing::warn!(
+                        "In-memory second-pass review chunk failed ({err}); keeping Pass 1 drafts"
+                    );
+                    summary.chunks_completed += 1;
+                    continue;
+                }
+            };
+
+            let chunk_cue_map: HashMap<i64, &SubtitleCue> =
+                chunk.iter().map(|c| (c.id, c)).collect();
+            let mut seen_patch_ids = HashSet::new();
+
+            for patch in raw_patches {
+                if !seen_patch_ids.insert(patch.id) {
+                    summary.rejected_patches += 1;
+                    continue;
+                }
+                let Some(&cue) = chunk_cue_map.get(&patch.id) else {
+                    summary.rejected_patches += 1;
+                    continue;
+                };
+                match validate_and_finalize_review_patch(
+                    cue,
+                    &patch.translation,
+                    &cfg.target_lang,
+                    bidi_rlm_anchor,
+                    glossary,
+                    series_bible,
+                    allow_dialect,
+                ) {
+                    Ok(final_tr) => {
+                        if final_tr == cue.translated_text {
+                            continue;
+                        }
+                        if let Some(target_cue) = cues.iter_mut().find(|c| c.id == cue.id) {
+                            if is_cue_protected_from_review(target_cue) {
+                                continue;
+                            }
+                            let before = target_cue.translated_text.clone();
+                            target_cue.translated_text = final_tr.clone();
+                            summary.patched_cues += 1;
+                            summary.diffs.push(ReviewPatchDiff {
+                                cue_id: cue.id,
+                                source_text: target_cue.text.clone(),
+                                before,
+                                after: final_tr,
+                                reason: patch.reason,
+                                applied: true,
+                                rejected_reason: None,
+                            });
+                        }
+                    }
+                    Err(_) => {
+                        summary.rejected_patches += 1;
+                    }
+                }
+            }
+            summary.chunks_completed += 1;
+        }
+
+        Ok(summary)
     }
 }
 
@@ -999,5 +1228,18 @@ mod tests {
             false,
         );
         assert_eq!(pronoun_res.expect("pronoun-only passes review"), "أخبره أن يتوقف.");
+    }
+
+    #[test]
+    fn review_system_prompt_for_langs_injects_dynamic_source_and_target_languages() {
+        let ja_ar = build_review_system_prompt_for_langs("ja", "ar", false);
+        assert!(ja_ar.contains("Japanese to Arabic"));
+        assert!(ja_ar.contains("speaker_gender"));
+        assert!(ja_ar.contains("addressee_gender"));
+        assert!(ja_ar.contains("Modern Standard Arabic"));
+
+        let es_en = build_review_system_prompt_for_langs("es", "en", false);
+        assert!(es_en.contains("Spanish to English"));
+        assert!(!es_en.contains("Modern Standard Arabic"));
     }
 }

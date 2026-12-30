@@ -13,8 +13,10 @@ import { AIJobProgressCard } from './AIJobProgressCard';
 import { useWorksStore } from '../../store/worksStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { ARABIC_FONTS, DEFAULT_ARABIC_FONT, SOURCE_DEFAULT_FONT } from '../../core/arabicFonts';
+import { isAutoLanguage } from '../../core/languages';
 import { listAssHeaderFonts } from '../../core/subtitleLayout';
-import { RotateCcw, Calculator, Zap, ChevronDown, Sliders, Sparkles, BookMarked, Filter, Type, Eye, Cpu, Users } from 'lucide-react';
+import { LanguageSelectorBar } from '../common/LanguageSelectorBar';
+import { RotateCcw, Calculator, Zap, ChevronDown, Sliders, Sparkles, BookMarked, Filter, Type, Eye, Cpu, Users, Info } from 'lucide-react';
 
 const FontBrowserModal = React.lazy(() =>
   import('../modals/FontBrowserModal').then((m) => ({ default: m.FontBrowserModal }))
@@ -24,6 +26,9 @@ export const AIProviderPanel: React.FC = () => {
   const config = useSettingsStore((s) => s.config);
   const presets = useSettingsStore((s) => s.presets);
   const setModel = useSettingsStore((s) => s.setModel);
+  const setSourceLang = useSettingsStore((s) => s.setSourceLang);
+  const setTargetLang = useSettingsStore((s) => s.setTargetLang);
+  const swapLanguages = useSettingsStore((s) => s.swapLanguages);
   const setTranslationPreset = useSettingsStore((s) => s.setTranslationPreset);
   const hydratePresetsAndSettings = useSettingsStore((s) => s.hydratePresetsAndSettings);
   const setBatchSize = useSettingsStore((s) => s.setBatchSize);
@@ -63,6 +68,7 @@ export const AIProviderPanel: React.FC = () => {
   const locale = useI18nStore((s) => s.locale);
 
   const currentProject = useProjectStore((s) => s.currentProject);
+  const detectedSourceLang = useProjectStore((s) => s.detectedSourceLang);
   const cues = useProjectStore((s) => s.cues);
   const selectedCueIds = useProjectStore((s) => s.selectedCueIds);
   const activeJob = useProjectStore((s) => s.activeJob);
@@ -176,6 +182,18 @@ export const AIProviderPanel: React.FC = () => {
     }
   };
 
+  const rawBreakdownSourceLang =
+    currentProject?.source_lang || config.source_lang || 'English';
+  const resolvedBreakdownSourceLang =
+    isAutoLanguage(rawBreakdownSourceLang) && detectedSourceLang
+      ? detectedSourceLang
+      : rawBreakdownSourceLang;
+  const effectiveBreakdownSourceLang = isAutoLanguage(resolvedBreakdownSourceLang)
+    ? 'English'
+    : resolvedBreakdownSourceLang;
+  const effectiveBreakdownTargetLang =
+    currentProject?.target_lang || config.target_lang || 'Arabic';
+
   const breakdown = useMemo(
     () =>
       computeTranslationBreakdown(
@@ -183,9 +201,18 @@ export const AIProviderPanel: React.FC = () => {
         currentProject?.glossary,
         config.skip_songs ?? true,
         Boolean(config.skip_signs),
-        config.target_lang || 'Arabic'
+        effectiveBreakdownTargetLang,
+        effectiveBreakdownSourceLang
       ),
-    [cues, currentProject?.glossary, config.skip_songs, config.skip_signs, config.target_lang]
+    [
+      cues,
+      currentProject?.glossary,
+      config.skip_songs,
+      config.skip_signs,
+      effectiveBreakdownTargetLang,
+      effectiveBreakdownSourceLang,
+      detectedSourceLang,
+    ]
   );
 
   const incompleteCueIds = breakdown.untranslatedIds;
@@ -247,6 +274,18 @@ export const AIProviderPanel: React.FC = () => {
       {/* Provider Selector Module */}
       <AIProviderSelector onRefreshModels={() => refreshModels(true)} />
 
+      {/* Source & Target Language Selector Bar */}
+      <LanguageSelectorBar
+        sourceLang={config.source_lang}
+        targetLang={config.target_lang}
+        onChangeSource={setSourceLang}
+        onChangeTarget={setTargetLang}
+        onSwap={swapLanguages}
+        detectedLang={detectedSourceLang}
+        disabled={isTranslating}
+        compact
+      />
+
       {/* Translation Preset Selector */}
       <div className="flex flex-col gap-2 bg-studio-canvas p-2.5 rounded-panel border border-studio-border">
         <div className="flex items-center justify-between gap-2">
@@ -288,20 +327,26 @@ export const AIProviderPanel: React.FC = () => {
         </div>
         {!isCustomPreset && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 mt-0.5 border-t border-studio-border-subtle">
-            <div
-              dir="ltr"
-              className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-studio-secondary font-mono tabular-nums ltr-isolated min-w-0"
-            >
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-studio-secondary tabular-nums min-w-0">
               <span>
-                Batch: <span className="text-studio-primary font-semibold">{config.batch_size}</span>
+                {t('presetSummaryBatch')}{' '}
+                <span dir="ltr" className="font-mono text-studio-primary font-semibold ltr-isolated">
+                  {config.batch_size}
+                </span>
               </span>
               <span className="text-studio-muted">·</span>
               <span>
-                Ctx: <span className="text-studio-primary font-semibold">{config.context_prev_count ?? 0}/{config.context_next_count ?? 0}</span>
+                {t('presetSummaryCtx')}{' '}
+                <span dir="ltr" className="font-mono text-studio-primary font-semibold ltr-isolated">
+                  {config.context_prev_count ?? 0}/{config.context_next_count ?? 0}
+                </span>
               </span>
               <span className="text-studio-muted">·</span>
               <span>
-                Temp: <span className="text-studio-primary font-semibold">{config.temperature}</span>
+                {t('presetSummaryTemp')}{' '}
+                <span dir="ltr" className="font-mono text-studio-primary font-semibold ltr-isolated">
+                  {config.temperature}
+                </span>
               </span>
             </div>
             <button
@@ -310,7 +355,7 @@ export const AIProviderPanel: React.FC = () => {
               onClick={() => setTranslationPreset('custom')}
               className="px-2 py-0.5 rounded-badge bg-accent-indigo-soft hover:bg-accent-indigo/25 border border-accent-indigo/35 text-accent-indigo text-[11px] font-semibold shrink-0 transition-colors disabled:opacity-50"
             >
-              {locale === 'ar' ? 'تخصيص' : 'Customize'}
+              {t('presetCustomizeBtn')}
             </button>
           </div>
         )}
@@ -363,7 +408,7 @@ export const AIProviderPanel: React.FC = () => {
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-studio-border-subtle">
             <div>
               <div className="flex justify-between text-[11px] text-studio-secondary mb-1">
-                <span>{locale === 'ar' ? 'المهام المتوازية' : 'Workers'}</span>
+                <span>{t('aiWorkersLabel')}</span>
                 <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.concurrency}</span>
               </div>
               <input
@@ -373,12 +418,16 @@ export const AIProviderPanel: React.FC = () => {
                 disabled={isTranslating}
                 value={config.concurrency}
                 onChange={(e) => setConcurrency(parseInt(e.target.value, 10))}
+                aria-label={t('aiWorkersLabel')}
                 className="w-full accent-accent-primary cursor-pointer disabled:opacity-50"
               />
             </div>
-            <div>
-              <div className="flex justify-between text-[11px] text-studio-secondary mb-1">
-                <span>{locale === 'ar' ? 'الحرارة' : 'Temp'}</span>
+            <div title={t('modelTemperatureTooltip')}>
+              <div className="flex justify-between items-center gap-1 text-[11px] text-studio-secondary mb-1">
+                <span className="inline-flex items-center gap-1 cursor-help truncate">
+                  <span className="truncate">{t('modelTemperatureLabel')}</span>
+                  <Info className="w-3 h-3 text-studio-muted shrink-0" aria-hidden="true" />
+                </span>
                 <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.temperature}</span>
               </div>
               <input
@@ -389,6 +438,7 @@ export const AIProviderPanel: React.FC = () => {
                 disabled={isTranslating}
                 value={config.temperature}
                 onChange={(e) => setTemperature(parseFloat(e.target.value))}
+                aria-label={t('modelTemperatureLabel')}
                 className="w-full accent-accent-primary cursor-pointer disabled:opacity-50"
               />
             </div>
@@ -456,7 +506,7 @@ export const AIProviderPanel: React.FC = () => {
                 <div className="grid grid-cols-3 gap-2">
                   <div>
                     <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
-                      <span>{locale === 'ar' ? 'منع التكرار' : 'Penalty'}</span>
+                      <span>{t('aiRepeatPenaltyLabel')}</span>
                       <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.repeat_penalty ?? 1.18}</span>
                     </div>
                     <input
@@ -466,12 +516,13 @@ export const AIProviderPanel: React.FC = () => {
                       step={0.02}
                       value={config.repeat_penalty ?? 1.18}
                       onChange={(e) => setRepeatPenalty(parseFloat(e.target.value))}
+                      aria-label={t('aiRepeatPenaltyLabel')}
                       className="w-full accent-accent-primary cursor-pointer"
                     />
                   </div>
                   <div>
                     <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
-                      <span>{locale === 'ar' ? 'تنوع Top-P' : 'Top-P'}</span>
+                      <span>{t('aiTopPLabel')}</span>
                       <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.top_p ?? 0.85}</span>
                     </div>
                     <input
@@ -481,12 +532,13 @@ export const AIProviderPanel: React.FC = () => {
                       step={0.05}
                       value={config.top_p ?? 0.85}
                       onChange={(e) => setTopP(parseFloat(e.target.value))}
+                      aria-label={t('aiTopPLabel')}
                       className="w-full accent-accent-primary cursor-pointer"
                     />
                   </div>
                   <div>
                     <div className="flex justify-between text-[11px] text-studio-secondary mb-0.5">
-                      <span>{locale === 'ar' ? 'حد Min-P' : 'Min-P'}</span>
+                      <span>{t('aiMinPLabel')}</span>
                       <span dir="ltr" className="font-mono tabular-nums text-accent-primary ltr-isolated">{config.min_p ?? 0.05}</span>
                     </div>
                     <input
@@ -496,6 +548,7 @@ export const AIProviderPanel: React.FC = () => {
                       step={0.01}
                       value={config.min_p ?? 0.05}
                       onChange={(e) => setMinP(parseFloat(e.target.value))}
+                      aria-label={t('aiMinPLabel')}
                       className="w-full accent-accent-primary cursor-pointer"
                     />
                   </div>
@@ -512,7 +565,7 @@ export const AIProviderPanel: React.FC = () => {
 
       {/* Style Preset */}
       <div>
-        <label className="text-xs text-studio-secondary mb-1 block">{locale === 'ar' ? 'نمط وأسلوب الترجمة' : 'Localization Style Preset'}</label>
+        <label className="text-xs text-studio-secondary mb-1 block">{t('aiStylePresetLabel')}</label>
         <select
           value={config.style_preset}
           onChange={(e) => setStylePreset(e.target.value as any)}
@@ -708,7 +761,7 @@ export const AIProviderPanel: React.FC = () => {
                     <option value="lmstudio">LM Studio</option>
                     <option value="llamacpp">llama.cpp</option>
                     <option value="vllm">vLLM</option>
-                    <option value="embedded">Embedded</option>
+                    <option value="embedded">{t('providerEmbeddedShort')}</option>
                     <option value="openai">OpenAI</option>
                     <option value="gemini">Gemini</option>
                     <option value="claude">Claude</option>
@@ -855,7 +908,7 @@ export const AIProviderPanel: React.FC = () => {
                     <option value="lmstudio">LM Studio</option>
                     <option value="llamacpp">llama.cpp</option>
                     <option value="vllm">vLLM</option>
-                    <option value="embedded">Embedded</option>
+                    <option value="embedded">{t('providerEmbeddedShort')}</option>
                     <option value="openai">OpenAI</option>
                     <option value="gemini">Gemini</option>
                     <option value="claude">Claude</option>
@@ -953,7 +1006,7 @@ export const AIProviderPanel: React.FC = () => {
           >
             <div className="flex items-center gap-1.5 text-xs font-medium text-studio-primary">
               <Cpu className="w-3.5 h-3.5 text-accent-indigo" />
-              <span>{locale === 'ar' ? 'خيارات النموذج المحلي' : 'Local Model Options'}</span>
+              <span>{t('aiLocalModelOptions')}</span>
             </div>
             <ChevronDown
               className={`w-3.5 h-3.5 text-studio-secondary transition-transform duration-150 ${
@@ -989,7 +1042,7 @@ export const AIProviderPanel: React.FC = () => {
                       onChange={(e) => setLocalNumCtx(e.target.value === 'auto' ? null : parseInt(e.target.value))}
                       className="w-full bg-studio-elevated border border-studio-border rounded-control px-2 py-1 text-[11px] font-mono tabular-nums ltr-isolated text-studio-primary outline-none focus:border-accent-primary"
                     >
-                      <option value="auto">{locale === 'ar' ? 'تلقائي (2048 / 4096)' : 'Auto (2048 / 4096)'}</option>
+                      <option value="auto">{t('aiNumCtxAuto')}</option>
                       <option value="2048">{t('aiNumCtx2048')}</option>
                       <option value="4096">{t('aiNumCtx4096')}</option>
                       <option value="8192">{t('aiNumCtx8192')}</option>
@@ -1091,7 +1144,7 @@ export const AIProviderPanel: React.FC = () => {
 
       {/* Custom Batch Instruction */}
       <div>
-        <label className="text-xs text-studio-secondary mb-1 block">{locale === 'ar' ? 'تعليمات مخصصة للدفعة (اختياري)' : 'Custom Batch Instruction (Optional)'}</label>
+        <label className="text-xs text-studio-secondary mb-1 block">{t('aiCustomBatchInstLabel')}</label>
         <input
           type="text"
           value={config.custom_instruction || ''}
@@ -1106,7 +1159,7 @@ export const AIProviderPanel: React.FC = () => {
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold text-studio-primary flex items-center gap-1.5">
             <Calculator className="w-3.5 h-3.5 text-accent-primary" />
-            <span>{locale === 'ar' ? 'تقدير التوكن والتكلفة' : 'Cost & Token Estimator'}</span>
+            <span>{t('aiCostEstimatorTitle')}</span>
           </span>
           <button
             type="button"
@@ -1114,19 +1167,19 @@ export const AIProviderPanel: React.FC = () => {
             disabled={isEstimating || !currentProject}
             className="text-[11px] px-2.5 py-1 min-h-[36px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-accent-primary font-medium transition-colors disabled:opacity-50"
           >
-            {isEstimating ? (locale === 'ar' ? 'جارٍ الحساب...' : 'Estimating...') : (locale === 'ar' ? 'احسب' : 'Calculate')}
+            {isEstimating ? t('aiEstimatingBtn') : t('aiCalculateBtn')}
           </button>
         </div>
         {estimate && (
           <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1.5 border-t border-studio-border-subtle">
             <div>
-              <span className="text-studio-secondary">{locale === 'ar' ? 'التوكن:' : 'Tokens:'}</span>{' '}
+              <span className="text-studio-secondary">{t('aiTokensColon')}</span>{' '}
               <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-studio-primary">{estimate.total_tokens.toLocaleString()}</span>
             </div>
             <div>
-              <span className="text-studio-secondary">{locale === 'ar' ? 'التكلفة:' : 'Cost:'}</span>{' '}
+              <span className="text-studio-secondary">{t('aiCostColon')}</span>{' '}
               <span dir="ltr" className="font-mono tabular-nums ltr-isolated text-status-success font-semibold">
-                {estimate.is_free ? (locale === 'ar' ? '$0.00 (محلي)' : '$0.00 (Local)') : `$${estimate.estimated_cost_usd}`}
+                {estimate.is_free ? t('aiFreeLocalCost') : `$${estimate.estimated_cost_usd}`}
               </span>
             </div>
           </div>
@@ -1255,7 +1308,7 @@ export const AIProviderPanel: React.FC = () => {
             className="w-full py-2 min-h-[44px] sm:min-h-0 rounded-control bg-studio-elevated hover:bg-studio-hover border border-studio-border text-accent-primary font-medium flex items-center justify-center gap-2 transition-colors text-xs"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>{locale === 'ar' ? `إعادة ترجمة المحدد (${selectedCueIds.length} أسطر)` : `Re-translate Selected (${selectedCueIds.length} Cues)`}</span>
+            <span>{t('aiRetranslateSelectedCount', { count: selectedCueIds.length })}</span>
           </button>
         )}
 

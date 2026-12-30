@@ -1,8 +1,10 @@
 import React from 'react';
+import { useI18nStore } from '../../store/i18nStore';
 import { useToastStore } from '../../store/toastStore';
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
 
 export const ToastContainer: React.FC = () => {
+  const t = useI18nStore((s) => s.t);
   const toasts = useToastStore((s) => s.toasts);
   const removeToast = useToastStore((s) => s.removeToast);
 
@@ -77,7 +79,7 @@ export const ToastContainer: React.FC = () => {
             <button
               type="button"
               onClick={() => removeToast(toast.id)}
-              aria-label="Close notification"
+              aria-label={t('toastCloseAria')}
               className="p-0.5 rounded hover:bg-white/10 opacity-75 hover:opacity-100 shrink-0"
             >
               <X className="w-3.5 h-3.5" />

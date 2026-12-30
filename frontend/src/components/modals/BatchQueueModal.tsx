@@ -202,7 +202,7 @@ export const BatchQueueModal: React.FC = () => {
         await scanFolder(res.folder_path);
       }
     } catch (e: any) {
-      addToast('error', e?.message || 'Failed to browse folder');
+      addToast('error', e?.message || t('batchBrowseFolderFailed'));
     }
   };
 
@@ -211,7 +211,7 @@ export const BatchQueueModal: React.FC = () => {
       const res = await api.browseFolder(outputDir || folderPath || undefined);
       if (res.folder_path) setOutputDir(res.folder_path);
     } catch (e: any) {
-      addToast('error', e?.message || 'Failed to select output folder');
+      addToast('error', e?.message || t('batchSelectOutputFailed'));
     }
   };
 
@@ -222,7 +222,7 @@ export const BatchQueueModal: React.FC = () => {
         addManualFile(res.file_path, res.filename);
       }
     } catch (e: any) {
-      addToast('error', e?.message || 'Failed to add file');
+      addToast('error', e?.message || t('batchAddFileFailed'));
     }
   };
 
@@ -366,7 +366,7 @@ export const BatchQueueModal: React.FC = () => {
             <button
               type="button"
               onClick={closeModal}
-              aria-label="Close"
+              aria-label={t('closeBtn')}
               className="p-1.5 rounded-md text-studio-secondary hover:text-studio-primary hover:bg-obsidian-hover"
             >
               <X className="w-5 h-5" />
@@ -382,7 +382,12 @@ export const BatchQueueModal: React.FC = () => {
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>{errorMessage}</span>
               </div>
-              <button type="button" onClick={clearError} className="text-rose-300 hover:text-rose-100 px-1.5">
+              <button
+                type="button"
+                onClick={clearError}
+                aria-label={t('toastCloseAria')}
+                className="text-rose-300 hover:text-rose-100 px-1.5"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -404,8 +409,18 @@ export const BatchQueueModal: React.FC = () => {
                   >
                     <div className="flex flex-col gap-1 min-w-0">
                       <span className="font-bold text-studio-primary truncate">{job.name}</span>
-                      <span className="text-[11px] text-studio-secondary font-mono ltr-isolated">
-                        {job.completed_episodes ?? 0}/{job.total_episodes ?? (job.episodes?.length ?? 0)} • {job.status}{job.config?.batch_size ? ` • batch=${job.config.batch_size}` : ''}
+                      <span className="text-[11px] text-studio-secondary font-mono tabular-nums">
+                        {job.completed_episodes ?? 0}/{job.total_episodes ?? (job.episodes?.length ?? 0)} •{' '}
+                        {job.status === 'running'
+                          ? t('batchStatusRunning')
+                          : job.status === 'completed'
+                            ? t('batchStatusCompleted')
+                            : job.status === 'paused'
+                              ? t('batchStatusPaused')
+                              : job.status}
+                        {job.config?.batch_size
+                          ? ` • ${t('batchHistorySizeSuffix', { size: job.config.batch_size })}`
+                          : ''}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -429,7 +444,7 @@ export const BatchQueueModal: React.FC = () => {
                             onConfirm: () => deleteHistoryJob(job.id),
                           })
                         }
-                        aria-label="Delete batch"
+                        aria-label={t('batchDeleteHistoryAria')}
                         className="p-1.5 rounded hover:bg-rose-950/60 text-studio-secondary hover:text-rose-400"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -488,8 +503,12 @@ export const BatchQueueModal: React.FC = () => {
                       {isRunning ? t('batchStatusRunning') : isCompleted ? t('batchStatusCompleted') : isPaused ? t('batchStatusPaused') : activeJob.status}
                     </span>
                     <div className="flex items-center gap-3">
-                      <span className="font-mono text-studio-secondary text-[11px] ltr-isolated">
-                        {completedCount}/{totalCount} ({failedCount} failed)
+                      <span className="font-mono text-studio-secondary text-[11px] tabular-nums">
+                        {t('batchTelemetryCounts', {
+                          completed: completedCount,
+                          total: totalCount,
+                          failed: failedCount,
+                        })}
                       </span>
                       {(outputDir || folderPath) && (
                         <button
@@ -786,7 +805,7 @@ export const BatchQueueModal: React.FC = () => {
                       <div className="flex items-center gap-2 shrink-0">
                         {subFetchResult?.movie_hash && (
                           <span
-                            title="OpenSubtitles 64-bit hash"
+                            title={t('subFetchHashTooltip')}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-obsidian-canvas border border-obsidian-border text-indigo-300 font-mono text-[10px] ltr-isolated"
                           >
                             <Hash className="w-3 h-3 text-indigo-400" />
@@ -797,7 +816,7 @@ export const BatchQueueModal: React.FC = () => {
                           type="button"
                           onClick={() => handleOpenSubFetch(subFetchTarget)}
                           disabled={isSearchingSubs}
-                          aria-label="Retry search"
+                          aria-label={t('subFetchRetrySearchAria')}
                           className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary disabled:opacity-40"
                         >
                           <RotateCcw className={`w-3.5 h-3.5 ${isSearchingSubs ? 'animate-spin' : ''}`} />
@@ -809,7 +828,7 @@ export const BatchQueueModal: React.FC = () => {
                             setSubFetchResult(null);
                             setSubFetchError(null);
                           }}
-                          aria-label="Close"
+                          aria-label={t('closeBtn')}
                           className="p-1 rounded hover:bg-obsidian-hover text-studio-secondary hover:text-studio-primary"
                         >
                           <X className="w-3.5 h-3.5" />

@@ -23,6 +23,12 @@ pub struct TranslationPresetSpec {
     pub rich_character_context: bool,
     #[serde(default)]
     pub auto_disable_prev_ctx_for_translategemma: bool,
+    #[serde(default)]
+    pub recommended_speaker_prepass: Option<bool>,
+    #[serde(default)]
+    pub recommended_second_pass_review: Option<bool>,
+    #[serde(default)]
+    pub recommended_review_flagged_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +63,9 @@ pub fn all_translation_presets() -> Vec<TranslationPresetSpec> {
             glossary_injection: true,
             rich_character_context: false,
             auto_disable_prev_ctx_for_translategemma: false,
+            recommended_speaker_prepass: Some(true),
+            recommended_second_pass_review: Some(true),
+            recommended_review_flagged_only: Some(false),
         },
         TranslationPresetSpec {
             id: "balanced".to_string(),
@@ -73,6 +82,9 @@ pub fn all_translation_presets() -> Vec<TranslationPresetSpec> {
             glossary_injection: true,
             rich_character_context: false,
             auto_disable_prev_ctx_for_translategemma: true,
+            recommended_speaker_prepass: None,
+            recommended_second_pass_review: None,
+            recommended_review_flagged_only: None,
         },
         TranslationPresetSpec {
             id: "best_performance".to_string(),
@@ -89,6 +101,9 @@ pub fn all_translation_presets() -> Vec<TranslationPresetSpec> {
             glossary_injection: true,
             rich_character_context: false,
             auto_disable_prev_ctx_for_translategemma: false,
+            recommended_speaker_prepass: Some(false),
+            recommended_second_pass_review: Some(false),
+            recommended_review_flagged_only: Some(false),
         },
         TranslationPresetSpec {
             id: "anime_context".to_string(),
@@ -105,6 +120,9 @@ pub fn all_translation_presets() -> Vec<TranslationPresetSpec> {
             glossary_injection: true,
             rich_character_context: true,
             auto_disable_prev_ctx_for_translategemma: false,
+            recommended_speaker_prepass: Some(true),
+            recommended_second_pass_review: Some(true),
+            recommended_review_flagged_only: Some(true),
         },
         TranslationPresetSpec {
             id: "custom".to_string(),
@@ -121,6 +139,9 @@ pub fn all_translation_presets() -> Vec<TranslationPresetSpec> {
             glossary_injection: true,
             rich_character_context: false,
             auto_disable_prev_ctx_for_translategemma: false,
+            recommended_speaker_prepass: None,
+            recommended_second_pass_review: None,
+            recommended_review_flagged_only: None,
         },
     ]
 }

@@ -519,7 +519,7 @@ export const DeepResearchModal: React.FC<Props> = ({ isOpen, onClose, targetWork
                                 type="button"
                                 onClick={() => handleRemoveAlias(ch.id, alias)}
                                 className="text-studio-muted hover:text-rose-400"
-                                aria-label={`Remove ${alias}`}
+                                aria-label={t('researchRemoveVariantAria', { alias })}
                               >
                                 <X className="w-2.5 h-2.5" />
                               </button>

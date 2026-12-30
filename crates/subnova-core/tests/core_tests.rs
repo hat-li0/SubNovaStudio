@@ -182,3 +182,13 @@ async fn test_external_research_ssrf_blocks_private_and_loopback_while_local_llm
         );
     }
 }
+
+#[test]
+fn qc_issue_category_gender_mismatch_serializes_as_snake_case() {
+    let serialized = serde_json::to_string(&subnova_core::QcIssueCategory::GenderMismatch)
+        .expect("serialize QcIssueCategory::GenderMismatch");
+    assert_eq!(serialized, "\"gender_mismatch\"");
+    let roundtrip: subnova_core::QcIssueCategory =
+        serde_json::from_str(&serialized).expect("deserialize QcIssueCategory::GenderMismatch");
+    assert_eq!(roundtrip, subnova_core::QcIssueCategory::GenderMismatch);
+}

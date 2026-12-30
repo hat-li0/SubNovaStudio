@@ -33,6 +33,10 @@ export interface TranslationPresetSpec {
   qa_mode: QAMode;
   glossary_injection: boolean;
   rich_character_context?: boolean;
+  auto_disable_prev_ctx_for_translategemma?: boolean;
+  recommended_speaker_prepass?: boolean | null;
+  recommended_second_pass_review?: boolean | null;
+  recommended_review_flagged_only?: boolean | null;
 }
 
 export const STYLE_PRESET_OPTIONS: { id: StylePreset; label: string; description: string }[] = [
@@ -55,7 +59,7 @@ export interface WordTiming {
 
 export type GenderLabel = 'male' | 'female' | 'plural' | 'unknown';
 
-export type LabelSource = 'ass_name' | 'diarization' | 'ai_prepass' | 'manual';
+export type LabelSource = 'heuristic' | 'ass_name' | 'diarization' | 'ai_prepass' | 'manual';
 
 export interface SubtitleCue {
   id: number;
@@ -105,20 +109,23 @@ export interface GlossaryEntry {
   keep_original?: boolean;
 }
 
+export type QAWarningType =
+  | 'overlap'
+  | 'cps_too_high'
+  | 'line_too_long'
+  | 'empty_target'
+  | 'broken_tag'
+  | 'invalid_timing'
+  | 'line_shift'
+  | 'leaked_english'
+  | 'context_bleed'
+  | 'glossary_mismatch'
+  | 'forbidden_term'
+  | 'gender_mismatch';
+
 export interface QAWarning {
   cue_id: number;
-  type:
-    | 'overlap'
-    | 'cps_too_high'
-    | 'line_too_long'
-    | 'empty_target'
-    | 'broken_tag'
-    | 'invalid_timing'
-    | 'line_shift'
-    | 'leaked_english'
-    | 'context_bleed'
-    | 'glossary_mismatch'
-    | 'forbidden_term';
+  type: QAWarningType;
   severity: 'error' | 'warning' | 'info';
   message: string;
   auto_fixable: boolean;
@@ -576,6 +583,7 @@ export type QcIssueCategory =
   | 'arabic_diacritics'
   | 'line_balance'
   | 'glossary'
+  | 'gender_mismatch'
   | 'other';
 
 export interface QcIssue {
@@ -710,6 +718,8 @@ export interface WhisperTranscribeResponse {
   gpu_fallback_to_cpu: boolean;
   fallback_reason?: string | null;
   duration_ms: number;
+  detected_source_lang?: string | null;
+  auto_adjusted_target_lang?: string | null;
 }
 
 export interface SceneDetectRequest {

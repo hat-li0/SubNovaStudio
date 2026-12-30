@@ -3,8 +3,22 @@ use rusqlite::{params, OptionalExtension};
 use std::collections::HashMap;
 use subnova_core::{
     BatchEpisode, BatchEpisodeQaSummary, BatchEpisodeStatus, BatchFileType, BatchJob,
-    BatchJobStatus, BatchOutputMode, BatchSubFormat, TranslationConfig,
+    BatchJobStatus, BatchOutputMode, BatchSubFormat, CueReviewStatus, GenderLabel, LabelSource,
+    SubtitleCue, TranslationConfig,
 };
+
+#[derive(Debug, Clone)]
+pub struct BatchEpisodeCueState {
+    pub cue_id: i64,
+    pub translated_text: String,
+    pub review_status: CueReviewStatus,
+    pub classified_speaker: Option<String>,
+    pub speaker_gender: Option<GenderLabel>,
+    pub addressee: Option<String>,
+    pub addressee_gender: Option<GenderLabel>,
+    pub label_confidence: Option<f32>,
+    pub label_source: Option<LabelSource>,
+}
 
 fn job_status_to_str(s: &BatchJobStatus) -> &'static str {
     match s {
@@ -489,5 +503,169 @@ impl Database {
             params![batch_id, episode_id],
         )?;
         Ok(())
+    }
+
+    pub fn save_batch_episode_cue_states(
+        &self,
+        batch_id: &str,
+        episode_id: &str,
+        cues: &[SubtitleCue],
+    ) -> DbResult<()> {
+        if cues.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "
+                INSERT INTO batch_episode_cues (
+                    batch_id, episode_id, cue_id, translated_text,
+                    review_status, classified_speaker, speaker_gender,
+                    addressee, addressee_gender, label_confidence, label_source
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                ON CONFLICT(batch_id, episode_id, cue_id) DO UPDATE SET
+                    translated_text = excluded.translated_text,
+                    review_status = excluded.review_status,
+                    classified_speaker = excluded.classified_speaker,
+                    speaker_gender = excluded.speaker_gender,
+                    addressee = excluded.addressee,
+                    addressee_gender = excluded.addressee_gender,
+                    label_confidence = excluded.label_confidence,
+                    label_source = excluded.label_source
+                ",
+            )?;
+            for cue in cues {
+                stmt.execute(params![
+                    batch_id,
+                    episode_id,
+                    cue.id,
+                    cue.translated_text,
+                    cue.review_status.as_str(),
+                    cue.classified_speaker,
+                    cue.speaker_gender.map(|g| g.as_str()),
+                    cue.addressee,
+                    cue.addressee_gender.map(|g| g.as_str()),
+                    cue.label_confidence.map(|v| v as f64),
+                    cue.label_source.map(|s| s.as_str()),
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn load_batch_episode_cue_states(
+        &self,
+        batch_id: &str,
+        episode_id: &str,
+    ) -> DbResult<HashMap<i64, BatchEpisodeCueState>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT cue_id, translated_text,
+                    COALESCE(review_status, 'draft'),
+                    classified_speaker, speaker_gender,
+                    addressee, addressee_gender,
+                    label_confidence, label_source
+             FROM batch_episode_cues
+             WHERE batch_id = ?1 AND episode_id = ?2",
+        )?;
+        let rows = stmt.query_map(params![batch_id, episode_id], |row| {
+            let cue_id: i64 = row.get(0)?;
+            Ok((
+                cue_id,
+                BatchEpisodeCueState {
+                    cue_id,
+                    translated_text: row.get::<_, String>(1)?,
+                    review_status: CueReviewStatus::parse(&row.get::<_, String>(2)?),
+                    classified_speaker: row.get(3)?,
+                    speaker_gender: row
+                        .get::<_, Option<String>>(4)?
+                        .and_then(|s| GenderLabel::parse_opt(&s)),
+                    addressee: row.get(5)?,
+                    addressee_gender: row
+                        .get::<_, Option<String>>(6)?
+                        .and_then(|s| GenderLabel::parse_opt(&s)),
+                    label_confidence: row.get::<_, Option<f64>>(7)?.map(|v| v as f32),
+                    label_source: row
+                        .get::<_, Option<String>>(8)?
+                        .and_then(|s| LabelSource::parse(&s)),
+                },
+            ))
+        })?;
+        let mut out = HashMap::new();
+        for r in rows {
+            let (k, v) = r?;
+            out.insert(k, v);
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_episode_cue_states_persist_review_and_gender_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("batch_states.sqlite3")).unwrap();
+        let job = BatchJob {
+            id: "batch-1".to_string(),
+            folder_path: "/tmp".to_string(),
+            name: "Batch".to_string(),
+            status: BatchJobStatus::Running,
+            config: serde_json::from_str("{}").unwrap(),
+            output_mode: BatchOutputMode::SubtitleOnly,
+            sub_format: BatchSubFormat::Ass,
+            continue_on_error: true,
+            output_dir: None,
+            output_suffix: ".ara".to_string(),
+            glossary_project_id: None,
+            work_id: None,
+            series_bible_id: None,
+            preserve_source_style: true,
+            bidi_rlm_anchor: true,
+            run_qa_gate: true,
+            auto_fix_before_export: false,
+            pause_export_on_errors: false,
+            created_at: 0.0,
+            updated_at: 0.0,
+            current_episode_index: 0,
+            total_episodes: 1,
+            completed_episodes: 0,
+            failed_episodes: 0,
+            episodes: vec![],
+        };
+        db.save_batch_job(&job).unwrap();
+
+        let cue = SubtitleCue {
+            id: 7,
+            start_ms: 0,
+            end_ms: 2000,
+            text: "Are you sure?".to_string(),
+            translated_text: "هل أنتِ متأكدة؟".to_string(),
+            review_status: CueReviewStatus::Flagged,
+            classified_speaker: Some("Eren".to_string()),
+            speaker_gender: Some(GenderLabel::Male),
+            addressee: Some("Mikasa".to_string()),
+            addressee_gender: Some(GenderLabel::Female),
+            label_confidence: Some(0.92),
+            label_source: Some(LabelSource::AiPrepass),
+            ..Default::default()
+        };
+        db.save_batch_episode_cue_states("batch-1", "ep-1", &[cue])
+            .unwrap();
+
+        let states = db.load_batch_episode_cue_states("batch-1", "ep-1").unwrap();
+        let st = states.get(&7).unwrap();
+        assert_eq!(st.translated_text, "هل أنتِ متأكدة؟");
+        assert_eq!(st.review_status, CueReviewStatus::Flagged);
+        assert_eq!(st.classified_speaker.as_deref(), Some("Eren"));
+        assert_eq!(st.speaker_gender, Some(GenderLabel::Male));
+        assert_eq!(st.addressee.as_deref(), Some("Mikasa"));
+        assert_eq!(st.addressee_gender, Some(GenderLabel::Female));
+        assert_eq!(st.label_source, Some(LabelSource::AiPrepass));
     }
 }

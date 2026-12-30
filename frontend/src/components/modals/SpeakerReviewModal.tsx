@@ -28,6 +28,7 @@ import {
   TranslationConfig,
 } from '../../core/types';
 import { formatUserError } from '../../core/errorFormatter';
+import { getLanguageDirection, isAutoLanguage } from '../../core/languages';
 import {
   buildBibleGenderLookup,
   computeCueLabelStats,
@@ -50,18 +51,21 @@ interface Props {
 
 type ReviewFilter = 'all' | 'unknown' | 'assigned' | 'conflicts';
 
-const PROVIDER_OPTIONS: Array<{ id: TranslationConfig['provider']; label: string }> = [
-  { id: 'ollama', label: 'Ollama (Local)' },
-  { id: 'lmstudio', label: 'LM Studio (Local)' },
-  { id: 'llamacpp', label: 'llama.cpp (Local)' },
-  { id: 'vllm', label: 'vLLM (Local)' },
-  { id: 'embedded', label: 'Embedded AI' },
-  { id: 'gemini', label: 'Google Gemini' },
-  { id: 'openai', label: 'OpenAI' },
-  { id: 'claude', label: 'Anthropic Claude' },
-  { id: 'deepseek', label: 'DeepSeek' },
-  { id: 'groq', label: 'Groq' },
-  { id: 'openrouter', label: 'OpenRouter' },
+const PROVIDER_OPTIONS: Array<{
+  id: TranslationConfig['provider'];
+  labelKey: Parameters<ReturnType<typeof useI18nStore.getState>['t']>[0];
+}> = [
+  { id: 'ollama', labelKey: 'providerOllamaLocal' },
+  { id: 'lmstudio', labelKey: 'providerLmStudioLocal' },
+  { id: 'llamacpp', labelKey: 'providerLlamacppLocal' },
+  { id: 'vllm', labelKey: 'providerVllmLocal' },
+  { id: 'embedded', labelKey: 'providerEmbeddedShort' },
+  { id: 'gemini', labelKey: 'providerGemini' },
+  { id: 'openai', labelKey: 'providerOpenAi' },
+  { id: 'claude', labelKey: 'providerClaude' },
+  { id: 'deepseek', labelKey: 'providerDeepSeek' },
+  { id: 'groq', labelKey: 'providerGroq' },
+  { id: 'openrouter', labelKey: 'providerOpenRouter' },
 ];
 
 const GENDER_CHOICES: GenderLabel[] = ['male', 'female', 'plural', 'unknown'];
@@ -79,6 +83,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
   const requestConfirm = useToastStore((s) => s.requestConfirm);
 
   const currentProject = useProjectStore((s) => s.currentProject);
+  const detectedSourceLang = useProjectStore((s) => s.detectedSourceLang);
   const cues = useProjectStore((s) => s.cues);
   const progress = useProjectStore((s) => s.speakerClassifyProgress);
   const setSpeakerClassifyProgress = useProjectStore((s) => s.setSpeakerClassifyProgress);
@@ -86,6 +91,10 @@ export const SpeakerReviewModal: React.FC<Props> = ({
 
   // READ-ONLY snapshots from settingsStore — NEVER mutated by this modal
   const activeConfig = useSettingsStore((s) => s.config);
+  const rawSourceLang = currentProject?.source_lang || activeConfig.source_lang || 'English';
+  const effectiveSourceLang =
+    isAutoLanguage(rawSourceLang) && detectedSourceLang ? detectedSourceLang : rawSourceLang;
+  const sourceDir = getLanguageDirection(effectiveSourceLang);
   const storedEndpoints = useSettingsStore((s) => s.endpoints);
   const storedApiKeys = useSettingsStore((s) => s.apiKeys);
 
@@ -856,7 +865,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
                     >
                       {PROVIDER_OPTIONS.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.label}
+                          {t(p.labelKey)}
                         </option>
                       ))}
                     </select>
@@ -1184,7 +1193,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => setSearch('')}
-                    aria-label="Clear search"
+                    aria-label={t('clearSearchAria')}
                     className="text-studio-secondary hover:text-studio-primary"
                   >
                     <X className="w-3 h-3" />
@@ -1249,7 +1258,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
                   <div className="flex items-center justify-center">
                     <input
                       type="checkbox"
-                      aria-label="Select all visible cues"
+                      aria-label={t('speakerSelectAllVisibleAria')}
                       checked={allVisibleSelected}
                       disabled={selectableVisibleCount === 0}
                       onChange={handleToggleSelectAllVisible}
@@ -1309,6 +1318,7 @@ export const SpeakerReviewModal: React.FC<Props> = ({
                             confidenceThreshold={confidenceThreshold}
                             bibleConflict={getCueBibleConflict(cue, bibleLookup)}
                             datalistId={DATALIST_ID}
+                            sourceDir={sourceDir}
                             onToggleSelect={handleToggleSelect}
                             onFocusRow={setFocusedRowIndex}
                             onChangeDraft={handleChangeDraft}

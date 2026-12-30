@@ -64,6 +64,7 @@ pub fn parse_sub(content: &str, default_fps: f64) -> Vec<SubtitleCue> {
 }
 
 pub fn serialize_sub(cues: &[SubtitleCue], opts: &SerializeOptions, include_fps_header: bool) -> String {
+    let do_bidi = opts.should_anchor_bidi();
     let fps = if opts.fps > 0.0 && opts.fps.is_finite() {
         opts.fps
     } else {
@@ -88,7 +89,7 @@ pub fn serialize_sub(cues: &[SubtitleCue], opts: &SerializeOptions, include_fps_
                 } else {
                     &cue.translated_text
                 };
-                if opts.bidi_rlm_anchor {
+                if do_bidi {
                     anchor_arabic_bidi(raw)
                 } else {
                     raw.to_string()
@@ -98,7 +99,7 @@ pub fn serialize_sub(cues: &[SubtitleCue], opts: &SerializeOptions, include_fps_
                 if cue.translated_text.trim().is_empty() {
                     cue.text.clone()
                 } else {
-                    let tr = if opts.bidi_rlm_anchor {
+                    let tr = if do_bidi {
                         anchor_arabic_bidi(&cue.translated_text)
                     } else {
                         cue.translated_text.clone()

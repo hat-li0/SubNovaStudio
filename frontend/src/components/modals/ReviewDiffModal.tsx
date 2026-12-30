@@ -1,7 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { X, RotateCcw, Check, History, Sparkles } from 'lucide-react';
 import { useProjectStore } from '../../store/projectStore';
+import { useSettingsStore } from '../../store/settingsStore';
+import { usePlayerStore } from '../../store/playerStore';
 import { useI18nStore } from '../../store/i18nStore';
+import { getArabicFontCssFamily } from '../../core/arabicFonts';
+import {
+  getLanguageDirection,
+  isArabicLanguage,
+  isAutoLanguage,
+  isRtlLanguage,
+} from '../../core/languages';
 
 interface Props {
   isOpen: boolean;
@@ -11,9 +20,23 @@ interface Props {
 
 export const ReviewDiffModal: React.FC<Props> = ({ isOpen, onClose, onOpenSnapshots }) => {
   const { dir, t } = useI18nStore();
+  const currentProject = useProjectStore((s) => s.currentProject);
+  const detectedSourceLang = useProjectStore((s) => s.detectedSourceLang);
   const lastReviewSummary = useProjectStore((s) => s.lastReviewSummary);
   const updateCue = useProjectStore((s) => s.updateCue);
+  const config = useSettingsStore((s) => s.config);
+  const arabicFont = usePlayerStore((s) => s.arabicFont);
   const [itemState, setItemState] = useState<Record<number, 'reverted' | 'accepted'>>({});
+
+  const rawSourceLang = currentProject?.source_lang || config.source_lang || 'English';
+  const effectiveSourceLang =
+    isAutoLanguage(rawSourceLang) && detectedSourceLang ? detectedSourceLang : rawSourceLang;
+  const sourceLang = isAutoLanguage(effectiveSourceLang) ? 'English' : effectiveSourceLang;
+  const targetLang = currentProject?.target_lang || config.target_lang || 'Arabic';
+  const sourceDir = getLanguageDirection(sourceLang);
+  const targetDir = getLanguageDirection(targetLang);
+  const sourceUsesArabicFont = isArabicLanguage(sourceLang) || isRtlLanguage(sourceLang);
+  const targetUsesArabicFont = isArabicLanguage(targetLang) || isRtlLanguage(targetLang);
 
   const appliedDiffs = useMemo(
     () => (lastReviewSummary?.diffs || []).filter((d) => d.applied),
@@ -98,7 +121,13 @@ export const ReviewDiffModal: React.FC<Props> = ({ isOpen, onClose, onOpenSnapsh
                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-violet-950/70 text-violet-300 border border-violet-700/50">
                         {diff.reason || 'review'}
                       </span>
-                      <span className="text-xs text-studio-secondary truncate" dir="ltr">
+                      <span
+                        className={`text-xs text-studio-secondary truncate text-start ${
+                          sourceUsesArabicFont ? 'arabic-text' : 'font-sans'
+                        }`}
+                        dir={sourceDir}
+                        style={sourceUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
+                      >
                         {diff.source_text}
                       </span>
                     </div>
@@ -126,11 +155,27 @@ export const ReviewDiffModal: React.FC<Props> = ({ isOpen, onClose, onOpenSnapsh
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
                     <div className="rounded-control border border-rose-800/40 bg-rose-950/20 p-2">
                       <div className="text-[10px] text-rose-300 mb-1">{t('reviewDiffBefore')}</div>
-                      <div className="text-studio-primary whitespace-pre-wrap" dir="rtl">{diff.before}</div>
+                      <div
+                        className={`text-studio-primary whitespace-pre-wrap text-start ${
+                          targetUsesArabicFont ? 'arabic-text' : 'font-sans'
+                        }`}
+                        dir={targetDir}
+                        style={targetUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
+                      >
+                        {diff.before}
+                      </div>
                     </div>
                     <div className="rounded-control border border-emerald-800/40 bg-emerald-950/20 p-2">
                       <div className="text-[10px] text-emerald-300 mb-1">{t('reviewDiffAfter')}</div>
-                      <div className="text-studio-primary whitespace-pre-wrap" dir="rtl">{diff.after}</div>
+                      <div
+                        className={`text-studio-primary whitespace-pre-wrap text-start ${
+                          targetUsesArabicFont ? 'arabic-text' : 'font-sans'
+                        }`}
+                        dir={targetDir}
+                        style={targetUsesArabicFont ? { fontFamily: getArabicFontCssFamily(arabicFont) } : undefined}
+                      >
+                        {diff.after}
+                      </div>
                     </div>
                   </div>
                 </div>

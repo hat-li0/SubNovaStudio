@@ -91,6 +91,7 @@ pub enum QAWarningType {
     ContextBleed,
     GlossaryMismatch,
     ForbiddenTerm,
+    GenderMismatch,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -201,6 +202,7 @@ impl GenderLabel {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum LabelSource {
+    Heuristic,
     AssName,
     Diarization,
     AiPrepass,
@@ -210,6 +212,7 @@ pub enum LabelSource {
 impl LabelSource {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Heuristic => "heuristic",
             Self::AssName => "ass_name",
             Self::Diarization => "diarization",
             Self::AiPrepass => "ai_prepass",
@@ -219,11 +222,22 @@ impl LabelSource {
 
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
+            "heuristic" => Some(Self::Heuristic),
             "ass_name" => Some(Self::AssName),
             "diarization" => Some(Self::Diarization),
             "ai_prepass" => Some(Self::AiPrepass),
             "manual" => Some(Self::Manual),
             _ => None,
+        }
+    }
+
+    pub fn precedence_rank(&self) -> u8 {
+        match self {
+            Self::Heuristic => 1,
+            Self::Diarization => 2,
+            Self::AssName => 3,
+            Self::AiPrepass => 4,
+            Self::Manual => 5,
         }
     }
 }
@@ -836,6 +850,7 @@ pub enum QcIssueCategory {
     ArabicDiacritics,
     LineBalance,
     Glossary,
+    GenderMismatch,
     Other,
 }
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import { FileText, Trash2 } from 'lucide-react';
+import { getLanguageLabel } from '../../core/languages';
 import { useToastStore } from '../../store/toastStore';
 import { useI18nStore } from '../../store/i18nStore';
 
@@ -20,6 +21,7 @@ export const RecentProjectsList: React.FC<Props> = ({
 }) => {
   const requestConfirm = useToastStore((s) => s.requestConfirm);
   const t = useI18nStore((s) => s.t);
+  const locale = useI18nStore((s) => s.locale);
 
   return (
     <div className="flex flex-col gap-2">
@@ -53,8 +55,12 @@ export const RecentProjectsList: React.FC<Props> = ({
                   <FileText className="w-4 h-4 text-brand-primary shrink-0" />
                   <div className="flex flex-col min-w-0">
                     <span className="font-semibold text-xs text-studio-primary truncate">{proj.name}</span>
-                    <span className="text-[10px] text-studio-muted font-mono ltr-isolated">
-                      {proj.cue_count || 0} cues • {proj.translated_count || 0} translated • {proj.target_lang || 'Arabic'}
+                    <span className="text-[10px] text-studio-muted font-mono tabular-nums">
+                      {t('recentProjectMetaSummary', {
+                        cues: proj.cue_count || 0,
+                        translated: proj.translated_count || 0,
+                        lang: getLanguageLabel(proj.target_lang || 'Arabic', locale),
+                      })}
                     </span>
                   </div>
                 </div>
@@ -70,7 +76,7 @@ export const RecentProjectsList: React.FC<Props> = ({
                       onConfirm: () => onDeleteProject(proj.id, e),
                     });
                   }}
-                  aria-label={`Delete ${proj.name}`}
+                  aria-label={t('recentProjectsDeleteAria', { name: proj.name })}
                   className="p-1.5 rounded text-studio-muted hover:text-rose-400 hover:bg-rose-950/40 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
