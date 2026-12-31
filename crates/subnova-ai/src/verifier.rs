@@ -324,9 +324,7 @@ fn extract_plain_colon_prefix(visible: &str) -> Option<(&str, &str)> {
     }) {
         return None;
     }
-    if prefix.split_whitespace().next().is_none() {
-        return None;
-    }
+    prefix.split_whitespace().next()?;
     Some((prefix, after))
 }
 

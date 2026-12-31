@@ -972,7 +972,7 @@ mod tests {
             ..Default::default()
         };
 
-        let up1 = build_gemma4_user_prompt("gemma4:e4b", &[labeled.clone(), unlabeled.clone()], &[prev.clone()], &[]);
+        let up1 = build_gemma4_user_prompt("gemma4:e4b", &[labeled.clone(), unlabeled.clone()], std::slice::from_ref(&prev), &[]);
         assert!(up1.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
         assert!(up1.contains("#41 speaker=female"));
         assert!(up1.contains("[1] speaker=Eren (male); addressee=Mikasa (female)"));
@@ -984,8 +984,8 @@ mod tests {
         let up_edge_next = build_gemma4_user_prompt_with_next(
             "gemma4:e4b",
             &[labeled.clone(), unlabeled.clone()],
-            &[prev.clone()],
-            &[next.clone()],
+            std::slice::from_ref(&prev),
+            std::slice::from_ref(&next),
             &[],
         );
         assert!(up_edge_next.contains("#41 speaker=female"));
@@ -1000,8 +1000,8 @@ mod tests {
             let up_large = build_gemma4_user_prompt_with_next(
                 large_model,
                 &[labeled.clone(), unlabeled.clone()],
-                &[prev.clone()],
-                &[next.clone()],
+                std::slice::from_ref(&prev),
+                std::slice::from_ref(&next),
                 &[],
             );
             assert!(
@@ -1027,7 +1027,7 @@ mod tests {
             let up_large_basic = build_gemma4_user_prompt(
                 large_model,
                 &[labeled.clone(), unlabeled.clone()],
-                &[prev.clone()],
+                std::slice::from_ref(&prev),
                 &[],
             );
             assert!(up_large_basic.contains("#41 speaker=female"));

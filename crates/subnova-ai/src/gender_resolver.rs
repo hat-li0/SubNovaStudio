@@ -833,7 +833,8 @@ pub fn resolve_cues_gender_and_addressee(
     // - gap <= 2500ms between consecutive cues in the turn pair
     // - direct singular 2nd-person address in current cue
     // - zero 3rd character names mentioned in current cue
-    let snapshots: Vec<(i64, i64, Option<(String, GenderLabel)>)> = cues
+    type SpeakerSnapshot = (i64, i64, Option<(String, GenderLabel)>);
+    let snapshots: Vec<SpeakerSnapshot> = cues
         .iter()
         .map(|c| (c.start_ms, c.end_ms, resolved_named_gendered_speaker(c)))
         .collect();

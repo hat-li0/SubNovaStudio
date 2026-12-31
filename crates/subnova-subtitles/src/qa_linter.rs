@@ -193,11 +193,10 @@ fn is_single_clause_arabic_line(raw: &str) -> bool {
     let trimmed = raw.trim();
     let chars: Vec<char> = trimmed.chars().collect();
     for (i, &c) in chars.iter().enumerate() {
-        if matches!(c, '.' | '!' | '؟' | '?' | '؛' | ';') {
-            if chars[i + 1..].iter().any(|&nc| ('\u{0600}'..='\u{06FF}').contains(&nc)) {
+        if matches!(c, '.' | '!' | '؟' | '?' | '؛' | ';')
+            && chars[i + 1..].iter().any(|&nc| ('\u{0600}'..='\u{06FF}').contains(&nc)) {
                 return false;
             }
-        }
     }
     true
 }
@@ -360,13 +359,12 @@ pub fn detect_arabic_gender_mismatch(cue: &SubtitleCue, translated: &str) -> Opt
                         ));
                     }
                 }
-                Some(GenderLabel::Male) => {
-                    if FEM_SINGULAR_PREDICATES.contains(&pred.as_str()) {
+                Some(GenderLabel::Male)
+                    if FEM_SINGULAR_PREDICATES.contains(&pred.as_str()) => {
                         return Some(format!(
                             "Feminine 1st-person predicate '{pred}' used for confirmed Male speaker"
                         ));
                     }
-                }
                 _ => {}
             }
         }

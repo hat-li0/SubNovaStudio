@@ -2443,7 +2443,7 @@ mod gender_speaker_tests {
         };
 
         let std_cfg = test_config();
-        let std_prompt = build_user_prompt(&std_cfg, &[cue.clone(), unlabeled.clone()], &[prev.clone()], &[next.clone()], &[], false);
+        let std_prompt = build_user_prompt(&std_cfg, &[cue.clone(), unlabeled.clone()], std::slice::from_ref(&prev), std::slice::from_ref(&next), &[], false);
         assert!(std_prompt.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
         assert!(std_prompt.contains("#6 speaker=female"));
         assert!(std_prompt.contains("[7] speaker=Eren (male); addressee=Mikasa (female)"));
@@ -2455,7 +2455,7 @@ mod gender_speaker_tests {
         assert!(std_prompt.contains("#6 Run! => اهرب!"));
         assert!(std_prompt.contains("#9 Now!"));
 
-        let small_prompt = build_user_prompt(&std_cfg, &[cue.clone(), unlabeled.clone()], &[prev.clone()], &[next.clone()], &[], true);
+        let small_prompt = build_user_prompt(&std_cfg, &[cue.clone(), unlabeled.clone()], std::slice::from_ref(&prev), std::slice::from_ref(&next), &[], true);
         assert!(small_prompt.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
         assert!(small_prompt.contains("#6 speaker=female"));
         assert!(small_prompt.contains("[7] speaker=Eren (male); addressee=Mikasa (female)"));
@@ -2468,7 +2468,7 @@ mod gender_speaker_tests {
 
         let mut iso_cfg = test_config();
         iso_cfg.isolated_retry = true;
-        let iso_prompt = build_user_prompt(&iso_cfg, &[cue.clone(), unlabeled.clone()], &[prev.clone()], &[next.clone()], &[], false);
+        let iso_prompt = build_user_prompt(&iso_cfg, &[cue.clone(), unlabeled.clone()], std::slice::from_ref(&prev), std::slice::from_ref(&next), &[], false);
         assert!(iso_prompt.contains("[Speaker & Gender Metadata - Read Only, DO NOT translate or copy into output]"));
         assert!(iso_prompt.contains("#6 speaker=female"));
         assert!(iso_prompt.contains("[7] speaker=Eren (male); addressee=Mikasa (female)"));
@@ -2595,8 +2595,8 @@ mod gender_speaker_tests {
         let small_prompt = build_user_prompt(
             &cfg,
             &[cue.clone(), unlabeled.clone()],
-            &[prev.clone()],
-            &[next.clone()],
+            std::slice::from_ref(&prev),
+            std::slice::from_ref(&next),
             &[],
             true,
         );

@@ -1958,10 +1958,7 @@ pub fn is_valid_cache_translation_for_langs(
             return false;
         }
     }
-    if src_has_letters && src_id != tgt_id && !subnova_core::languages::text_matches_target_script(tgt, tgt_id) {
-        return false;
-    }
-    true
+    !(src_has_letters && src_id != tgt_id && !subnova_core::languages::text_matches_target_script(tgt, tgt_id))
 }
 
 fn is_arabic_char(c: char) -> bool {
@@ -2573,12 +2570,12 @@ mod tests {
         assert_eq!(purged, 1, "only polluted en->ar entry should be purged");
 
         let ja_en_hits = db
-            .get_cached_translations_for_langs(&[k_ja_en.clone()], "ja", "en")
+            .get_cached_translations_for_langs(std::slice::from_ref(&k_ja_en), "ja", "en")
             .unwrap();
         assert_eq!(ja_en_hits.get(&k_ja_en).map(String::as_str), Some("Thank you"));
 
         let en_es_hits = db
-            .get_cached_translations_for_langs(&[k_en_es.clone()], "en", "es")
+            .get_cached_translations_for_langs(std::slice::from_ref(&k_en_es), "en", "es")
             .unwrap();
         assert_eq!(en_es_hits.get(&k_en_es).map(String::as_str), Some("¡Hola!"));
 
